@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agent-hub",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-08-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/ingest/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "agent-hub",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "FLEET_ROOM", "class_name": "FleetRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FleetRoom"] }],
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "vars": {
+    // Empty in dev: the Access check is skipped only when ENVIRONMENT is "dev".
+    "ENVIRONMENT": "production",
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
+  },
+  "observability": { "enabled": true }
+}

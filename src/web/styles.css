@@ -1,0 +1,90 @@
+@import 'tailwindcss';
+
+/* Aetherion identity: one accent, glass over black, stroke not fill. */
+:root {
+  --bg: #000000;
+  --acc: #3b82f6;
+  --acc-40: #3b82f666;
+  --acc-glow: #3b82f659;
+  --acc-faint: #3b82f624;
+  --glass: rgba(255, 255, 255, 0.05);
+  --glass-edge: rgba(255, 255, 255, 0.12);
+  --ok: #34d399;
+  --err: #fb7185;
+  --special: #8b5cf6;
+}
+
+@theme {
+  --font-sans: 'Nunito', 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --color-acc: var(--acc);
+  --color-acc-40: var(--acc-40);
+  --color-acc-faint: var(--acc-faint);
+  --color-ok: var(--ok);
+  --color-err: var(--err);
+  --color-special: var(--special);
+  --radius-glass: 14px;
+  --radius-glass-sm: 9px;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: #fff;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  min-height: 100%;
+}
+
+/* The single wallpaper: the accent halo the glass sits over. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(60rem 40rem at 85% -10%, var(--acc-faint), transparent 60%),
+    radial-gradient(40rem 30rem at -10% 110%, var(--acc-faint), transparent 60%),
+    #000;
+}
+
+@utility glass {
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-glass);
+  backdrop-filter: blur(24px) saturate(140%);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+}
+
+@utility eyebrow {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgb(255 255 255 / 0.3);
+}
+
+@utility meta {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: rgb(255 255 255 / 0.6);
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 var(--acc-glow);
+  }
+  100% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+
+.pulse-ring {
+  animation: pulse-ring 1.6s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-ring {
+    animation: none;
+  }
+}

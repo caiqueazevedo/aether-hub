@@ -1,0 +1,175 @@
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { generateAgentToken, requireAccess, sha256Hex } from '../auth';
+import { agentBySlug, summarize, summarizeAll, toEvent, toRun } from '../db';
+import type { AgentRow, EventRow, HubEnv, RunRow } from '../env';
+import { fleetRoom, pushToFleet } from '../fleet-room';
+import { dayRange, localDate, monthRange } from '../time';
+
+export const apiRoutes = new Hono<HubEnv>();
+
+apiRoutes.use('*', requireAccess);
+
+apiRoutes.get('/ws', async (c) => {
+  if (c.req.header('Upgrade') !== 'websocket') return c.json({ error: 'Esperado WebSocket' }, 426);
+  return fleetRoom(c.env).fetch(c.req.raw);
+});
+
+apiRoutes.get('/agents', async (c) => {
+  return c.json({ agents: await summarizeAll(c.env.DB) });
+});
+
+const NewAgent = z.object({
+  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,48}$/),
+  name: z.string().min(1).max(80),
+  kind: z.enum(['runtime', 'claude-code']),
+  project: z.string().max(80).default(''),
+  description: z.string().max(500).default(''),
+  heartbeatTtlS: z.number().int().positive().nullable().default(null),
+});
+
+/** Registers an agent. The token is returned once and only its hash is kept. */
+apiRoutes.post('/agents', async (c) => {
+  const parsed = NewAgent.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Corpo invalido', issues: parsed.error.issues }, 400);
+  const a = parsed.data;
+
+  const token = generateAgentToken();
+  const now = Date.now();
+  const row = await c.env.DB.prepare(
+    `INSERT INTO agents (id, slug, name, kind, project, description, controllable, heartbeat_ttl_s, token_hash, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (slug) DO NOTHING
+     RETURNING *`,
+  )
+    .bind(
+      crypto.randomUUID(),
+      a.slug,
+      a.name,
+      a.kind,
+      a.project,
+      a.description,
+      // Claude Code subagents run on the developer's machine; the hub can only watch them.
+      a.kind === 'runtime' ? 1 : 0,
+      a.heartbeatTtlS,
+      await sha256Hex(token),
+      now,
+      now,
+    )
+    .first<AgentRow>();
+  // Checked by the insert itself: a separate SELECT first let two concurrent
+  // registrations both pass, and the loser hit UNIQUE as a 500.
+  if (!row) return c.json({ error: 'Slug ja existe' }, 409);
+
+  return c.json({ agent: await summarize(c.env.DB, row), token }, 201);
+});
+
+apiRoutes.get('/agents/:slug', async (c) => {
+  const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
+  if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
+  return c.json({ agent: await summarize(c.env.DB, agent) });
+});
+
+const StateBody = z.object({ state: z.enum(['online', 'paused', 'off']) });
+
+/**
+ * Start / pause / shut down. `off` also flags the running run for cancellation;
+ * the agent sees it on its next control read or ingest response.
+ */
+apiRoutes.post('/agents/:slug/state', async (c) => {
+  const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
+  if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
+  if (agent.controllable !== 1) return c.json({ error: 'Este agente so pode ser observado' }, 409);
+  const parsed = StateBody.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Estado invalido' }, 400);
+  const { state } = parsed.data;
+
+  const now = Date.now();
+  const stmts = [c.env.DB.prepare('UPDATE agents SET desired_state = ?, updated_at = ? WHERE id = ?').bind(state, now, agent.id)];
+  if (state === 'off') {
+    stmts.push(c.env.DB.prepare(`UPDATE runs SET cancel_requested = 1 WHERE agent_id = ? AND status = 'running'`).bind(agent.id));
+  } else {
+    // Turning back on withdraws a cancel the agent has not acted on yet.
+    stmts.push(c.env.DB.prepare(`UPDATE runs SET cancel_requested = 0 WHERE agent_id = ? AND status = 'running'`).bind(agent.id));
+  }
+  await c.env.DB.batch(stmts);
+
+  const summary = await summarize(c.env.DB, { ...agent, desired_state: state, updated_at: now });
+  pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'agent', agent: summary }]);
+  return c.json({ agent: summary });
+});
+
+apiRoutes.get('/agents/:slug/runs', async (c) => {
+  const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
+  if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
+  const date = c.req.query('date') ?? localDate(Date.now());
+  let range: [number, number];
+  try {
+    range = dayRange(date);
+  } catch {
+    return c.json({ error: 'Data invalida' }, 400);
+  }
+  const { results } = await c.env.DB.prepare(
+    `SELECT * FROM runs WHERE agent_id = ? AND started_at >= ? AND started_at < ? ORDER BY started_at DESC`,
+  )
+    .bind(agent.id, range[0], range[1])
+    .all<RunRow>();
+  return c.json({ date, runs: results.map(toRun) });
+});
+
+apiRoutes.get('/agents/:slug/days', async (c) => {
+  const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
+  if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
+  const month = c.req.query('month') ?? localDate(Date.now()).slice(0, 7);
+  let range: [number, number];
+  try {
+    range = monthRange(month);
+  } catch {
+    return c.json({ error: 'Mes invalido' }, 400);
+  }
+  const { results } = await c.env.DB.prepare(
+    `SELECT started_at, status FROM runs WHERE agent_id = ? AND started_at >= ? AND started_at < ?`,
+  )
+    .bind(agent.id, range[0], range[1])
+    .all<{ started_at: number; status: string }>();
+
+  const days: Record<string, { runs: number; failures: number }> = {};
+  for (const r of results) {
+    const d = localDate(r.started_at);
+    days[d] ??= { runs: 0, failures: 0 };
+    days[d].runs++;
+    if (r.status === 'failed') days[d].failures++;
+  }
+  return c.json({ month, days });
+});
+
+apiRoutes.get('/agents/:slug/search', async (c) => {
+  const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
+  if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
+  const q = (c.req.query('q') ?? '').trim();
+  const date = c.req.query('date') ?? localDate(Date.now());
+  if (q.length < 2) return c.json({ events: [] });
+  let range: [number, number];
+  try {
+    range = dayRange(date);
+  } catch {
+    return c.json({ error: 'Data invalida' }, 400);
+  }
+  const escaped = q.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+  const { results } = await c.env.DB.prepare(
+    `SELECT * FROM events WHERE agent_id = ? AND ts >= ? AND ts < ? AND message LIKE ? ESCAPE '\\'
+     ORDER BY ts DESC LIMIT 200`,
+  )
+    .bind(agent.id, range[0], range[1], `%${escaped}%`)
+    .all<EventRow>();
+  return c.json({ events: results.map(toEvent) });
+});
+
+apiRoutes.get('/runs/:id/events', async (c) => {
+  const after = Number(c.req.query('after') ?? 0) || 0;
+  const limit = Math.min(Number(c.req.query('limit') ?? 500) || 500, 1000);
+  const { results } = await c.env.DB.prepare(`SELECT * FROM events WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?`)
+    .bind(c.req.param('id'), after, limit)
+    .all<EventRow>();
+  return c.json({ events: results.map(toEvent), hasMore: results.length === limit });
+});
