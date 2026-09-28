@@ -41,7 +41,13 @@ async function loadTokens() {
 async function register() {
   const tokens = await loadTokens();
   for (const a of AGENTS) {
-    if (tokens[a.slug]) continue;
+    // A saved token outlives a wiped local D1 (new database_id, deleted .wrangler);
+    // the hub then answers 401 and the agent must be registered again.
+    if (tokens[a.slug]) {
+      const probe = await fetch(`${HUB}/ingest/control`, { headers: { Authorization: `Bearer ${tokens[a.slug]}` } });
+      if (probe.ok) continue;
+      delete tokens[a.slug];
+    }
     const res = await fetch(`${HUB}/api/agents`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(a) });
     if (res.status === 409) throw new Error(`${a.slug} ja existe mas o token nao esta em .fake-agents.json — apague o estado local (.wrangler/state) e rode de novo.`);
     if (!res.ok) throw new Error(`Registro de ${a.slug} falhou: ${res.status} ${await res.text()}`);
