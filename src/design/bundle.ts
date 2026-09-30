@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { slugify } from '../infra/git.ts';
 
@@ -15,6 +16,8 @@ export interface DesignFrame {
   scale: number;
   /** Worktree-relative path of the reference PNG. */
   reference: string;
+  /** Of the reference as the intake wrote it: the target of the pixel check must not move. */
+  sha256?: string;
 }
 
 export interface DesignBundle {
@@ -43,6 +46,28 @@ export function prepareDesignDir(worktree: string): string {
   for (const sub of ['reference', 'assets', 'preview', 'check', 'source']) mkdirSync(join(dir, sub), { recursive: true });
   writeFileSync(join(dir, '.gitignore'), '*\n');
   return dir;
+}
+
+const sha256Of = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+/**
+ * Records each reference's hash, for the frames that have none yet. `.design/`
+ * is gitignored, so the audit after each run cannot see a write there, and a
+ * test script could overwrite a reference ("update the snapshot") to pass.
+ */
+export function pinReferences(bundle: DesignBundle, worktree: string): DesignBundle {
+  return { ...bundle, frames: bundle.frames.map((f) => (f.sha256 ? f : { ...f, sha256: sha256Of(join(worktree, f.reference)) })) };
+}
+
+/** The frames whose reference is gone or no longer what was pinned. */
+export function movedReferences(bundle: DesignBundle, worktree: string): string[] {
+  return bundle.frames
+    .filter((f) => {
+      if (!f.sha256) return false;
+      const file = join(worktree, f.reference);
+      return !existsSync(file) || sha256Of(file) !== f.sha256;
+    })
+    .map((f) => f.name);
 }
 
 /** Names for the frames, file-safe and unique in order: desktop, desktop-2… */

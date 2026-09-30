@@ -16,7 +16,7 @@ import {
 import type { AgentRequest, AgentResult, AgentRunner, Role } from '../agents/runner.ts';
 import { EventBuffer, toEvents } from '../agents/stream-to-events.ts';
 import { UsageMeter } from '../agents/usage.ts';
-import type { DesignBundle, DesignSource } from '../design/bundle.ts';
+import { DESIGN_DIR, movedReferences, pinReferences, type DesignBundle, type DesignSource } from '../design/bundle.ts';
 import type { DesignKit } from '../design/kit.ts';
 import { designBrief, visualFix, visualReview } from '../design/prompts.ts';
 import { visualReport, worstMismatch, type VisualResult } from '../design/visual.ts';
@@ -206,11 +206,16 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
       ? ({ model: config.models.opus, effort: 'high' } as const)
       : ({ model: config.models.sonnet, effort: 'medium' } as const);
 
+  /** The Front-end on a design task also writes its harnesses; the references, the spec and the source stay read-only. */
+  const writableOf = (area: Area) => (area === 'front-end' && state.design ? [...writableFor(area, map), `${DESIGN_DIR}/preview/**`] : writableFor(area, map));
+
   const designReport = () => (state.lastVisual && state.design ? visualReport(state.lastVisual, state.design.frames) : null);
 
   /** Code, not a model: serve the project, screenshot each harness, compare with its reference. */
   const checkDesign = async (): Promise<VisualResult> => {
     if (!deps.design) throw new Stop('blocked', 'a tarefa tem design, mas a equipe rodou sem o kit de design');
+    const moved = movedReferences(state.design!, state.worktree!);
+    if (moved.length) throw new Stop('blocked', `referencia do design alterada: ${moved.join(', ')}; ninguem pode mexer em ${DESIGN_DIR}/reference`);
     let visual: VisualResult;
     try {
       visual = await deps.design.check({ worktree: state.worktree!, bundle: state.design!, taskId: id, round: state.iteration, preview: project.preview });
@@ -361,7 +366,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
     if (state.requestRounds >= MAX_REQUEST_ROUNDS) throw new Stop('blocked', `pedidos entre areas nao convergiram em ${MAX_REQUEST_ROUNDS} rodadas`);
     const mine = state.requests.filter((r) => r.to === area);
     await ensureAvailable(area);
-    const writable = writableFor(area, map);
+    const writable = writableOf(area);
     const result = await runAgent(
       area,
       'request',
@@ -428,6 +433,10 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
   };
 
   try {
+    // A task that came through the intake before the references were pinned: pinned now, before anyone works on it again.
+    if (state.design?.frames.some((f) => !f.sha256) && state.worktree && existsSync(state.worktree)) {
+      save({ design: pinReferences(state.design, state.worktree) });
+    }
     while (!isTerminal(state.phase)) {
       await checkpoint();
       switch (state.phase) {
@@ -495,7 +504,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
           if (!project.preview) throw new Stop('blocked', `o projeto ${initial.meta.project} nao tem preview configurado para a checagem visual (preview.command)`);
           let bundle: DesignBundle;
           try {
-            bundle = await deps.design.prepare({ refs: task.meta.design, viewports: task.meta.design_viewports, worktree: state.worktree! });
+            bundle = pinReferences(await deps.design.prepare({ refs: task.meta.design, viewports: task.meta.design_viewports, worktree: state.worktree! }), state.worktree!);
           } catch (err) {
             throw new Stop('blocked', `design: ${(err as Error).message}`);
           }
@@ -551,7 +560,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
           const next = state.order.find((a) => !state.implemented.includes(a));
           if (next) {
             await ensureAvailable(next);
-            const writable = writableFor(next, map);
+            const writable = writableOf(next);
             const result = await runAgent(
               next,
               'implement',
@@ -714,7 +723,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
             break;
           }
           await ensureAvailable(area);
-          const writable = writableFor(area, map);
+          const writable = writableOf(area);
           const result = await runAgent(
             area,
             'fix',

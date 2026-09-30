@@ -8,7 +8,7 @@ import { Budget } from '../src/infra/budget.ts';
 import { exec } from '../src/infra/exec.ts';
 import { commitsAhead, createWorktree, isClean, removeWorktree } from '../src/infra/git.ts';
 import type { DesiredState, Hub, HubEvent, HubRun } from '../src/infra/hub.ts';
-import type { DesignBundle } from '../src/design/bundle.ts';
+import { prepareDesignDir, type DesignBundle } from '../src/design/bundle.ts';
 import type { DesignKit } from '../src/design/kit.ts';
 import { runQueue } from '../src/pipeline/queue.ts';
 import { runTask } from '../src/pipeline/run-task.ts';
@@ -568,9 +568,12 @@ class FakeKit implements DesignKit {
     private readonly mismatches: number[],
     private readonly prepareError?: string,
   ) {}
-  async prepare() {
+  async prepare({ worktree }: { worktree: string }) {
     this.calls.prepare++;
     if (this.prepareError) throw new Error(this.prepareError);
+    // As the real kit does: the reference lands in the gitignored `.design/`.
+    prepareDesignDir(worktree);
+    writeFileSync(join(worktree, this.bundle.frames[0].reference), 'reference-png');
     return this.bundle;
   }
   async check() {
@@ -651,6 +654,66 @@ describe('a task with a design', () => {
     const kit = new FakeKit([0], 'o token do Figma nao tem acesso a este arquivo');
     const outcome = await runTask(designTask(), { ...deps(new FakeRunner(), new FakeHubs(), [true], withPreview()), design: kit });
     expect(outcome).toEqual({ phase: 'blocked', reason: 'design: o token do Figma nao tem acesso a este arquivo' });
+  });
+
+  const opts = { signal: new AbortController().signal, toolUseID: 't', requestId: 'r' } as Parameters<AgentRequest['canUseTool']>[2];
+  const edit = (req: AgentRequest, path: string) => req.canUseTool('Write', { file_path: join(req.cwd, path) }, opts);
+
+  it('lets the Front-end write its harnesses, and nothing else in .design', async () => {
+    const runner = new FakeRunner();
+    await runTask(designTask(), { ...deps(runner, new FakeHubs(), [true], withPreview()), design: new FakeKit([0.003]) });
+    const front = runner.find('front-end:implement')[0];
+    expect(front.prompt).toContain('`.design/preview/` is the\n   only part of `.design/` you may write');
+    for (const allowed of ['.design/preview/desktop.html', '.design/preview/desktop.tsx', 'src/web/App.tsx']) {
+      expect(await edit(front, allowed)).toMatchObject({ behavior: 'allow' });
+    }
+    for (const denied of ['.design/reference/desktop.png', '.design/spec.md', '.design/source/index.html']) {
+      expect(await edit(front, denied)).toMatchObject({ behavior: 'deny', message: expect.stringContaining('fora da area front-end') });
+    }
+  });
+
+  it('keeps .design/preview closed to a task without a design', async () => {
+    const runner = new FakeRunner();
+    await runTask(task(), deps(runner, new FakeHubs()));
+    expect(await edit(runner.find('front-end:implement')[0], '.design/preview/desktop.html')).toMatchObject({ behavior: 'deny' });
+  });
+
+  it('blocks when a reference changes: the target of the pixel check must not move', async () => {
+    const kit = new FakeKit([0.003]);
+    const snapshot = async (req: AgentRequest, n: number) => {
+      // A test script "updating the snapshot": the audit cannot see it, `.design/` is gitignored.
+      writeFileSync(join(req.cwd, '.design/reference/desktop.png'), 'my-own-screenshot');
+      return commitInArea(req, n);
+    };
+    const runner = new FakeRunner({ 'front-end:implement': snapshot });
+    const outcome = await runTask(designTask(), { ...deps(runner, new FakeHubs(), [true], withPreview()), design: kit });
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'referencia do design alterada: desktop; ninguem pode mexer em .design/reference' });
+    expect(kit.calls.check).toBe(0);
+  });
+
+  it('pins the references of a task that went through the intake before they were pinned', async () => {
+    const hubs = new FakeHubs();
+    const t = designTask();
+    const kit = new FakeKit([0.08, 0.003]);
+    hubs.get('team-front-end').state = 'paused';
+    const withRefine = { ...deps(new FakeRunner(), hubs, [true], withPreview()), design: kit };
+    expect(await runTask(t, withRefine)).toMatchObject({ paused: true, reason: 'Front-end pausado' });
+
+    // The state as an older version left it: the bundle, without hashes.
+    const store = new StateStore(join(root, 'state'));
+    const saved = store.load('T-001');
+    store.save({ ...saved, design: { ...saved.design!, frames: saved.design!.frames.map((f) => ({ ...f, sha256: undefined })) } });
+
+    hubs.get('team-front-end').state = 'online';
+    let pinnedWhenWorkStarted: string | undefined;
+    const runner = new FakeRunner({
+      'front-end:implement': async (req, n) => {
+        pinnedWhenWorkStarted = store.load('T-001').design?.frames[0].sha256;
+        return commitInArea(req, n);
+      },
+    });
+    expect((await runTask(readTask(t.path), { ...deps(runner, hubs, [true], withPreview()), design: kit })).phase).toBe('done');
+    expect(pinnedWhenWorkStarted).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 
