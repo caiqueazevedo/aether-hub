@@ -34,8 +34,9 @@ async function unpack(ref: string, sourceDir: string): Promise<void> {
   }
   const ext = extname(ref).toLowerCase();
   if (ext === '.zip') {
-    // Windows' own tar (bsdtar) reads zip files.
-    const r = await exec(`tar -xf "${ref}" -C "${sourceDir}"`, { cwd: sourceDir, timeoutMs: 120_000 });
+    // Windows' own tar (bsdtar) reads zip files; the GNU tar Git puts on the PATH does not, so it is named by path.
+    const tar = process.platform === 'win32' ? `"${join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')}"` : 'tar';
+    const r = await exec(`${tar} -xf "${ref}" -C "${sourceDir}"`, { cwd: sourceDir, timeoutMs: 120_000 });
     if (r.code !== 0) throw new Error(`nao consegui abrir ${basename(ref)}: ${(r.stderr || r.stdout).trim().slice(0, 200)}`);
     return;
   }

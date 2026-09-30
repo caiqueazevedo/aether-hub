@@ -282,6 +282,18 @@ describe.skipIf(!hasBrowser)('in a real browser', () => {
     expect(bundle.sourceDir).toBe('.design/source');
   });
 
+  it.skipIf(process.platform !== 'win32')('opens a real .zip export with the Windows tar, whatever tar comes first on the PATH', async () => {
+    const src = join(dir, 'export');
+    mkdirSync(src);
+    writeFileSync(join(src, 'index.html'), '<!doctype html><html><body style="margin:0"><div style="height:120px;background:#123">Home</div></body></html>');
+    const zip = join(dir, 'home.zip');
+    const made = await exec(`"${join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')}" -a -c -f "${zip}" -C "${src}" index.html`, { cwd: dir, timeoutMs: 30_000 });
+    expect(made.code).toBe(0);
+    expect(readFileSync(zip).subarray(0, 2).toString()).toBe('PK');
+    const bundle = await intakeClaudeDesign({ ref: zip, viewports: ['400x300'], worktree: join(dir, 'wt'), browser });
+    expect(bundle.frames[0]).toMatchObject({ name: 'mobile', width: 400, height: 300 });
+  });
+
   it('passes a harness that matches its reference and fails one that does not, pointing at the region', async () => {
     const wt = join(dir, 'wt');
     prepareDesignDir(wt);
