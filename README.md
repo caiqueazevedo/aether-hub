@@ -195,6 +195,29 @@ Pode terminar também em `failed` ou `cancelled`.
   - `POST /requests/:id/tasks` cria as tarefas e fecha o pedido num lote só.
     Repetir a chamada devolve as mesmas tarefas.
 
+## Serviços (Plantão)
+
+O [Plantão](../plantao) é um supervisor que roda no PC do Caique. Ele liga
+o hub e a equipe no logon e religa o que cair. No hub, ele é o agente
+`plantao` do segmento Aetherius, e os processos que ele cuida aparecem em
+**Serviços**, no topo da página do segmento e na página do próprio agente.
+
+- **Relato:** `PUT /ingest/services` (token de agente) a cada 5 s e em toda
+  mudança.
+  - Grava status, pid, reinícios, último erro e as últimas 100 linhas de log.
+  - Serve também de heartbeat do agente.
+  - Serviço que some do relato sai da tabela.
+- **Controle por pull:** os botões gravam `desired` (ligar/desligar) ou
+  `restart_requested_at` (`POST /api/services/:agente/:serviço/start|stop|restart`).
+  - O Plantão lê isso na resposta do próximo relato, então o botão leva até
+    5 s para valer. O cartão mostra "ligando…" ou "desligando…" enquanto isso.
+- **Vale o pedido mais novo:** um "desligar" no hub e um `plantao start` no
+  PC se resolvem por `desired_at`.
+- **O hub só se reinicia pelo hub** (`stoppable = 0`): desligá-lo daqui
+  deixaria o painel sem volta. Para desligar, use `plantao stop hub` no PC.
+- **Cartão sem relato há mais de 30 s** mostra "sem sinal do Plantão": o PC
+  ou o Plantão está desligado.
+
 ## Desenvolvimento
 
 ```bash

@@ -4,8 +4,10 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { NO_SEGMENT } from '../../shared/types';
 import { SegmentForm } from '../components/SegmentForm';
 import { SegmentIcon } from '../components/SegmentIcon';
+import { ServicesPanel } from '../components/ServicesPanel';
 import { useAgents } from '../hooks/agents';
 import { useSegments } from '../hooks/segments';
+import { useServices } from '../hooks/services';
 import { agentsOfSegment, summarizeSegment } from '../lib/segments';
 import { AgentGrid } from './FleetView';
 
@@ -15,12 +17,15 @@ export function SegmentView() {
   const navigate = useNavigate();
   const agents = useAgents();
   const segments = useSegments();
+  const services = useServices();
   const [editing, setEditing] = useState(false);
 
   const loose = slug === NO_SEGMENT;
   const segment = segments.data.find((s) => s.slug === slug) ?? null;
   const mine = agentsOfSegment(slug, segments.data, agents.data);
   const stats = summarizeSegment(mine);
+  const mineIds = new Set(mine.map((a) => a.id));
+  const segmentServices = services.data.filter((s) => mineIds.has(s.agentId));
   const loading = agents.loading || segments.loading;
 
   if (!loading && !loose && !segment) {
@@ -79,6 +84,8 @@ export function SegmentView() {
           onCancel={() => setEditing(false)}
         />
       )}
+
+      <ServicesPanel services={segmentServices} onChange={services.replace} />
 
       {agents.error && <p className="glass px-4 py-3 text-err">{agents.error}</p>}
       {loading ? (

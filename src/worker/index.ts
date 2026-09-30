@@ -6,6 +6,7 @@ import { backlogRoutes } from './routes/backlog';
 import { hookRoutes } from './routes/hooks';
 import { ingestRoutes } from './routes/ingest';
 import { segmentRoutes } from './routes/segments';
+import { serviceRoutes } from './routes/services';
 
 export { FleetRoom } from './fleet-room';
 
@@ -14,6 +15,7 @@ export const app = new Hono<HubEnv>();
 app.route('/ingest', ingestRoutes);
 app.route('/hooks', hookRoutes);
 app.route('/api/segments', segmentRoutes);
+app.route('/api/services', serviceRoutes);
 app.route('/api', backlogRoutes);
 app.route('/api', apiRoutes);
 app.notFound((c) => c.json({ error: 'Rota nao encontrada' }, 404));

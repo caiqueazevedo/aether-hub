@@ -5,6 +5,7 @@ import type {
   BoardTask,
   DesignUpload,
   DesiredState,
+  FleetService,
   RequestDetail,
   RequestMessage,
   Run,
@@ -78,6 +79,9 @@ export const api = {
   tasks: () => request<{ tasks: BoardTask[] }>('/api/tasks').then((r) => r.tasks),
   patchTask: (id: string, patch: { priority?: number; status?: 'backlog' }) =>
     request<{ task: BoardTask }>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then((r) => r.task),
+  services: () => request<{ services: FleetService[] }>('/api/services').then((r) => r.services),
+  serviceAction: (agentSlug: string, name: string, action: 'start' | 'stop' | 'restart') =>
+    request<{ service: FleetService }>(`/api/services/${agentSlug}/${name}/${action}`, { method: 'POST' }).then((r) => r.service),
   search: (slug: string, date: string, q: string) =>
     request<{ events: AgentEvent[] }>(`/api/agents/${slug}/search?date=${date}&q=${encodeURIComponent(q)}`).then((r) => r.events),
 };

@@ -6,10 +6,12 @@ import { Controls } from '../components/Controls';
 import { HistoryTab } from '../components/HistoryTab';
 import { LiveTab } from '../components/LiveTab';
 import { SegmentPicker } from '../components/SegmentPicker';
+import { ServicesPanel } from '../components/ServicesPanel';
 import { StatusDot } from '../components/StatusDot';
 import { TodayTab } from '../components/TodayTab';
 import { useAgent } from '../hooks/agents';
 import { useSegments } from '../hooks/segments';
+import { useServices } from '../hooks/services';
 import { formatAgo } from '../lib/format';
 
 const TABS = [
@@ -25,6 +27,7 @@ export function AgentView() {
   const tab = (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'live') as TabId;
   const { data: agent, error, loading, replace } = useAgent(slug);
   const segments = useSegments();
+  const services = useServices();
   const segment = agent ? (segments.data.find((s) => s.id === agent.segmentId) ?? null) : null;
 
   const select = (id: TabId) => setParams(id === 'live' ? {} : { tab: id }, { replace: true });
@@ -67,6 +70,8 @@ export function AgentView() {
             </div>
             <Controls agent={agent} onChange={replace} />
           </header>
+
+          <ServicesPanel services={services.data.filter((s) => s.agentId === agent.id)} onChange={services.replace} />
 
           <div className="flex gap-1 border-b border-white/10" role="tablist" aria-label="Visões do agente" onKeyDown={onTabKey}>
             {TABS.map((t) => (

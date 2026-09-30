@@ -191,4 +191,30 @@ export type FleetMessage =
   | { kind: 'events'; agentSlug: string; run: Run; events: AgentEvent[] }
   | { kind: 'segments'; segments: Segment[] }
   | { kind: 'request'; request: BacklogRequest; message?: RequestMessage }
-  | { kind: 'task'; task: BoardTask };
+  | { kind: 'task'; task: BoardTask }
+  | { kind: 'services'; agentId: string; services: FleetService[] };
+
+// --- Services (Plantão) -----------------------------------------------------
+
+export const SERVICE_STATUSES = ['stopped', 'waiting', 'starting', 'running', 'backoff', 'failed', 'external'] as const;
+export type ServiceStatus = (typeof SERVICE_STATUSES)[number];
+
+/** A process a supervisor agent keeps up on the owner's PC, as it last reported it. */
+export interface FleetService {
+  agentId: string;
+  agentSlug: string;
+  name: string;
+  label: string;
+  status: ServiceStatus;
+  pid: number | null;
+  startedAt: number | null;
+  restarts: number;
+  lastError: string | null;
+  /** False: restart only. */
+  stoppable: boolean;
+  logTail: string[];
+  desired: 'on' | 'off';
+  desiredAt: number;
+  restartRequestedAt: number | null;
+  reportedAt: number;
+}
