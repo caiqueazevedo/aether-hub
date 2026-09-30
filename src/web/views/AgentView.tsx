@@ -43,10 +43,7 @@ export function AgentView() {
 
   return (
     <div className="flex flex-col gap-6">
-      <Link
-        to={agent ? `/s/${segment?.slug ?? NO_SEGMENT}` : '/'}
-        className="meta inline-flex w-fit items-center gap-1.5 hover:text-white"
-      >
+      <Link to={agent ? `/s/${segment?.slug ?? NO_SEGMENT}` : '/'} className="ah-back">
         <ArrowLeft className="size-4" strokeWidth={2} aria-hidden /> {agent ? (segment?.name ?? 'Sem segmento') : 'Segmentos'}
       </Link>
 
@@ -60,7 +57,7 @@ export function AgentView() {
               <p className="eyebrow">
                 {agent.project || 'sem projeto'} · {agent.kind === 'claude-code' ? 'Claude Code' : 'runtime'}
               </p>
-              <h1 className="text-3xl font-bold tracking-[-0.015em]">{agent.name}</h1>
+              <h1 className="text-3xl font-bold tracking-heading">{agent.name}</h1>
               <div className="mt-2 flex flex-wrap items-center gap-4">
                 <StatusDot status={agent.status} paused={agent.paused} />
                 {agent.lastSeenAt && <span className="meta">último sinal {formatAgo(agent.lastSeenAt)}</span>}
@@ -84,7 +81,7 @@ export function AgentView() {
                 aria-controls={`panel-${t.id}`}
                 tabIndex={tab === t.id ? 0 : -1}
                 onClick={() => select(t.id)}
-                className={`-mb-px border-b-2 px-4 py-2 text-sm transition-colors ${tab === t.id ? 'border-acc text-white' : 'border-transparent text-white/60 hover:text-white'}`}
+                className="ah-tab"
               >
                 {t.label}
               </button>

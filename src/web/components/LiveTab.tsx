@@ -5,6 +5,7 @@ import { useFleetSignal } from '../hooks/fleet-socket';
 import { allEvents } from '../lib/api';
 import { formatAgo, formatCost, formatDuration, formatTokens } from '../lib/format';
 import { mergeEvents, newerRun } from '../lib/runs';
+import { EmptyState } from './EmptyState';
 import { EventRow } from './EventRow';
 
 /** Distance from the bottom, in px, that still counts as "following" the stream. */
@@ -105,12 +106,10 @@ export function LiveTab({ agent }: { agent: AgentSummary }) {
 
   if (!run) {
     return (
-      <div className="glass px-6 py-12 text-center">
-        <p className="text-lg text-white/80">Nada em andamento.</p>
-        <p className="meta mt-1">
-          {agent.lastEvent ? `Ocioso desde ${formatAgo(agent.lastEvent.ts)} — último: “${agent.lastEvent.message}”` : 'Este agente ainda não reportou nada.'}
-        </p>
-      </div>
+      <EmptyState
+        title="Nada em andamento."
+        hint={agent.lastEvent ? `Ocioso desde ${formatAgo(agent.lastEvent.ts)} — último: “${agent.lastEvent.message}”` : 'Este agente ainda não reportou nada.'}
+      />
     );
   }
 
@@ -147,7 +146,7 @@ export function LiveTab({ agent }: { agent: AgentSummary }) {
       {error && (
         <p role="alert" className="flex flex-wrap items-center gap-3 border-b border-white/10 px-4 py-2 text-sm text-err">
           Não foi possível carregar o histórico deste run ({error}). Os eventos novos continuam chegando.
-          <button type="button" className="meta text-acc hover:underline" onClick={() => setAttempt((n) => n + 1)}>
+          <button type="button" className="ah-link" onClick={() => setAttempt((n) => n + 1)}>
             tentar de novo
           </button>
         </p>
@@ -163,11 +162,7 @@ export function LiveTab({ agent }: { agent: AgentSummary }) {
           {running && <p className="meta px-4 py-2 text-white/30">aguardando o próximo passo…</p>}
         </div>
         {!following && (
-          <button
-            type="button"
-            onClick={jumpToEnd}
-            className="glass absolute right-4 bottom-4 inline-flex items-center gap-1.5 px-3 py-1.5 text-sm text-white hover:border-acc-40"
-          >
+          <button type="button" onClick={jumpToEnd} className="ah-btn ah-btn--glass absolute right-4 bottom-4 px-3 py-1.5 text-white">
             <ArrowDown className="size-4" strokeWidth={2} aria-hidden />
             {unseen > 0 ? `${unseen} novos` : 'Ir para o fim'}
           </button>

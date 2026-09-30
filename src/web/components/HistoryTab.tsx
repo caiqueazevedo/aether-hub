@@ -1,9 +1,10 @@
-import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { AgentEvent, AgentSummary } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatLongDate, localDate } from '../lib/format';
 import { EventRow } from './EventRow';
+import { Search } from './glyphs';
 import { DayTimeline } from './TodayTab';
 
 type Days = Record<string, { runs: number; failures: number }>;
@@ -39,13 +40,13 @@ function Calendar({ month, days, selected, today, onMonth, onPick }: {
   return (
     <div className="glass p-4">
       <div className="mb-3 flex items-center justify-between">
-        <button type="button" className="rounded-[9px] p-1.5 hover:bg-white/5" onClick={() => onMonth(shiftMonth(month, -1))} aria-label="Mês anterior">
+        <button type="button" className="ah-btn ah-btn--ghost" onClick={() => onMonth(shiftMonth(month, -1))} aria-label="Mês anterior">
           <ChevronLeft className="size-4" strokeWidth={2} />
         </button>
         <p className="font-semibold first-letter:uppercase">{monthFmt.format(Date.UTC(y, m - 1, 1))}</p>
         <button
           type="button"
-          className="rounded-[9px] p-1.5 hover:bg-white/5 disabled:opacity-30"
+          className="ah-btn ah-btn--ghost"
           onClick={() => onMonth(shiftMonth(month, 1))}
           disabled={month >= today.slice(0, 7)}
           aria-label="Próximo mês"
@@ -72,9 +73,7 @@ function Calendar({ month, days, selected, today, onMonth, onPick }: {
               onClick={() => onPick(d)}
               aria-pressed={isSel}
               aria-label={`${d}${info ? `, ${info.runs} execuções` : ''}`}
-              className={`relative flex aspect-square flex-col items-center justify-center rounded-[9px] text-sm transition-colors
-                ${isSel ? 'border border-acc-40 bg-acc-faint text-white' : 'hover:bg-white/5'}
-                ${info ? 'text-white' : 'text-white/40'} disabled:opacity-20`}
+              className={`ah-day ${info || isSel ? 'text-white' : 'text-white/40'}`}
             >
               {Number(d.slice(8))}
               {info && <span aria-hidden className={`absolute bottom-1 size-1 rounded-full ${info.failures ? 'bg-err' : 'bg-acc'}`} />}
@@ -154,7 +153,7 @@ export function HistoryTab({ agent }: { agent: AgentSummary }) {
         </label>
       </div>
       <div className="flex min-w-0 flex-col gap-3">
-        <h3 className="text-lg font-bold first-letter:uppercase tracking-[-0.015em]">{formatLongDate(selected)}</h3>
+        <h3 className="text-lg font-bold tracking-heading first-letter:uppercase">{formatLongDate(selected)}</h3>
         {searchError && (
           <p role="alert" className="text-sm text-err">
             A busca falhou ({searchError}).

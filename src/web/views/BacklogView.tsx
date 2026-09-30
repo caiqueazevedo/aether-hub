@@ -10,11 +10,10 @@ import { formatAgo } from '../lib/format';
 
 const DEFAULT_PROJECT = 'agent-hub';
 
-const field =
-  'rounded-[9px] border border-white/10 bg-black/40 px-3 py-2 text-white outline-none placeholder:text-white/30 focus:border-acc-40';
+const field = 'ah-field';
 
-const secondary =
-  'inline-flex items-center rounded-[9px] border border-white/15 px-3 py-2 text-sm text-white/80 hover:border-white/30 hover:text-white focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-acc';
+// The file pickers are labels around a hidden input, so the focus ring follows the input inside.
+const secondary = 'ah-btn ah-btn--secondary px-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-acc';
 
 function RequestForm({ projects, onCreated }: { projects: string[]; onCreated(request: BacklogRequest): void }) {
   const [project, setProject] = useState(DEFAULT_PROJECT);
@@ -159,13 +158,13 @@ function RequestForm({ projects, onCreated }: { projects: string[]; onCreated(re
         {(design.length > 0 || uploading > 0) && (
           <ul className="flex flex-wrap gap-2" aria-label="Design anexado">
             {design.map((d) => (
-              <li key={d.ref} className="flex max-w-full items-center gap-2 rounded-full border border-white/15 py-1 pl-3 pr-1">
+              <li key={d.ref} className="flex max-w-full items-center gap-2 rounded-full border border-white/20 py-1 pr-1 pl-3">
                 <DesignRef value={d.ref} label={d.label} />
                 <button
                   type="button"
                   onClick={() => setDesign((list) => list.filter((x) => x.ref !== d.ref))}
                   aria-label={`Remover ${d.label ?? d.ref}`}
-                  className="rounded-full p-1 text-white/40 hover:bg-white/10 hover:text-white"
+                  className="rounded-full p-1 text-white/40 transition-colors hover:bg-white/10 hover:text-white"
                 >
                   <X aria-hidden className="size-3.5" />
                 </button>
@@ -211,11 +210,7 @@ function RequestForm({ projects, onCreated }: { projects: string[]; onCreated(re
       )}
 
       <div>
-        <button
-          type="submit"
-          disabled={busy || uploading > 0}
-          className="rounded-[9px] border border-acc-40 bg-acc-faint px-4 py-2 text-sm text-white disabled:opacity-40"
-        >
+        <button type="submit" disabled={busy || uploading > 0} className="ah-btn ah-btn--accent">
           Registrar pedido
         </button>
       </div>
@@ -228,13 +223,10 @@ function RequestRow({ request }: { request: BacklogRequest }) {
   const waiting = request.status === 'needs_input';
   return (
     <li>
-      <Link
-        to={`/backlog/${request.id}`}
-        className={`glass flex flex-col gap-1.5 px-4 py-3 transition-colors hover:border-white/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acc ${waiting ? 'border-acc-40' : ''}`}
-      >
+      <Link to={`/backlog/${request.id}`} className={`glass ah-card flex flex-col gap-1.5 px-4 py-3 ${waiting ? 'ah-card--working' : ''}`}>
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <span className="meta">{request.id}</span>
-          <span className="min-w-0 flex-1 break-words">{request.title}</span>
+          <span className="min-w-0 flex-1 wrap-anywhere">{request.title}</span>
           <span className={`meta ${status.cls}`}>{status.label}</span>
         </div>
         {waiting && request.question && <p className="text-sm text-white/80">{request.question}</p>}
@@ -259,7 +251,7 @@ export function BacklogView() {
     <div className="flex flex-col gap-6">
       <div>
         <p className="eyebrow">Equipe</p>
-        <h1 className="text-3xl font-bold tracking-[-0.015em]">Backlog</h1>
+        <h1 className="text-3xl font-bold tracking-heading">Backlog</h1>
         <p className="meta mt-1">
           {requests.data.length} {requests.data.length === 1 ? 'pedido' : 'pedidos'}
           {waiting > 0 && <span className="text-acc"> · {waiting} esperando você</span>}

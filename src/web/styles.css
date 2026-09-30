@@ -1,73 +1,117 @@
 @import 'tailwindcss';
 
-/* Aetherion identity: one accent, glass over black, stroke not fill. */
+/*
+ * Agent Hub Design System, theme "Nebula": violet accent, blue/cyan signal glows,
+ * navy-black field, hexagon tiles. Token names mirror the design handoff
+ * (tokens/colors.css, typography.css, spacing.css) so each value traces back to it.
+ */
 :root {
-  --bg: #000000;
-  --acc: #3b82f6;
-  --acc-40: #3b82f666;
-  --acc-glow: #3b82f659;
-  --acc-faint: #3b82f624;
+  --bg: #07080f;
+  --bg-deep: #0b0c1a;
+  --bg-violet: #2a1052;
+  --acc: #8b5cf6;
+  --acc-40: #8b5cf666;
+  --acc-glow: #8b5cf659;
+  --acc-faint: #8b5cf624;
+  --acc-strong: #a78bfa;
+  --signal: #60a5fa;
+  --signal-glow: #60a5fa80;
+  --signal-cyan: #67e8f9;
+  --signal-cyan-40: #67e8f966;
   --glass: rgba(255, 255, 255, 0.05);
   --glass-edge: rgba(255, 255, 255, 0.12);
   --ok: #34d399;
   --err: #fb7185;
-  --special: #8b5cf6;
+  --err-40: rgb(251 113 133 / 0.4);
+  --white: #ffffff;
+  --white-80: rgb(255 255 255 / 0.8);
+  --white-60: rgb(255 255 255 / 0.6);
+  --white-40: rgb(255 255 255 / 0.4);
+  --white-30: rgb(255 255 255 / 0.3);
+  --white-25: rgb(255 255 255 / 0.25);
+  --white-20: rgb(255 255 255 / 0.2);
+  --white-10: rgb(255 255 255 / 0.1);
+  --white-05: rgb(255 255 255 / 0.05);
+  --white-03: rgb(255 255 255 / 0.03);
+  --black-40: rgb(0 0 0 / 0.4);
+  /* The overlay chrome on the graph canvas and the sidebar: the page colour, see-through. */
+  --bg-55: rgb(7 8 15 / 0.55);
+  --bg-60: rgb(7 8 15 / 0.6);
+  --hex-fill-from: rgb(20 18 40 / 0.95);
+  --hex-fill-to: rgb(10 10 22 / 0.95);
+
+  --blur-glass: blur(24px) saturate(140%);
+  --ease-default: cubic-bezier(0.4, 0, 0.2, 1);
+  --hex-clip: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
 }
 
 @theme {
   --font-sans: 'Nunito', 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --color-bg: var(--bg);
   --color-acc: var(--acc);
   --color-acc-40: var(--acc-40);
+  --color-acc-glow: var(--acc-glow);
   --color-acc-faint: var(--acc-faint);
+  --color-acc-strong: var(--acc-strong);
+  --color-signal: var(--signal);
+  --color-signal-cyan: var(--signal-cyan);
+  --color-signal-cyan-40: var(--signal-cyan-40);
   --color-ok: var(--ok);
   --color-err: var(--err);
-  --color-special: var(--special);
+  --color-err-40: var(--err-40);
+  --color-glass: var(--glass);
+  --color-glass-edge: var(--glass-edge);
+
+  /* No line height of its own: 11px text sits on the line of whatever holds it. */
+  --text-2xs: 11px;
+  --text-wordmark: 22px;
+  --text-wordmark--line-height: 32px;
+
+  --tracking-heading: -0.015em;
+  --tracking-logo: -0.04em;
+  --tracking-eyebrow: 0.12em;
+
   --radius-glass: 14px;
   --radius-glass-sm: 9px;
 }
 
-html,
-body {
-  background: var(--bg);
-  color: #fff;
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  min-height: 100%;
+@layer base {
+  html,
+  body {
+    background: var(--bg);
+    color: var(--white);
+    font-family: var(--font-sans);
+    /* The design sets no line height: text without an explicit one sits at the font's own. */
+    line-height: normal;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100%;
+  }
+
+  a:hover {
+    color: var(--white);
+  }
+
+  /* The single wallpaper: the violet halo the glass sits over. */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background:
+      radial-gradient(70rem 50rem at 100% 0%, color-mix(in oklab, var(--bg-violet) 90%, transparent), transparent 65%),
+      radial-gradient(60rem 40rem at 85% -10%, var(--acc-faint), transparent 60%),
+      radial-gradient(40rem 30rem at -10% 110%, var(--acc-faint), transparent 60%),
+      var(--bg);
+  }
 }
 
-/* The single wallpaper: the accent halo the glass sits over. */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  background:
-    radial-gradient(60rem 40rem at 85% -10%, var(--acc-faint), transparent 60%),
-    radial-gradient(40rem 30rem at -10% 110%, var(--acc-faint), transparent 60%),
-    #000;
-}
-
-@utility glass {
-  background: var(--glass);
-  border: 1px solid var(--glass-edge);
-  border-radius: var(--radius-glass);
-  backdrop-filter: blur(24px) saturate(140%);
-  -webkit-backdrop-filter: blur(24px) saturate(140%);
-}
-
-@utility eyebrow {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgb(255 255 255 / 0.3);
-}
-
-@utility meta {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: rgb(255 255 255 / 0.6);
+@utility pulse-ring {
+  animation: pulse-ring 1.6s ease-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
 }
 
 @keyframes pulse-ring {
@@ -79,12 +123,470 @@ body::before {
   }
 }
 
-.pulse-ring {
-  animation: pulse-ring 1.6s ease-out infinite;
+@keyframes ah-hex-pulse {
+  0% {
+    transform: translateX(-50%) scale(1);
+    opacity: 0.5;
+  }
+  100% {
+    transform: translateX(-50%) scale(1.5);
+    opacity: 0;
+  }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .pulse-ring {
-    animation: none;
+/*
+ * Component classes of the design system (tokens/base.css + components.css). A layer
+ * below the utilities, so a utility on the same element still wins over them.
+ */
+@layer components {
+  .glass {
+    background: var(--glass);
+    border: 1px solid var(--glass-edge);
+    border-radius: var(--radius-glass);
+    backdrop-filter: var(--blur-glass);
+    -webkit-backdrop-filter: var(--blur-glass);
+  }
+  .eyebrow {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--white-30);
+  }
+  .meta {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--white-60);
+  }
+
+  .ah-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: var(--radius-glass-sm);
+    border: 1px solid var(--white-10);
+    background: transparent;
+    font-size: 14px;
+    line-height: 20px;
+    cursor: pointer;
+    transition:
+      color 0.15s,
+      background-color 0.15s,
+      border-color 0.15s;
+    white-space: nowrap;
+  }
+  .ah-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+  .ah-btn--secondary {
+    color: var(--white-80);
+    padding: 8px 16px;
+  }
+  .ah-btn--secondary:hover:not(:disabled) {
+    background: var(--white-05);
+  }
+  .ah-btn--control {
+    color: var(--white-80);
+    padding: 6px 10px;
+  }
+  .ah-btn--control:hover:not(:disabled) {
+    border-color: var(--white-25);
+    background: var(--white-05);
+  }
+  .ah-btn--accent {
+    border-color: var(--acc-40);
+    background: var(--acc-faint);
+    color: var(--white);
+    padding: 8px 16px;
+  }
+  .ah-btn--pressed {
+    border-color: var(--acc-40);
+    background: var(--acc-faint);
+    color: var(--white);
+  }
+  .ah-btn--pressed:disabled {
+    opacity: 1;
+  }
+  .ah-btn--glass {
+    background: var(--glass);
+    border-color: var(--glass-edge);
+    border-radius: var(--radius-glass);
+    backdrop-filter: var(--blur-glass);
+    -webkit-backdrop-filter: var(--blur-glass);
+    color: var(--white-80);
+    padding: 8px 12px;
+  }
+  .ah-btn--glass:hover:not(:disabled) {
+    border-color: var(--white-25);
+    color: var(--white);
+  }
+  .ah-btn--danger {
+    color: var(--err);
+    padding: 8px 12px;
+  }
+  .ah-btn--danger:hover:not(:disabled) {
+    border-color: var(--err-40);
+  }
+  .ah-btn--icon {
+    padding: 8px;
+    color: var(--white-60);
+  }
+  .ah-btn--icon:hover:not(:disabled) {
+    border-color: var(--white-25);
+    color: var(--white);
+  }
+  .ah-btn--ghost {
+    border-color: transparent;
+    padding: 6px;
+    color: inherit;
+  }
+  .ah-btn--ghost:hover:not(:disabled) {
+    background: var(--white-05);
+  }
+  .ah-btn--ghost:disabled {
+    opacity: 0.3;
+  }
+
+  .ah-link {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--acc);
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  .ah-link:hover {
+    text-decoration: underline;
+  }
+
+  .ah-back {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--white-60);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: fit-content;
+    cursor: pointer;
+  }
+  .ah-back:hover {
+    color: var(--white);
+  }
+
+  .ah-card {
+    transition: border-color 0.15s;
+    cursor: pointer;
+  }
+  .ah-card:hover {
+    border-color: var(--white-25);
+  }
+  .ah-card--working {
+    border-color: var(--acc-40);
+  }
+  .ah-card:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: 2px;
+  }
+
+  .ah-row {
+    border-radius: var(--radius-glass-sm);
+    padding: 8px 12px;
+    list-style: none;
+  }
+  .ah-row:hover {
+    background: var(--white-03);
+  }
+  .ah-row--highlight,
+  .ah-row--highlight:hover {
+    background: var(--acc-faint);
+  }
+
+  .ah-field {
+    border-radius: var(--radius-glass-sm);
+    border: 1px solid var(--white-10);
+    background: var(--black-40);
+    padding: 8px 12px;
+    color: var(--white);
+    outline: none;
+    font-size: 16px;
+    line-height: 24px;
+  }
+  .ah-field::placeholder {
+    color: var(--white-30);
+  }
+  .ah-field:focus {
+    border-color: var(--acc-40);
+  }
+
+  .ah-select {
+    border-radius: var(--radius-glass-sm);
+    border: 1px solid var(--white-10);
+    background: #000;
+    padding: 4px 8px;
+    font-size: 14px;
+    line-height: 20px;
+    color: rgb(255 255 255 / 0.9);
+    outline: none;
+  }
+  .ah-select:focus {
+    border-color: var(--acc-40);
+  }
+  .ah-select:disabled {
+    opacity: 0.5;
+  }
+
+  .ah-seg-btn {
+    border-radius: var(--radius-glass-sm);
+    padding: 4px 12px;
+    font-size: 14px;
+    line-height: 20px;
+    border: 0;
+    background: transparent;
+    color: var(--white-60);
+    cursor: pointer;
+  }
+  .ah-seg-btn:hover {
+    color: var(--white);
+  }
+  .ah-seg-btn[aria-pressed='true'] {
+    background: var(--acc-faint);
+    color: var(--white);
+  }
+  /* Compact, quiet variant overlaid on the graph. */
+  .ah-seg-btn--sm {
+    padding: 3px 10px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 16px;
+    border-radius: 9999px;
+    color: var(--white-40);
+  }
+  .ah-seg-btn--sm:hover {
+    color: var(--white-80);
+  }
+  .ah-seg-btn--sm[aria-pressed='true'] {
+    background: var(--white-10);
+    color: var(--white);
+  }
+  /* The pill row the compact buttons and the zoom control sit in. */
+  .ah-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 9999px;
+    border: 1px solid var(--white-10);
+    background: var(--bg-55);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  .ah-tab {
+    margin-bottom: -1px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    padding: 8px 16px;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--white-60);
+    cursor: pointer;
+    transition:
+      color 0.15s,
+      border-color 0.15s;
+  }
+  .ah-tab:hover {
+    color: var(--white);
+  }
+  .ah-tab[aria-selected='true'] {
+    border-bottom-color: var(--acc);
+    color: var(--white);
+  }
+
+  .ah-day {
+    position: relative;
+    display: flex;
+    aspect-ratio: 1;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-glass-sm);
+    font-size: 14px;
+    border: 1px solid transparent;
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+  .ah-day:hover:not(:disabled) {
+    background: var(--white-05);
+  }
+  .ah-day[aria-pressed='true'] {
+    border-color: var(--acc-40);
+    background: var(--acc-faint);
+    color: var(--white);
+  }
+  .ah-day:disabled {
+    opacity: 0.2;
+    cursor: default;
+  }
+
+  /* Hex tile: pointy-top hexagon, thin accent stroke (a ::before fill under a 1.5px-inset ::after), soft glow. */
+  .ah-hex {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    aspect-ratio: 0.866;
+    filter: drop-shadow(0 0 6px var(--acc-glow));
+  }
+  .ah-hex::before,
+  .ah-hex::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    clip-path: var(--hex-clip);
+  }
+  .ah-hex::before {
+    background: var(--acc-40);
+  }
+  .ah-hex::after {
+    inset: 1.5px;
+    background: linear-gradient(160deg, var(--hex-fill-from), var(--hex-fill-to));
+  }
+  .ah-hex > * {
+    position: relative;
+    z-index: 1;
+  }
+  .ah-hex--signal {
+    filter: drop-shadow(0 0 6px var(--signal-glow));
+  }
+  .ah-hex--signal::before {
+    background: var(--signal-cyan-40);
+  }
+  .ah-hex--working {
+    filter: drop-shadow(0 0 10px var(--acc-glow));
+  }
+  .ah-hex--working::before {
+    background: var(--acc);
+  }
+  .ah-hex--selected {
+    filter: drop-shadow(0 0 14px var(--acc-glow));
+  }
+  .ah-hex--selected::before {
+    background: var(--acc);
+  }
+  .ah-hex--offline {
+    filter: none;
+  }
+  .ah-hex--offline::before {
+    background: var(--white-20);
+  }
+  .ah-hex--offline > * {
+    opacity: 0.5;
+  }
+  .ah-hex-pulse {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    aspect-ratio: 0.866;
+    clip-path: var(--hex-clip);
+    background: var(--acc);
+    pointer-events: none;
+    animation: ah-hex-pulse 2s ease-out infinite;
+  }
+
+  /* Agent graph (spatial view of a segment). */
+  .ah-gnode {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    width: 150px;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    text-align: center;
+  }
+  .ah-gnode .ah-hex {
+    transition: transform 0.15s;
+  }
+  .ah-gnode:hover .ah-hex {
+    transform: scale(1.05);
+  }
+  .ah-gnode:focus-visible {
+    outline: none;
+  }
+  .ah-gnode:focus-visible .ah-hex::before {
+    background: var(--acc);
+  }
+  .ah-canvas {
+    cursor: grab;
+    touch-action: none;
+    background: radial-gradient(50rem 30rem at 45% 20%, var(--acc-faint), transparent 70%);
+  }
+  .ah-canvas--drag {
+    cursor: grabbing;
+  }
+
+  /* Sidebar. */
+  .ah-side {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 20px 12px;
+    border-right: 1px solid var(--white-10);
+    background: var(--bg-60);
+    backdrop-filter: var(--blur-glass);
+    -webkit-backdrop-filter: var(--blur-glass);
+    transition: width 0.2s var(--ease-default);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .ah-side-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 40px;
+    padding: 4px 8px;
+    border-radius: var(--radius-glass-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--white-60);
+    font-size: 14px;
+    line-height: 20px;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      color 0.15s,
+      background-color 0.15s,
+      border-color 0.15s;
+    white-space: nowrap;
+  }
+  .ah-side-item:hover {
+    background: var(--white-05);
+    color: var(--white);
+  }
+  .ah-side-item[aria-current='page'] {
+    background: var(--acc-faint);
+    border-color: var(--acc-40);
+    color: var(--white);
+  }
+  .ah-side-item:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ah-hex-pulse {
+      animation: none;
+      opacity: 0;
+    }
   }
 }
