@@ -133,13 +133,10 @@ describe('timeline helpers', () => {
 // --- Controls -----------------------------------------------------------------
 
 describe('Controls', () => {
-  it('disables everything for a watch-only Claude Code agent and says why', () => {
+  it('shows no controls for a watch-only Claude Code agent, and says why', () => {
     render(<Controls agent={agent({ kind: 'claude-code', controllable: false })} onChange={() => {}} />);
-    for (const name of ['Iniciar', 'Pausar', 'Desligar']) {
-      const btn = screen.getByRole('button', { name });
-      expect(btn).toBeDisabled();
-      expect(btn).toHaveAttribute('title', expect.stringContaining('só observa'));
-    }
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.getByText('Só observação')).toHaveAttribute('title', expect.stringContaining('só observa'));
   });
 
   it('marks the current state and posts the new one', async () => {

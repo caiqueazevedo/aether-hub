@@ -1,6 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie } from 'hono/cookie';
-import type { AgentRow, HubEnv } from './env';
+import type { AgentRow, CollectorRow, HubEnv } from './env';
 
 // --- Dashboard: Cloudflare Access -------------------------------------------
 
@@ -97,13 +97,25 @@ export function generateAgentToken(): string {
   return `ah_${b64}`;
 }
 
+async function bearerHash(c: Context<HubEnv>): Promise<string | null> {
+  const match = /^Bearer\s+(\S+)$/i.exec(c.req.header('Authorization') ?? '');
+  return match ? sha256Hex(match[1]) : null;
+}
+
 async function agentFromBearer(c: Context<HubEnv>): Promise<AgentRow | null> {
-  const header = c.req.header('Authorization') ?? '';
-  const match = /^Bearer\s+(\S+)$/i.exec(header);
-  if (!match) return null;
-  const hash = await sha256Hex(match[1]);
+  const hash = await bearerHash(c);
+  if (!hash) return null;
   return c.env.DB.prepare('SELECT * FROM agents WHERE token_hash = ?').bind(hash).first<AgentRow>();
 }
+
+/** Gate for Claude Code hooks: the token is a project's collector, not an agent. */
+export const requireCollector: MiddlewareHandler<HubEnv> = async (c, next) => {
+  const hash = await bearerHash(c);
+  const collector = hash ? await c.env.DB.prepare('SELECT * FROM collectors WHERE token_hash = ?').bind(hash).first<CollectorRow>() : null;
+  if (!collector) return c.json({ error: 'Token de coletor invalido' }, 401);
+  c.set('collector', collector);
+  return next();
+};
 
 /** Gate for agent-facing routes; the token identifies the agent, so no slug is trusted from the body. */
 export const requireAgent: MiddlewareHandler<HubEnv> = async (c, next) => {

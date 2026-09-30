@@ -87,6 +87,39 @@ O token volta **uma única vez** e o hub guarda só o hash SHA-256. Ele vai como
 secret no lado do agente (ex.: `AGENT_HUB_TOKEN` no Supabase). `kind:
 "claude-code"` cria um agente só-leitura.
 
+## Subagentes do Claude Code
+
+Os subagentes de um projeto entram por **hooks HTTP** do Claude Code, não por
+token de agente:
+
+```bash
+node scripts/connect-claude-code.mjs --repo G:/aetherion-os/external-apps/questlog --project questlog
+```
+
+O script registra um **coletor** para o projeto (`POST /api/collectors`) e
+grava os hooks no `.claude/settings.local.json` do repo. Esse arquivo é local e
+fica fora do git, então o token não vaza. Rodar o script de novo substitui os
+hooks do hub e preserva os outros.
+
+- **Agente por tipo.** O hub cria um agente só-leitura para cada `agent_type`
+  que aparecer, com slug `<tipo>-<projeto>`. Cada invocação vira um run com o
+  `agent_id` como `externalId`.
+- **Título do run.** O `SubagentStart` não traz a tarefa. O título vem do
+  `PreToolUse` da ferramenta `Agent` na sessão principal, casado pela sessão e
+  pelo tipo, na ordem de lançamento.
+- **Eventos.**
+  - `PostToolUse` vira uma linha por ferramenta, com o caminho relativo ao
+    projeto.
+  - `PostToolUseFailure` vira erro.
+  - `SubagentStop` fecha o run e usa a última mensagem como resumo.
+- **Resposta sempre 204 vazio.** O Claude Code espera cada hook HTTP antes de
+  seguir, e um corpo JSON seria lido como decisão do hook. Hub desligado é falha
+  de conexão, que o Claude Code trata como não-bloqueante.
+- **Limites.**
+  - Os hooks só carregam em sessão aberta **dentro** do repo.
+  - Tokens e custo do subagente ainda não entram: estão no transcript local,
+    que o hub não lê.
+
 ## Desenvolvimento
 
 ```bash

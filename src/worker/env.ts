@@ -24,6 +24,14 @@ export interface AgentRow {
   updated_at: number;
 }
 
+export interface CollectorRow {
+  id: string;
+  slug: string;
+  project: string;
+  token_hash: string;
+  created_at: number;
+}
+
 export interface RunRow {
   id: string;
   agent_id: string;
@@ -53,5 +61,5 @@ export interface EventRow {
 
 export interface HubEnv {
   Bindings: Bindings;
-  Variables: { userEmail: string; agent: AgentRow };
+  Variables: { userEmail: string; agent: AgentRow; collector: CollectorRow };
 }

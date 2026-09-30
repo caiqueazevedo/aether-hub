@@ -64,6 +64,26 @@ apiRoutes.post('/agents', async (c) => {
   return c.json({ agent: await summarize(c.env.DB, row), token }, 201);
 });
 
+const NewCollector = z.object({
+  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,48}$/),
+  project: z.string().min(1).max(80),
+});
+
+/** Registers a project's Claude Code hooks. Like agents, the token is shown once. */
+apiRoutes.post('/collectors', async (c) => {
+  const parsed = NewCollector.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Corpo invalido', issues: parsed.error.issues }, 400);
+  const token = generateAgentToken();
+  const row = await c.env.DB.prepare(
+    `INSERT INTO collectors (id, slug, project, token_hash, created_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (slug) DO NOTHING RETURNING slug, project`,
+  )
+    .bind(crypto.randomUUID(), parsed.data.slug, parsed.data.project, await sha256Hex(token), Date.now())
+    .first<{ slug: string; project: string }>();
+  if (!row) return c.json({ error: 'Slug ja existe' }, 409);
+  return c.json({ collector: row, token }, 201);
+});
+
 apiRoutes.get('/agents/:slug', async (c) => {
   const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
   if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
