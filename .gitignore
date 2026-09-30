@@ -6,3 +6,4 @@ dist/
 coverage/
 graphify-out/
 .fake-agents.json
+.worktrees/

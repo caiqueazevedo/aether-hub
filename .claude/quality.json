@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "_": "Manifesto de qualidade do repo. Fonte unica dos comandos reais — lido pelo /verify, pelos hooks e pelo portao da equipe autonoma (agent-team). null = etapa nao configurada.",
+  "commands": {
+    "lint": null,
+    "typecheck": "pnpm typecheck",
+    "test": "pnpm test",
+    "e2e": null,
+    "build": "pnpm build"
+  },
+  "coverage": { "min": null },
+  "commit": {
+    "types": ["feature", "bugfix", "release", "refactor", "docs", "test", "chore", "hotfix"],
+    "type_aliases": { "feat": "feature", "fix": "bugfix" },
+    "scopes": null,
+    "scope_required": false,
+    "subject_max": 72
+  },
+  "gate": { "commit": { "run": [], "blocking": true }, "stop": { "run": [], "blocking": false } },
+  "known_issues": [
+    "lint: null — o repo ainda nao tem ESLint.",
+    "test roda dois projetos: worker (vitest-pool-workers, workerd) e web (jsdom)."
+  ]
+}
