@@ -20,6 +20,7 @@ export interface AgentRow {
   heartbeat_ttl_s: number | null;
   last_seen_at: number | null;
   token_hash: string;
+  segment_id: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -29,7 +30,18 @@ export interface CollectorRow {
   slug: string;
   project: string;
   token_hash: string;
+  segment_id: string | null;
   created_at: number;
+}
+
+export interface SegmentRow {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  icon: string;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface RunRow {

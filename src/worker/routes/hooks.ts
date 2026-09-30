@@ -29,7 +29,7 @@ hookRoutes.post('/claude-code', async (c) => {
     return c.body(null, 204);
   }
 
-  const agent = await ensureSubagent(c.env.DB, action.agentType, collector.project, collector.slug);
+  const agent = await ensureSubagent(c.env.DB, action.agentType, collector.project, collector.slug, collector.segment_id ?? null);
   const input = action.input;
   if (action.claimTitle) {
     input.run.title = (await claimTask(c.env.DB, action.sessionId, action.agentType)) ?? action.agentType;

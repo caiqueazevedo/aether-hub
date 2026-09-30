@@ -1,7 +1,8 @@
 import { Link, Route, Routes } from 'react-router';
 import { FleetSocketProvider, useFleetSocket } from './hooks/fleet-socket';
 import { AgentView } from './views/AgentView';
-import { FleetView } from './views/FleetView';
+import { SegmentsView } from './views/SegmentsView';
+import { SegmentView } from './views/SegmentView';
 
 function ConnectionBadge() {
   const { connected } = useFleetSocket();
@@ -25,7 +26,8 @@ export function App() {
         </header>
         <main>
           <Routes>
-            <Route path="/" element={<FleetView />} />
+            <Route path="/" element={<SegmentsView />} />
+            <Route path="/s/:segment" element={<SegmentView />} />
             <Route path="/agents/:slug" element={<AgentView />} />
             <Route path="*" element={<p className="meta">Página não encontrada.</p>} />
           </Routes>

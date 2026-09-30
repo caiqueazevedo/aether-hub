@@ -87,13 +87,37 @@ O token volta **uma única vez** e o hub guarda só o hash SHA-256. Ele vai como
 secret no lado do agente (ex.: `AGENT_HUB_TOKEN` no Supabase). `kind:
 "claude-code"` cria um agente só-leitura.
 
+## Segmentos
+
+A tela inicial mostra **segmentos**, não agentes: cada um agrupa os agentes de
+uma área, por exemplo **Pogo** para os de Pokémon GO e **Aetherius** para a
+equipe autônoma. Entrar num segmento mostra os agentes dele, com os mesmos
+filtros de status e projeto.
+
+- **Segmento não é projeto.** O `project` diz de onde o agente vem; o segmento
+  diz onde ele aparece, e pode juntar vários projetos.
+- **Um segmento por agente, no máximo.** Agente sem segmento aparece no card
+  "Sem segmento", que só existe enquanto houver algum.
+- **Gestão pela tela:**
+  - criar ("Novo segmento") e editar ou apagar ("Editar", na página do
+    segmento);
+  - mover um agente pelo seletor "Segmento" na página dele.
+  - Apagar um segmento nunca apaga agentes: eles voltam para "Sem segmento".
+- **Registro já no segmento:** `POST /api/agents` e `POST /api/collectors`
+  aceitam `segment` (slug). O subagente do Claude Code que um coletor cria
+  pela primeira vez **herda o segmento do coletor**. `PATCH /api/collectors/:slug`
+  aponta um coletor existente para outro segmento.
+- **Visual:** segmentos se distinguem por ícone e nome, não por cor. A tela
+  inicial mostra todos ao mesmo tempo, e a identidade admite um acento por
+  tela.
+
 ## Subagentes do Claude Code
 
 Os subagentes de um projeto entram por **hooks HTTP** do Claude Code, não por
 token de agente:
 
 ```bash
-node scripts/connect-claude-code.mjs --repo G:/aetherion-os/external-apps/questlog --project questlog
+node scripts/connect-claude-code.mjs --repo G:/aetherion-os/external-apps/questlog --project questlog --segment pogo
 ```
 
 O script registra um **coletor** para o projeto (`POST /api/collectors`) e

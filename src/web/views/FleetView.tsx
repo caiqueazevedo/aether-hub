@@ -4,7 +4,6 @@ import { Link } from 'react-router';
 import type { AgentStatus, AgentSummary } from '../../shared/types';
 import { Controls } from '../components/Controls';
 import { StatusDot } from '../components/StatusDot';
-import { useAgents } from '../hooks/agents';
 import { formatAgo, formatCost } from '../lib/format';
 
 type StatusFilter = 'all' | AgentStatus;
@@ -77,73 +76,62 @@ function AgentCard({ agent, onChange }: { agent: AgentSummary; onChange(a: Agent
   );
 }
 
-export function FleetView() {
-  const { data: agents, error, loading, replace } = useAgents();
+/**
+ * The agents of one segment: status and project filters plus the card grid.
+ * The page around it (SegmentView) owns the header and decides which agents come in.
+ */
+export function AgentGrid({ agents, onChange, empty }: { agents: AgentSummary[]; onChange(a: AgentSummary): void; empty: string }) {
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [project, setProject] = useState('all');
 
   const projects = useMemo(() => [...new Set(agents.map((a) => a.project).filter(Boolean))].sort(), [agents]);
   const shown = agents.filter((a) => (filter === 'all' || a.status === filter) && (project === 'all' || a.project === project));
-  const counts = {
-    working: agents.filter((a) => a.status === 'working').length,
-    online: agents.filter((a) => a.status === 'online').length,
-    offline: agents.filter((a) => a.status === 'offline').length,
-  };
+
+  if (agents.length === 0) {
+    return (
+      <div className="glass px-6 py-12 text-center">
+        <p className="text-lg">{empty}</p>
+        <p className="meta mt-1">Mova um agente para cá pela página dele, no seletor “Segmento”.</p>
+      </div>
+    );
+  }
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="eyebrow">Frota</p>
-          <h1 className="text-3xl font-bold tracking-[-0.015em]">Agentes</h1>
-          <p className="meta mt-1">
-            {counts.working} trabalhando · {counts.online} online · {counts.offline} offline
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <div className="glass flex p-1" role="group" aria-label="Filtrar por status">
-            {FILTERS.map((f) => (
-              <button
-                key={f.value}
-                type="button"
-                aria-pressed={filter === f.value}
-                onClick={() => setFilter(f.value)}
-                className={`rounded-[9px] px-3 py-1 text-sm ${filter === f.value ? 'bg-acc-faint text-white' : 'text-white/60 hover:text-white'}`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-          {projects.length > 1 && (
-            <select
-              value={project}
-              onChange={(e) => setProject(e.target.value)}
-              aria-label="Filtrar por projeto"
-              className="glass bg-black px-3 py-1 text-sm text-white/80"
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap gap-2">
+        <div className="glass flex p-1" role="group" aria-label="Filtrar por status">
+          {FILTERS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              aria-pressed={filter === f.value}
+              onClick={() => setFilter(f.value)}
+              className={`rounded-[9px] px-3 py-1 text-sm ${filter === f.value ? 'bg-acc-faint text-white' : 'text-white/60 hover:text-white'}`}
             >
-              <option value="all">Todos os projetos</option>
-              {projects.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-          )}
+              {f.label}
+            </button>
+          ))}
         </div>
+        {projects.length > 1 && (
+          <select
+            value={project}
+            onChange={(e) => setProject(e.target.value)}
+            aria-label="Filtrar por projeto"
+            className="glass bg-black px-3 py-1 text-sm text-white/80"
+          >
+            <option value="all">Todos os projetos</option>
+            {projects.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
-
-      {error && <p className="glass px-4 py-3 text-err">{error}</p>}
-      {loading && <p className="meta">carregando…</p>}
-      {!loading && agents.length === 0 && !error && (
-        <div className="glass px-6 py-12 text-center">
-          <p className="text-lg">Nenhum agente registrado.</p>
-          <p className="meta mt-1">Registre com POST /api/agents — veja o README.</p>
-        </div>
-      )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {shown.map((a) => (
-          <AgentCard key={a.id} agent={a} onChange={replace} />
+          <AgentCard key={a.id} agent={a} onChange={onChange} />
         ))}
       </div>
     </div>

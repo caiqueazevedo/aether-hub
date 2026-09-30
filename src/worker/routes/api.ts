@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { generateAgentToken, requireAccess, sha256Hex } from '../auth';
 import { agentBySlug, summarize, summarizeAll, toEvent, toRun } from '../db';
 import type { AgentRow, EventRow, HubEnv, RunRow } from '../env';
+import { resolveSegment, SegmentRef } from '../segments';
 import { fleetRoom, pushToFleet } from '../fleet-room';
 import { dayRange, localDate, monthRange } from '../time';
 
@@ -26,6 +27,7 @@ const NewAgent = z.object({
   project: z.string().max(80).default(''),
   description: z.string().max(500).default(''),
   heartbeatTtlS: z.number().int().positive().nullable().default(null),
+  segment: SegmentRef,
 });
 
 /** Registers an agent. The token is returned once and only its hash is kept. */
@@ -33,12 +35,14 @@ apiRoutes.post('/agents', async (c) => {
   const parsed = NewAgent.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Corpo invalido', issues: parsed.error.issues }, 400);
   const a = parsed.data;
+  const segment = await resolveSegment(c.env.DB, a.segment);
+  if (!segment.ok) return c.json({ error: segment.error }, 400);
 
   const token = generateAgentToken();
   const now = Date.now();
   const row = await c.env.DB.prepare(
-    `INSERT INTO agents (id, slug, name, kind, project, description, controllable, heartbeat_ttl_s, token_hash, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO agents (id, slug, name, kind, project, description, controllable, heartbeat_ttl_s, token_hash, segment_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (slug) DO NOTHING
      RETURNING *`,
   )
@@ -53,6 +57,7 @@ apiRoutes.post('/agents', async (c) => {
       a.kind === 'runtime' ? 1 : 0,
       a.heartbeatTtlS,
       await sha256Hex(token),
+      segment.id ?? null,
       now,
       now,
     )
@@ -67,21 +72,58 @@ apiRoutes.post('/agents', async (c) => {
 const NewCollector = z.object({
   slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,48}$/),
   project: z.string().min(1).max(80),
+  /** Subagents this collector creates are born in this segment. */
+  segment: SegmentRef,
 });
 
 /** Registers a project's Claude Code hooks. Like agents, the token is shown once. */
 apiRoutes.post('/collectors', async (c) => {
   const parsed = NewCollector.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Corpo invalido', issues: parsed.error.issues }, 400);
+  const segment = await resolveSegment(c.env.DB, parsed.data.segment);
+  if (!segment.ok) return c.json({ error: segment.error }, 400);
   const token = generateAgentToken();
   const row = await c.env.DB.prepare(
-    `INSERT INTO collectors (id, slug, project, token_hash, created_at) VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO collectors (id, slug, project, token_hash, segment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (slug) DO NOTHING RETURNING slug, project`,
   )
-    .bind(crypto.randomUUID(), parsed.data.slug, parsed.data.project, await sha256Hex(token), Date.now())
+    .bind(crypto.randomUUID(), parsed.data.slug, parsed.data.project, await sha256Hex(token), segment.id ?? null, Date.now())
     .first<{ slug: string; project: string }>();
   if (!row) return c.json({ error: 'Slug ja existe' }, 409);
   return c.json({ collector: row, token }, 201);
+});
+
+const MoveBody = z.object({ segment: z.string().min(1).nullable() });
+
+/** Points an existing collector at a segment; only subagents created from now on inherit it. */
+apiRoutes.patch('/collectors/:slug', async (c) => {
+  const parsed = MoveBody.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Corpo invalido' }, 400);
+  const segment = await resolveSegment(c.env.DB, parsed.data.segment);
+  if (!segment.ok) return c.json({ error: segment.error }, 400);
+  const row = await c.env.DB.prepare('UPDATE collectors SET segment_id = ? WHERE slug = ? RETURNING slug, project')
+    .bind(segment.id ?? null, c.req.param('slug'))
+    .first<{ slug: string; project: string }>();
+  if (!row) return c.json({ error: 'Coletor nao encontrado' }, 404);
+  return c.json({ collector: { ...row, segment: parsed.data.segment } });
+});
+
+/** Moves an agent to another segment, or back to "Sem segmento" with `null`. */
+apiRoutes.patch('/agents/:slug', async (c) => {
+  const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
+  if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
+  const parsed = MoveBody.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Corpo invalido' }, 400);
+  const segment = await resolveSegment(c.env.DB, parsed.data.segment);
+  if (!segment.ok) return c.json({ error: segment.error }, 400);
+
+  const now = Date.now();
+  const row = await c.env.DB.prepare('UPDATE agents SET segment_id = ?, updated_at = ? WHERE id = ? RETURNING *')
+    .bind(segment.id ?? null, now, agent.id)
+    .first<AgentRow>();
+  const summary = await summarize(c.env.DB, row!);
+  pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'agent', agent: summary }]);
+  return c.json({ agent: summary });
 });
 
 apiRoutes.get('/agents/:slug', async (c) => {

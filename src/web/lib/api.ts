@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentSummary, DesiredState, Run } from '../../shared/types';
+import type { AgentEvent, AgentSummary, DesiredState, Run, Segment, SegmentIcon } from '../../shared/types';
 
 export class ApiError extends Error {
   constructor(
@@ -32,6 +32,15 @@ export const api = {
     request<{ days: Record<string, { runs: number; failures: number }> }>(`/api/agents/${slug}/days?month=${month}`).then((r) => r.days),
   events: (runId: string, after = 0) =>
     request<{ events: AgentEvent[]; hasMore: boolean }>(`/api/runs/${runId}/events?after=${after}`),
+  segments: () => request<{ segments: Segment[] }>('/api/segments').then((r) => r.segments),
+  createSegment: (input: { name: string; description: string; icon: SegmentIcon }) =>
+    request<{ segment: Segment }>('/api/segments', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.segment),
+  updateSegment: (slug: string, input: { name?: string; description?: string; icon?: SegmentIcon }) =>
+    request<{ segment: Segment }>(`/api/segments/${slug}`, { method: 'PATCH', body: JSON.stringify(input) }).then((r) => r.segment),
+  deleteSegment: (slug: string) => request<{ released: number }>(`/api/segments/${slug}`, { method: 'DELETE' }),
+  /** `null` releases the agent to "Sem segmento". */
+  moveAgent: (agentSlug: string, segmentSlug: string | null) =>
+    request<{ agent: AgentSummary }>(`/api/agents/${agentSlug}`, { method: 'PATCH', body: JSON.stringify({ segment: segmentSlug }) }).then((r) => r.agent),
   search: (slug: string, date: string, q: string) =>
     request<{ events: AgentEvent[] }>(`/api/agents/${slug}/search?date=${date}&q=${encodeURIComponent(q)}`).then((r) => r.events),
 };

@@ -1,11 +1,13 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentSummary } from '../../shared/types';
+import type { AgentSummary, Segment } from '../../shared/types';
 import { FleetSocketProvider } from '../hooks/fleet-socket';
+import { groupBySegment, summarizeSegment } from '../lib/segments';
 import { AgentView } from './AgentView';
-import { FleetView } from './FleetView';
+import { SegmentsView } from './SegmentsView';
+import { SegmentView } from './SegmentView';
 
 class SilentSocket {
   static OPEN = 1;
@@ -23,6 +25,7 @@ const agent = (over: Partial<AgentSummary>): AgentSummary => ({
   name: 'X',
   kind: 'runtime',
   project: 'questlog',
+  segmentId: null,
   description: '',
   controllable: true,
   desiredState: 'online',
@@ -36,26 +39,81 @@ const agent = (over: Partial<AgentSummary>): AgentSummary => ({
   ...over,
 });
 
+const SEGMENTS: Segment[] = [
+  { id: 'seg-aeth', slug: 'aetherius', name: 'Aetherius', description: 'A equipe autônoma', icon: 'bot' },
+  { id: 'seg-pogo', slug: 'pogo', name: 'Pogo', description: 'Agentes do Questlog, Pokémon GO', icon: 'gamepad-2' },
+  { id: 'seg-empty', slug: 'vazio', name: 'Vazio', description: '', icon: 'folder' },
+];
+
+const event = (message: string, ts: number) => ({ id: ts, runId: 'r', agentId: 'a', ts, type: 'stage' as const, level: 'info' as const, message, payload: null });
+
 const FLEET = [
-  agent({ slug: 'willow', name: 'Willow', status: 'working', project: 'questlog' }),
-  agent({ slug: 'auditor', name: 'Auditor', kind: 'claude-code', controllable: false, status: 'offline', project: 'questlog' }),
+  agent({
+    slug: 'willow',
+    name: 'Willow',
+    status: 'working',
+    segmentId: 'seg-pogo',
+    lastEvent: event('Coletando páginas', 20),
+    today: { runs: 2, failures: 1, costUsd: 0.5 },
+  }),
+  agent({ slug: 'auditor', name: 'Auditor', kind: 'claude-code', controllable: false, status: 'offline', segmentId: 'seg-pogo', today: { runs: 1, failures: 0, costUsd: 0.25 } }),
+  agent({ slug: 'overlay', name: 'Overlay', status: 'online', segmentId: 'seg-pogo', project: 'questlog-overlay' }),
+  agent({ slug: 'team', name: 'Equipe autônoma', status: 'online', segmentId: 'seg-aeth', project: 'agent-team' }),
   agent({ slug: 'lyra', name: 'Lyra', status: 'online', project: 'aetherion' }),
 ];
 
-function serve(body: unknown) {
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+interface Call {
+  method: string;
+  url: string;
+  body: unknown;
+}
+
+/** A scripted hub API; returns the calls it saw so tests can check what the page sent. */
+function serve(opts: { agents?: AgentSummary[]; failMove?: boolean } = {}) {
+  const agents = opts.agents ?? FLEET;
+  const calls: Call[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
-    if (url === '/api/agents') return new Response(JSON.stringify({ agents: FLEET }), { status: 200 });
-    if (url.startsWith('/api/agents/willow/runs')) return new Response(JSON.stringify({ runs: [] }), { status: 200 });
-    if (url.startsWith('/api/agents/willow/days')) return new Response(JSON.stringify({ days: {} }), { status: 200 });
-    if (url === '/api/agents/willow') return new Response(JSON.stringify(body), { status: 200 });
-    return new Response('{}', { status: 404 });
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ method, url, body });
+    const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+
+    if (url === '/api/segments' && method === 'GET') return json({ segments: SEGMENTS });
+    if (url === '/api/segments' && method === 'POST') return json({ segment: { id: 'seg-new', slug: 'novo', description: '', ...body } }, 201);
+    if (url.startsWith('/api/segments/') && method === 'DELETE') return json({ released: 3 });
+    if (url === '/api/agents') return json({ agents });
+    if (url === '/api/agents/willow' && method === 'PATCH') {
+      if (opts.failMove) return json({ error: 'segmento "aetherius" nao existe' }, 400);
+      const target = SEGMENTS.find((s) => s.slug === (body as { segment: string }).segment);
+      return json({ agent: { ...FLEET[0], segmentId: target?.id ?? null, asOf: 1 } });
+    }
+    if (url === '/api/agents/willow') return json({ agent: FLEET[0] });
+    if (url.startsWith('/api/agents/willow/runs')) return json({ runs: [] });
+    if (url.startsWith('/api/agents/willow/days')) return json({ days: {} });
+    return json({}, 404);
   });
+  return calls;
 }
 
 function Where() {
-  const { search } = useLocation();
-  return <output data-testid="search">{search}</output>;
+  const { pathname, search } = useLocation();
+  return <output data-testid="where">{`${pathname}${search}`}</output>;
+}
+
+function renderAt(path: string) {
+  return render(
+    <FleetSocketProvider url="ws://t">
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/" element={<SegmentsView />} />
+          <Route path="/s/:segment" element={<SegmentView />} />
+          <Route path="/agents/:slug" element={<AgentView />} />
+        </Routes>
+        <Where />
+      </MemoryRouter>
+    </FleetSocketProvider>,
+  );
 }
 
 beforeEach(() => vi.stubGlobal('WebSocket', SilentSocket));
@@ -64,52 +122,133 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('FleetView', () => {
-  it('counts statuses and filters by status and project', async () => {
-    serve({});
-    render(
-      <FleetSocketProvider url="ws://t">
-        <MemoryRouter>
-          <FleetView />
-        </MemoryRouter>
-      </FleetSocketProvider>,
-    );
+describe('segment helpers', () => {
+  it('groups agents in the segments order, with the loose ones last, including those whose segment is gone', () => {
+    const orphan = agent({ slug: 'orphan', segmentId: 'seg-deleted' });
+    const groups = groupBySegment(SEGMENTS, [...FLEET, orphan]);
+    expect(groups.map((g) => [g.slug, g.agents.map((a) => a.slug)])).toEqual([
+      ['aetherius', ['team']],
+      ['pogo', ['willow', 'auditor', 'overlay']],
+      ['vazio', []],
+      ['sem-segmento', ['lyra', 'orphan']],
+    ]);
+  });
 
-    expect(await screen.findByText('1 trabalhando · 1 online · 1 offline')).toBeInTheDocument();
-    expect(screen.getAllByRole('article')).toHaveLength(3);
+  it('shows no "Sem segmento" group when every agent has a segment', () => {
+    expect(groupBySegment(SEGMENTS, FLEET.slice(0, 4)).map((g) => g.slug)).not.toContain('sem-segmento');
+  });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Trabalhando' }));
-    expect(screen.getAllByRole('article').map((a) => within(a).getByText(/Willow|Auditor|Lyra/).textContent)).toEqual(['Willow']);
-    expect(screen.getByRole('button', { name: 'Trabalhando' })).toHaveAttribute('aria-pressed', 'true');
-
-    await userEvent.click(screen.getByRole('button', { name: 'Todos' }));
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filtrar por projeto' }), 'aetherion');
-    expect(screen.getAllByRole('article')).toHaveLength(1);
-    expect(screen.getByRole('link', { name: 'Abrir Lyra' })).toHaveAttribute('href', '/agents/lyra');
+  it('sums a segment and picks the latest thing a working agent reported', () => {
+    const second = agent({ slug: 'w2', name: 'W2', status: 'working', lastEvent: event('mais recente', 30) });
+    const stats = summarizeSegment([...FLEET.slice(0, 3), second]);
+    expect(stats).toMatchObject({ total: 4, working: 2, online: 1, offline: 1, today: { runs: 3, failures: 1, costUsd: 0.75 } });
+    expect(stats.doingNow).toEqual({ agent: 'W2', message: 'mais recente' });
   });
 });
 
-describe('AgentView tabs', () => {
-  it('moves between tabs with the arrow keys and keeps the tab in the URL', async () => {
-    serve({ agent: FLEET[0] });
-    render(
-      <FleetSocketProvider url="ws://t">
-        <MemoryRouter initialEntries={['/agents/willow']}>
-          <Routes>
-            <Route
-              path="/agents/:slug"
-              element={
-                <>
-                  <AgentView />
-                  <Where />
-                </>
-              }
-            />
-          </Routes>
-        </MemoryRouter>
-      </FleetSocketProvider>,
-    );
+describe('SegmentsView (home)', () => {
+  it('shows one card per segment with its numbers, then the loose agents', async () => {
+    serve();
+    renderAt('/');
+    const pogo = await screen.findByRole('link', { name: /Pogo/ });
+    expect(pogo).toHaveAttribute('href', '/s/pogo');
+    expect(within(pogo).getByText('3 agentes')).toBeInTheDocument();
+    expect(within(pogo).getByText(/1 trabalhando/)).toBeInTheDocument();
+    expect(within(pogo).getByText('Coletando páginas')).toBeInTheDocument();
+    expect(within(pogo).getByText('3 runs')).toBeInTheDocument();
+    expect(within(pogo).getByText('US$ 0,75')).toBeInTheDocument();
 
+    const cards = screen.getAllByRole('link').filter((l) => l.getAttribute('href')?.startsWith('/s/'));
+    expect(cards.map((c) => c.getAttribute('href'))).toEqual(['/s/aetherius', '/s/pogo', '/s/vazio', '/s/sem-segmento']);
+    expect(within(screen.getByRole('link', { name: /Vazio/ })).getByText('Nenhum agente ainda.')).toBeInTheDocument();
+  });
+
+  it('creates a segment from the form', async () => {
+    const calls = serve();
+    renderAt('/');
+    await userEvent.click(await screen.findByRole('button', { name: /Novo segmento/ }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Nome' }), 'Laboratório');
+    await userEvent.click(screen.getByRole('button', { name: 'Laboratório' })); // the flask icon
+    await userEvent.click(screen.getByRole('button', { name: 'Criar segmento' }));
+
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Novo segmento' })).not.toBeInTheDocument());
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ name: 'Laboratório', description: '', icon: 'flask-conical' });
+  });
+});
+
+describe('SegmentView', () => {
+  it('shows only the agents of the segment, keeping the status and project filters', async () => {
+    serve();
+    renderAt('/s/pogo');
+    expect(await screen.findByRole('heading', { name: 'Pogo' })).toBeInTheDocument();
+    expect(screen.getAllByRole('article').map((a) => within(a).getByRole('link').getAttribute('aria-label'))).toEqual([
+      'Abrir Willow',
+      'Abrir Auditor',
+      'Abrir Overlay',
+    ]);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Trabalhando' }));
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Todos' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filtrar por projeto' }), 'questlog-overlay');
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+  });
+
+  it('lists the loose agents under sem-segmento, and says when a segment no longer exists', async () => {
+    serve();
+    const { unmount } = renderAt('/s/sem-segmento');
+    expect(await screen.findByRole('heading', { name: 'Sem segmento' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Abrir Lyra' })).toBeInTheDocument();
+    unmount();
+
+    renderAt('/s/apagado');
+    expect(await screen.findByText('Este segmento não existe mais.')).toBeInTheDocument();
+  });
+
+  it('asks before deleting, says how many agents are released, and goes home after', async () => {
+    const calls = serve();
+    renderAt('/s/pogo');
+    await userEvent.click(await screen.findByRole('button', { name: /Editar/ }));
+
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await userEvent.click(screen.getByRole('button', { name: /Apagar segmento/ }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('3 agentes vão para "Sem segmento"'));
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+
+    confirm.mockReturnValue(true);
+    await userEvent.click(screen.getByRole('button', { name: /Apagar segmento/ }));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/));
+    expect(calls.find((c) => c.method === 'DELETE')?.url).toBe('/api/segments/pogo');
+  });
+});
+
+describe('AgentView', () => {
+  it('leads back to the agent segment and moves the agent from its page', async () => {
+    const calls = serve();
+    renderAt('/agents/willow');
+    const back = await screen.findByRole('link', { name: /Pogo/ });
+    expect(back).toHaveAttribute('href', '/s/pogo');
+
+    const picker = await screen.findByRole('combobox', { name: 'Segmento' });
+    await waitFor(() => expect(picker).toHaveValue('pogo'));
+    await userEvent.selectOptions(picker, 'aetherius');
+    await waitFor(() => expect(screen.getByRole('link', { name: /Aetherius/ })).toHaveAttribute('href', '/s/aetherius'));
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ segment: 'aetherius' });
+  });
+
+  it('snaps back and says why when the move is refused', async () => {
+    serve({ failMove: true });
+    renderAt('/agents/willow');
+    const picker = await screen.findByRole('combobox', { name: 'Segmento' });
+    await waitFor(() => expect(picker).toHaveValue('pogo'));
+    await userEvent.selectOptions(picker, 'aetherius');
+    expect(await screen.findByRole('alert')).toHaveTextContent('nao existe');
+    expect(picker).toHaveValue('pogo');
+  });
+
+  it('moves between tabs with the arrow keys and keeps the tab in the URL', async () => {
+    serve();
+    renderAt('/agents/willow');
     const live = await screen.findByRole('tab', { name: 'Ao vivo' });
     expect(live).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'tab-live');
@@ -117,7 +256,7 @@ describe('AgentView tabs', () => {
     live.focus();
     await userEvent.keyboard('{ArrowRight}');
     expect(screen.getByRole('tab', { name: 'Hoje' })).toHaveFocus();
-    expect(screen.getByTestId('search')).toHaveTextContent('?tab=today');
+    expect(screen.getByTestId('where')).toHaveTextContent('?tab=today');
 
     await userEvent.keyboard('{ArrowLeft}{ArrowLeft}');
     expect(screen.getByRole('tab', { name: 'Histórico' })).toHaveAttribute('aria-selected', 'true');

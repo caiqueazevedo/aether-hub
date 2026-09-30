@@ -1,12 +1,15 @@
 import { ArrowLeft } from 'lucide-react';
 import type { KeyboardEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
+import { NO_SEGMENT } from '../../shared/types';
 import { Controls } from '../components/Controls';
 import { HistoryTab } from '../components/HistoryTab';
 import { LiveTab } from '../components/LiveTab';
+import { SegmentPicker } from '../components/SegmentPicker';
 import { StatusDot } from '../components/StatusDot';
 import { TodayTab } from '../components/TodayTab';
 import { useAgent } from '../hooks/agents';
+import { useSegments } from '../hooks/segments';
 import { formatAgo } from '../lib/format';
 
 const TABS = [
@@ -21,6 +24,8 @@ export function AgentView() {
   const [params, setParams] = useSearchParams();
   const tab = (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'live') as TabId;
   const { data: agent, error, loading, replace } = useAgent(slug);
+  const segments = useSegments();
+  const segment = agent ? (segments.data.find((s) => s.id === agent.segmentId) ?? null) : null;
 
   const select = (id: TabId) => setParams(id === 'live' ? {} : { tab: id }, { replace: true });
 
@@ -35,8 +40,11 @@ export function AgentView() {
 
   return (
     <div className="flex flex-col gap-6">
-      <Link to="/" className="meta inline-flex w-fit items-center gap-1.5 hover:text-white">
-        <ArrowLeft className="size-4" strokeWidth={2} aria-hidden /> Frota
+      <Link
+        to={agent ? `/s/${segment?.slug ?? NO_SEGMENT}` : '/'}
+        className="meta inline-flex w-fit items-center gap-1.5 hover:text-white"
+      >
+        <ArrowLeft className="size-4" strokeWidth={2} aria-hidden /> {agent ? (segment?.name ?? 'Sem segmento') : 'Segmentos'}
       </Link>
 
       {error && <p className="glass px-4 py-3 text-err">{error}</p>}
@@ -53,6 +61,7 @@ export function AgentView() {
               <div className="mt-2 flex flex-wrap items-center gap-4">
                 <StatusDot status={agent.status} paused={agent.paused} />
                 {agent.lastSeenAt && <span className="meta">último sinal {formatAgo(agent.lastSeenAt)}</span>}
+                <SegmentPicker agent={agent} segments={segments.data} onChange={replace} />
               </div>
               {agent.description && <p className="mt-2 max-w-2xl text-sm text-white/60">{agent.description}</p>}
             </div>

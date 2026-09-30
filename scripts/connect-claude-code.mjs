@@ -1,6 +1,6 @@
 // Connects a repo's Claude Code subagents to the hub.
 //
-//   node scripts/connect-claude-code.mjs --repo G:/aetherion-os/external-apps/questlog --project questlog
+//   node scripts/connect-claude-code.mjs --repo G:/aetherion-os/external-apps/questlog --project questlog --segment pogo
 //
 // Registers a collector for the project and writes HTTP hooks into the repo's
 // .claude/settings.local.json — local-only (gitignored), so the token stays
@@ -16,11 +16,13 @@ const { values: args } = parseArgs({
     repo: { type: 'string' },
     project: { type: 'string' },
     slug: { type: 'string' },
+    /** Subagents this collector creates are born in this hub segment. */
+    segment: { type: 'string' },
     hub: { type: 'string', default: process.env.HUB_URL ?? 'http://localhost:5178' },
   },
 });
 if (!args.repo || !args.project) {
-  console.error('Uso: node scripts/connect-claude-code.mjs --repo <caminho do repo> --project <nome> [--slug cc-<nome>] [--hub URL]');
+  console.error('Uso: node scripts/connect-claude-code.mjs --repo <caminho do repo> --project <nome> [--segment <slug>] [--slug cc-<nome>] [--hub URL]');
   process.exit(1);
 }
 
@@ -30,7 +32,7 @@ const slug = args.slug ?? `cc-${args.project.toLowerCase().replace(/[^a-z0-9]+/g
 const res = await fetch(`${args.hub}/api/collectors`, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ slug, project: args.project }),
+  body: JSON.stringify({ slug, project: args.project, segment: args.segment }),
 }).catch(() => null);
 if (!res) {
   console.error(`O hub nao respondeu em ${args.hub}. Rode \`pnpm dev\` antes.`);

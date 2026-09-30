@@ -185,13 +185,19 @@ export function agentSlug(agentType: string, project: string): string {
  * The hub agent behind a subagent type, created on first sight. It is
  * watch-only and gets a token nobody holds: it reports through the collector.
  */
-export async function ensureSubagent(db: D1Database, agentType: string, project: string, collectorSlug: string): Promise<AgentRow> {
+export async function ensureSubagent(
+  db: D1Database,
+  agentType: string,
+  project: string,
+  collectorSlug: string,
+  segmentId: string | null = null,
+): Promise<AgentRow> {
   const slug = agentSlug(agentType, project);
   const now = Date.now();
   const created = await db
     .prepare(
-      `INSERT INTO agents (id, slug, name, kind, project, description, controllable, token_hash, created_at, updated_at)
-       VALUES (?, ?, ?, 'claude-code', ?, ?, 0, ?, ?, ?)
+      `INSERT INTO agents (id, slug, name, kind, project, description, controllable, token_hash, segment_id, created_at, updated_at)
+       VALUES (?, ?, ?, 'claude-code', ?, ?, 0, ?, ?, ?, ?)
        ON CONFLICT (slug) DO NOTHING
        RETURNING *`,
     )
@@ -202,6 +208,8 @@ export async function ensureSubagent(db: D1Database, agentType: string, project:
       project,
       `Subagente do Claude Code, registrado pelo coletor ${collectorSlug}.`,
       await sha256Hex(crypto.randomUUID()),
+      // Born where the collector points; moving it later is the Caique's call, not the collector's.
+      segmentId,
       now,
       now,
     )
