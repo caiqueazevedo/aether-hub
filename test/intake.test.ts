@@ -7,6 +7,7 @@ import { TeamConfig } from '../src/config.ts';
 import { Budget } from '../src/infra/budget.ts';
 import type { DesiredState, Hub, HubEvent, HubRun } from '../src/infra/hub.ts';
 import { IntakeItem, runIntake, writeIntake } from '../src/pipeline/intake.ts';
+import { FileTaskStore } from '../src/tasks/store.ts';
 import { listTasks, TaskMeta, writeTask } from '../src/tasks/task-file.ts';
 import rawConfig from '../team.config.ts';
 
@@ -30,10 +31,10 @@ const item = (over: Partial<Record<string, unknown>> = {}) =>
   });
 
 describe('writing the list as tasks', () => {
-  const write = (items: IntakeItem[]) => writeIntake(items, { project: 'agent-hub', source: 'lista.md', tasksDir: join(dir, 'tasks') });
+  const write = (items: IntakeItem[]) => writeIntake(items, { project: 'agent-hub', source: 'lista.md', tasks: new FileTaskStore(join(dir, 'tasks')) });
 
-  it('writes clear items already refined, so the Tasks sub-agent does not read them again', () => {
-    const { created } = write([item(), item({ title: 'Criar CI', areas: ['cloud'], complexity: 2, priority: 1 })]);
+  it('writes clear items already refined, so the Tasks sub-agent does not read them again', async () => {
+    const { created } = await write([item(), item({ title: 'Criar CI', areas: ['cloud'], complexity: 2, priority: 1 })]);
     expect(created.map((t) => [t.meta.id, t.meta.status, t.meta.areas, t.meta.complexity, t.meta.priority])).toEqual([
       ['T-001', 'backlog', ['back-end', 'front-end'], 3, 2],
       ['T-002', 'backlog', ['cloud'], 2, 1],
@@ -42,17 +43,17 @@ describe('writing the list as tasks', () => {
     expect(created[0].brief).toBe('Somar o custo do dia de cada segmento na home.');
   });
 
-  it('holds a vague item back with the question, and one with no area too', () => {
-    const { questions } = write([item({ title: 'Melhorar a home', question: 'Melhorar o que na home?' }), item({ title: 'Algo', areas: [] })]);
+  it('holds a vague item back with the question, and one with no area too', async () => {
+    const { questions } = await write([item({ title: 'Melhorar a home', question: 'Melhorar o que na home?' }), item({ title: 'Algo', areas: [] })]);
     expect(questions.map((t) => [t.meta.status, t.meta.blocked_reason, t.meta.areas])).toEqual([
       ['blocked', 'Tech-lead pergunta: Melhorar o que na home?', []],
       ['blocked', 'Tech-lead pergunta: quais areas essa tarefa envolve?', []],
     ]);
   });
 
-  it('skips what is already in the backlog and numbers after the last task', () => {
+  it('skips what is already in the backlog and numbers after the last task', async () => {
     writeTask({ path: join(dir, 'tasks', 'T-004-x.md'), meta: TaskMeta.parse({ id: 'T-004', title: 'Mostrar custo por segmento', project: 'agent-hub' }), brief: 'x' });
-    const { created, duplicates } = write([item(), item({ title: 'Criar CI', areas: ['cloud'] }), item({ title: 'Criar  CI!' })]);
+    const { created, duplicates } = await write([item(), item({ title: 'Criar CI', areas: ['cloud'] }), item({ title: 'Criar  CI!' })]);
     expect(duplicates).toEqual([
       { title: 'Mostrar custo por segmento', id: 'T-004' },
       { title: 'Criar  CI!', id: 'T-005' },
@@ -60,8 +61,8 @@ describe('writing the list as tasks', () => {
     expect(created.map((t) => t.meta.id)).toEqual(['T-005']);
   });
 
-  it('carries the design links of an item into its task', () => {
-    const { created } = write([item({ design: ['https://www.figma.com/design/AbC/Hub?node-id=1-2', 'https://www.figma.com/design/AbC/Hub?node-id=1-3'] })]);
+  it('carries the design links of an item into its task', async () => {
+    const { created } = await write([item({ design: ['https://www.figma.com/design/AbC/Hub?node-id=1-2', 'https://www.figma.com/design/AbC/Hub?node-id=1-3'] })]);
     expect(created[0].meta.design).toEqual(['https://www.figma.com/design/AbC/Hub?node-id=1-2', 'https://www.figma.com/design/AbC/Hub?node-id=1-3']);
   });
 
@@ -103,7 +104,7 @@ describe('the Tech-lead reading a list', () => {
     };
     const hub = new StubHub(state);
     const budget = new Budget(join(dir, 'state'), config.budget);
-    const deps = { config, runner, hubs: () => hub, budget, tasksDir: join(dir, 'tasks'), now: () => 1 };
+    const deps = { config, runner, hubs: () => hub, budget, tasks: new FileTaskStore(join(dir, 'tasks')), now: () => 1 };
     return { calls, hub, budget, deps };
   }
 

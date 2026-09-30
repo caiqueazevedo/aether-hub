@@ -1,5 +1,8 @@
 // Client for the Agent Hub ingest API. Reporting is best-effort by design: the
 // hub being down must never stop a task that is already paying for tokens.
+// The backlog (TeamHub, at the end) is the exception: it is state, so it throws.
+
+import type { BoardTask } from '../tasks/store.ts';
 
 export type EventType = 'stage' | 'tool_call' | 'tool_result' | 'model_call' | 'message' | 'log' | 'error' | 'state';
 
@@ -110,4 +113,182 @@ export function chunk<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
+}
+
+// --- Backlog (/ingest/team) ---------------------------------------------------
+
+export type RequestStatus = 'new' | 'refining' | 'needs_input' | 'refined' | 'failed' | 'cancelled';
+
+export interface BacklogRequest {
+  id: string;
+  project: string;
+  title: string;
+  brief: string;
+  priority: number;
+  status: RequestStatus;
+  question: string | null;
+  failure: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type MessageAuthor = 'owner' | 'tasks' | 'tech-lead' | 'system';
+
+export interface RequestMessage {
+  id: number;
+  author: MessageAuthor;
+  kind: 'question' | 'answer' | 'note';
+  text: string;
+  at: number;
+}
+
+export interface RequestDetail {
+  request: BacklogRequest;
+  messages: RequestMessage[];
+  tasks: BoardTask[];
+}
+
+export interface RefinedTask {
+  title: string;
+  brief: string;
+  complexity: number;
+  areas: string[];
+  criteria: string[];
+  priority: number;
+}
+
+/** What the hub pushes to the team's socket. */
+export type TeamSignal = { kind: 'request'; request: BacklogRequest } | { kind: 'task'; task: BoardTask };
+
+/** The request was cancelled, or someone else holds it: whoever was working on it stops. */
+export class RequestClosed extends Error {}
+
+/**
+ * The team's side of the hub backlog. Every call throws when the hub does not
+ * answer: the backlog is state, not a report.
+ */
+export interface TeamHub {
+  requests(statuses: RequestStatus[]): Promise<BacklogRequest[]>;
+  /** null when the request is not waiting anymore (another run took it, or it was cancelled). */
+  claim(id: string): Promise<RequestDetail | null>;
+  say(id: string, message: { author: Exclude<MessageAuthor, 'owner'>; kind: RequestMessage['kind']; text: string }): Promise<void>;
+  ask(id: string, question: string): Promise<void>;
+  fail(id: string, reason: string): Promise<void>;
+  createTasks(id: string, tasks: RefinedTask[]): Promise<BoardTask[]>;
+  tasks(): Promise<BoardTask[]>;
+  createTask(task: Record<string, unknown>): Promise<BoardTask>;
+  patchTask(id: string, patch: Record<string, unknown>): Promise<BoardTask>;
+  /** Keeps a socket open, reconnecting; `onOpen` runs on every (re)connect, when missed pushes must be re-read. */
+  subscribe(handlers: { onSignal(signal: TeamSignal): void; onOpen(): void; onClose?(): void }): () => void;
+}
+
+const BACKLOG_TIMEOUT_MS = 15_000;
+const MAX_BACKOFF_MS = 30_000;
+const PING_MS = 25_000;
+
+export class HttpTeamHub implements TeamHub {
+  constructor(
+    private readonly url: string,
+    private readonly token: string,
+    private readonly log: (msg: string) => void = console.warn,
+  ) {}
+
+  private async call<T>(method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
+    const res = await fetch(`${this.url}/ingest/team${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.token}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(BACKLOG_TIMEOUT_MS),
+    });
+    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+    if (res.status === 409) throw new RequestClosed(data.error ?? 'pedido fechado');
+    if (!res.ok) throw new Error(`hub ${method} ${path}: ${res.status} ${data.error ?? ''}`.trim());
+    return { status: res.status, data };
+  }
+
+  async requests(statuses: RequestStatus[]) {
+    return (await this.call<{ requests: BacklogRequest[] }>('GET', `/requests?status=${statuses.join(',')}`)).data.requests;
+  }
+
+  async claim(id: string) {
+    try {
+      return (await this.call<RequestDetail>('POST', `/requests/${id}/claim`)).data;
+    } catch (err) {
+      if (err instanceof RequestClosed) return null;
+      throw err;
+    }
+  }
+
+  async say(id: string, message: Parameters<TeamHub['say']>[1]) {
+    await this.call('POST', `/requests/${id}/messages`, message);
+  }
+
+  async ask(id: string, question: string) {
+    await this.call('POST', `/requests/${id}/question`, { text: question });
+  }
+
+  async fail(id: string, reason: string) {
+    await this.call('POST', `/requests/${id}/fail`, { reason });
+  }
+
+  async createTasks(id: string, tasks: RefinedTask[]) {
+    return (await this.call<{ tasks: BoardTask[] }>('POST', `/requests/${id}/tasks`, { tasks })).data.tasks;
+  }
+
+  async tasks() {
+    return (await this.call<{ tasks: BoardTask[] }>('GET', '/tasks')).data.tasks;
+  }
+
+  async createTask(task: Record<string, unknown>) {
+    return (await this.call<{ task: BoardTask }>('POST', '/tasks', task)).data.task;
+  }
+
+  async patchTask(id: string, patch: Record<string, unknown>) {
+    return (await this.call<{ task: BoardTask }>('PATCH', `/tasks/${id}`, patch)).data.task;
+  }
+
+  subscribe(handlers: Parameters<TeamHub['subscribe']>[0]): () => void {
+    const wsUrl = `${this.url.replace(/^http/, 'ws')}/ingest/team/ws`;
+    let ws: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let ping: ReturnType<typeof setInterval> | undefined;
+    let attempt = 0;
+    let disposed = false;
+
+    const open = () => {
+      // Node's WebSocket sends headers, so the token never goes in the URL (and the server logs).
+      ws = new WebSocket(wsUrl, { headers: { Authorization: `Bearer ${this.token}` } });
+      ws.onopen = () => {
+        attempt = 0;
+        ping = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send('ping'), PING_MS);
+        handlers.onOpen();
+      };
+      ws.onmessage = (e) => {
+        if (e.data === 'pong') return;
+        try {
+          const signal = JSON.parse(String(e.data)) as TeamSignal;
+          if (signal.kind === 'request' || signal.kind === 'task') handlers.onSignal(signal);
+        } catch {
+          // A frame we do not understand is not worth dropping the socket for.
+        }
+      };
+      ws.onerror = () => {};
+      ws.onclose = () => {
+        clearInterval(ping);
+        handlers.onClose?.();
+        if (disposed) return;
+        const delay = Math.min(MAX_BACKOFF_MS, 1000 * 2 ** attempt++);
+        this.log(`[hub] canal da equipe caiu; reconectando em ${Math.round(delay / 1000)} s`);
+        retry = setTimeout(open, delay);
+      };
+    };
+
+    open();
+    return () => {
+      disposed = true;
+      clearTimeout(retry);
+      clearInterval(ping);
+      ws?.close();
+    };
+  }
 }

@@ -1,4 +1,4 @@
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import { z } from 'zod';
 import { compilePolicy, makeCanUseTool, PROFILES } from '../agents/permissions.ts';
 import { SECRET_RULES, TECH_LEAD_INTAKE_PROMPT, teamAgents } from '../agents/roles.ts';
@@ -8,7 +8,7 @@ import type { TeamConfig } from '../config.ts';
 import type { Budget } from '../infra/budget.ts';
 import { slugify } from '../infra/git.ts';
 import type { HubDirectory, HubRun } from '../infra/hub.ts';
-import { listTasks, nextTaskId, TaskMeta, writeTask, type TaskFile } from '../tasks/task-file.ts';
+import type { Task, TaskStore } from '../tasks/store.ts';
 import { AREAS, type Area, type AreaMap } from './areas.ts';
 import { describeAreas } from './refine.ts';
 
@@ -76,22 +76,22 @@ answer with the tasks in the required format.`;
 }
 
 export interface IntakeResult {
-  created: TaskFile[];
+  created: Task[];
   /** Items whose title is already a task, by the id of that task. */
   duplicates: { title: string; id: string }[];
   /** Created blocked, with the tech lead's question as the reason. */
-  questions: TaskFile[];
+  questions: Task[];
 }
 
 /**
  * Writes the tech lead's reading of a list as backlog tasks. Code decides the
- * ids, the duplicates and the status: a clear item arrives refined (the Tasks
+ * duplicates and the status: a clear item arrives refined (the Tasks
  * sub-agent is skipped); a vague one waits, blocked, for the Caique's answer.
  */
-export function writeIntake(items: IntakeItem[], input: { project: string; source: string; tasksDir: string }): IntakeResult {
-  const existing = listTasks(input.tasksDir);
+export async function writeIntake(items: IntakeItem[], input: { project: string; source: string; tasks: TaskStore }): Promise<IntakeResult> {
+  const existing = await input.tasks.list();
   const byTitle = new Map(existing.map((t) => [slugify(t.meta.title, 120), t.meta.id]));
-  const created: TaskFile[] = [];
+  const created: Task[] = [];
   const duplicates: IntakeResult['duplicates'] = [];
   for (const item of items) {
     const key = slugify(item.title, 120);
@@ -100,23 +100,20 @@ export function writeIntake(items: IntakeItem[], input: { project: string; sourc
       duplicates.push({ title: item.title, id: dup });
       continue;
     }
-    const id = nextTaskId([...existing, ...created]);
     const question = item.question || (item.areas.length ? '' : 'quais areas essa tarefa envolve?');
-    const meta = TaskMeta.parse({
-      id,
+    const task = await input.tasks.create({
       title: item.title,
       project: input.project,
       priority: item.priority,
       source: input.source,
+      brief: item.brief,
       design: item.design,
       ...(question
         ? { status: 'blocked', blocked_reason: `Tech-lead pergunta: ${question}` }
         : { complexity: item.complexity, areas: item.areas, criteria: item.acceptance_criteria }),
     });
-    const task: TaskFile = { path: join(input.tasksDir, `${id}-${slugify(item.title)}.md`), meta, brief: item.brief };
-    writeTask(task);
     created.push(task);
-    byTitle.set(key, id);
+    byTitle.set(key, task.meta.id);
   }
   return { created, duplicates, questions: created.filter((t) => t.meta.status === 'blocked') };
 }
@@ -126,7 +123,7 @@ export interface IntakeDeps {
   runner: AgentRunner;
   hubs: HubDirectory;
   budget: Budget;
-  tasksDir: string;
+  tasks: TaskStore;
   now?: () => number;
 }
 
@@ -166,7 +163,7 @@ export async function runIntake(
         project: input.project,
         list: input.text,
         areaMap: describeAreas(map),
-        existing: listTasks(deps.tasksDir).map((t) => `${t.meta.id} ${t.meta.title} (${t.meta.status})`),
+        existing: (await deps.tasks.list()).map((t) => `${t.meta.id} ${t.meta.title} (${t.meta.status})`),
       }),
       cwd: project.repo,
       allowedTools: [],
@@ -195,7 +192,7 @@ export async function runIntake(
     throw new Error(`o Tech-lead nao leu a lista (${why})`);
   }
   const intake = Intake.parse(result.structured);
-  const written = writeIntake(intake.tasks, { project: input.project, source, tasksDir: deps.tasksDir });
+  const written = await writeIntake(intake.tasks, { project: input.project, source, tasks: deps.tasks });
 
   const perArea = AREAS.map((a) => [agents[a].name, written.created.filter((t) => t.meta.areas.includes(a)).length] as const).filter(([, n]) => n > 0);
   const line = [

@@ -120,8 +120,10 @@ Uma tarefa pode trazer o design que o Front-end implementa fielmente (campo
 
 ```bash
 pnpm install
-pnpm run team doctor            # confere chave, hub e os 6 tokens, graphify, gh, repos
+pnpm run team doctor            # confere chave, hub, backlog e os 6 tokens, graphify, gh, repos
 pnpm run team hub-connect       # registra os agentes no segmento do hub (idempotente)
+pnpm run team watch             # de plantão: detalha os pedidos do hub e trabalha o quadro sozinha
+pnpm run team watch --push      # idem, entregando com push da branch e PR rascunho
 pnpm run team intake lista.md --project agent-hub   # o Tech-lead lê a lista e cria as tarefas
 pnpm run team task add --project agent-hub --title "..." --brief-file brief.md
 pnpm run team task add --project agent-hub --title "..." --design "https://www.figma.com/design/…?node-id=12-34"
@@ -130,6 +132,7 @@ pnpm run team run --all         # a equipe segue pela fila até acabar (ou até 
 pnpm run team run               # só a próxima tarefa
 pnpm run team run --task T-001  # uma tarefa específica
 pnpm run team run --push        # entrega com push da branch e PR rascunho
+pnpm run team backlog import    # uma vez: sobe os tasks/*.md da fase 1 para o quadro do hub
 ```
 
 > É `pnpm run team`, não `pnpm team`: `team` é um comando nativo do npm.
@@ -145,28 +148,72 @@ fora da assinatura.
 
 ## Backlog
 
-Cada tarefa é um markdown em `tasks/`: um frontmatter que o orquestrador lê e
-atualiza, e um brief que o Caique escreve. Um bom brief diz o que fazer e
-**como saber que ficou pronto**.
+O backlog mora no **hub**: pedidos em `/backlog`, tarefas no quadro em
+`/board`. O orquestrador lê e grava pelo `/ingest/team/*`, com o token do
+Tech-lead, que precisa estar no segmento da equipe.
+
+- Por trás há uma `TaskStore` (`src/tasks/store.ts`):
+  - a `HubTaskStore` é a de verdade. Ela não falha aberto: se o hub não
+    responde, a tarefa não anda, porque o status dela não pôde ser gravado;
+  - a `FileTaskStore` guarda os `tasks/*.md` da fase 1 e continua valendo
+    com `--no-hub` e nos testes.
+
+**Pedidos.** O Caique registra um pedido na tela, mesmo incompleto, e o hub
+avisa a equipe pelo WebSocket. O `watch` pega o pedido e o **Tasks**
+(Sonnet, só leitura) o detalha conversando com o **Tech-lead** (Fable, só
+leitura):
+
+```
+Tasks lê o pedido e a conversa ─┬─ claro  → tarefas no quadro, pedido "refined"
+                                └─ dúvida → perguntas ao Tech-lead
+Tech-lead responde lendo o repo ─┬─ respondeu tudo → nova rodada do Tasks
+                                 └─ só o Caique decide → pergunta na tela (needs_input)
+```
+
+- A conversa fica no hub (`request_messages`): a resposta do Caique volta o
+  pedido para a fila, e a rodada seguinte lê tudo o que já foi dito.
+- O código cuida de:
+  - até `refineRounds` (3) rodadas; depois, pergunta ao Caique o que ficou
+    em aberto;
+  - teto de `budget.perRequestUsd` (US$ 2) por pedido, somando as retomadas;
+  - tarefa sem área ou sem critério volta para o Tasks corrigir;
+  - título que já está no quadro não se repete;
+  - projeto fora do `team.config.ts` → pedido `failed`.
+- As tarefas nascem refinadas, então a fase `refining` do run as pula.
+- Pedido cancelado na tela no meio da conversa → a próxima escrita da equipe
+  recebe 409 e ela para ali.
+
+**`watch`.** Dois laços no mesmo processo:
+- **pedidos**, um de cada vez, na ordem de chegada;
+- **fila** (`runQueue`), acordada quando surgem tarefas.
+
+Refinar um pedido não espera a tarefa que está rodando. A cada (re)conexão
+os dois releem o hub, e um poll de 60 s cobre um socket que morreu calado.
+Tech-lead pausado ou teto do dia → não pega nada novo. Ctrl+C uma vez espera
+o que está rodando; duas vezes sai já, e o próximo `watch` retoma do estado
+salvo.
 
 **Listas:** `intake` entrega uma lista (markdown, do jeito que vier) ao
 Tech-lead. É uma chamada Fable por lista, com leitura do repo e nenhuma
 escrita. Ele devolve as tarefas com áreas, complexidade, critérios e
 prioridade.
-- O código grava as tarefas já refinadas, então o Tasks não as lê de novo.
+- O código grava as tarefas já refinadas no quadro, então o Tasks não as lê
+  de novo.
 - Item vago vira tarefa `blocked`, com a pergunta do Tech-lead como motivo.
 - Título repetido não duplica.
 - Itens dependentes (a API e a tela que a usa) viram uma tarefa só, de duas
   áreas, porque tarefas separadas não veem o código uma da outra até o merge.
 
+Outras regras:
 - `complexity`, `areas` e `criteria` são opcionais: o Tasks preenche o que
   faltar. O que o Caique escreve prevalece.
 - Demanda com entregas independentes vira tarefas filhas (`parent`) no backlog,
   e a mãe fica `split`.
 - Nomes de símbolos entre crases (`` `AgentView` ``) viram consultas de impacto
   no grafo.
-- Tarefa bloqueada: corrigir a causa e voltar o `status` para `backlog`. Ela
-  recomeça na mesma worktree, com sessões novas e o contador de rodadas zerado.
+- Tarefa bloqueada: corrigir a causa e clicar em "Voltar para o backlog" no
+  quadro. Ela recomeça na mesma worktree, com sessões novas e o contador de
+  rodadas zerado.
 - `tasks/lessons.md` vai para os especialistas em toda tarefa.
 
 ## Controles
