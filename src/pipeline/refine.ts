@@ -1,7 +1,6 @@
-import { join } from 'node:path';
 import { z } from 'zod';
-import { slugify } from '../infra/git.ts';
-import { listTasks, nextTaskId, TaskMeta, writeTask, type TaskFile } from '../tasks/task-file.ts';
+import type { Task, TaskStore } from '../tasks/store.ts';
+import type { TaskMeta } from '../tasks/task-file.ts';
 import { AREAS, type Area, type AreaMap } from './areas.ts';
 
 const SplitItem = z.object({
@@ -77,18 +76,15 @@ export function alreadyRefined(meta: TaskMeta): boolean {
   return meta.areas.length > 0 && meta.criteria.length > 0 && meta.complexity !== null;
 }
 
-/** Writes the child tasks of a split demand, after the current last id, keeping the parent's priority. */
-export function writeChildren(parent: TaskFile, items: z.infer<typeof SplitItem>[], tasksDir: string): TaskFile[] {
+/** Writes the child tasks of a split demand, keeping the parent's priority. */
+export async function createChildren(store: TaskStore, parent: Task, items: z.infer<typeof SplitItem>[]): Promise<Task[]> {
   // A retry after a crash between writing the children and closing the parent must not write them twice.
-  const existing = listTasks(tasksDir).filter((t) => t.meta.parent === parent.meta.id);
+  const existing = (await store.list()).filter((t) => t.meta.parent === parent.meta.id);
   if (existing.length) return existing;
-  const children: TaskFile[] = [];
+  const children: Task[] = [];
   for (const item of items) {
-    const id = nextTaskId([...listTasks(tasksDir), ...children]);
-    const child: TaskFile = {
-      path: join(tasksDir, `${id}-${slugify(item.title)}.md`),
-      meta: TaskMeta.parse({
-        id,
+    children.push(
+      await store.create({
         title: item.title,
         project: parent.meta.project,
         complexity: item.complexity,
@@ -96,11 +92,11 @@ export function writeChildren(parent: TaskFile, items: z.infer<typeof SplitItem>
         criteria: item.acceptance_criteria,
         parent: parent.meta.id,
         priority: parent.meta.priority,
+        brief: `${item.brief.trim()}
+
+_Parte de ${parent.meta.id}: ${parent.meta.title}._`,
       }),
-      brief: `${item.brief.trim()}\n\n_Parte de ${parent.meta.id}: ${parent.meta.title}._`,
-    };
-    writeTask(child);
-    children.push(child);
+    );
   }
   return children;
 }

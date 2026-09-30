@@ -1,4 +1,4 @@
-import { listTasks, nextTask } from '../tasks/task-file.ts';
+import { nextTask } from '../tasks/task-file.ts';
 import { runTask, type RunDeps, type RunOutcome } from './run-task.ts';
 
 export interface QueueResult {
@@ -17,7 +17,7 @@ export async function runQueue(deps: RunDeps): Promise<QueueResult> {
   const ran: QueueResult['ran'] = [];
   const seen = new Set<string>();
   for (;;) {
-    const task = nextTask(listTasks(deps.tasksDir));
+    const task = nextTask(await deps.tasks.list());
     if (!task) return { ran, stopped: 'fila vazia' };
     // A task that comes back without moving would otherwise run forever.
     if (seen.has(task.meta.id)) return { ran, stopped: `${task.meta.id} voltou para a fila sem avancar` };

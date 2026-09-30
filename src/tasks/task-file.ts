@@ -65,12 +65,6 @@ export function writeTask(task: TaskFile): void {
   writeFileSync(task.path, serializeTask(task));
 }
 
-export function updateTask(task: TaskFile, patch: Partial<TaskMeta>): TaskFile {
-  const next = { ...task, meta: TaskMeta.parse({ ...task.meta, ...patch }) };
-  writeTask(next);
-  return next;
-}
-
 export function listTasks(dir: string): TaskFile[] {
   return readdirSync(dir)
     .filter((f) => /^T-\d+.*\.md$/.test(f))
@@ -78,7 +72,7 @@ export function listTasks(dir: string): TaskFile[] {
 }
 
 /** Next task to run: a task already in progress resumes first, then backlog by priority and id. */
-export function nextTask(tasks: TaskFile[]): TaskFile | null {
+export function nextTask<T extends { meta: TaskMeta }>(tasks: T[]): T | null {
   const resumable = tasks.find((t) => t.meta.status === 'in_progress');
   if (resumable) return resumable;
   const queue = tasks.filter((t) => t.meta.status === 'backlog');
@@ -86,7 +80,7 @@ export function nextTask(tasks: TaskFile[]): TaskFile | null {
   return queue[0] ?? null;
 }
 
-export function nextTaskId(tasks: TaskFile[]): string {
+export function nextTaskId(tasks: { meta: TaskMeta }[]): string {
   const max = tasks.reduce((n, t) => Math.max(n, Number(t.meta.id.slice(2))), 0);
   return `T-${String(max + 1).padStart(3, '0')}`;
 }

@@ -11,6 +11,7 @@ import type { DesiredState, Hub, HubEvent, HubRun } from '../src/infra/hub.ts';
 import { runQueue } from '../src/pipeline/queue.ts';
 import { runTask } from '../src/pipeline/run-task.ts';
 import { StateStore } from '../src/tasks/state-store.ts';
+import { FileTaskStore } from '../src/tasks/store.ts';
 import { listTasks, readTask, TaskMeta, writeTask, type TaskFile } from '../src/tasks/task-file.ts';
 import rawConfig from '../team.config.ts';
 
@@ -192,6 +193,7 @@ function deps(runner: AgentRunner, hubs: FakeHubs, testResults: boolean[] = [tru
     hubs: hubs.get,
     store: new StateStore(join(root, 'state')),
     budget: new Budget(join(root, 'state'), cfg.budget),
+    tasks: new FileTaskStore(join(root, 'tasks')),
     tasksDir: join(root, 'tasks'),
     push: false,
     log: () => {},

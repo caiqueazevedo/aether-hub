@@ -22,7 +22,7 @@ import { commitAll, commitsAhead, createWorktree, diffAgainst, headOf, isClean, 
 import type { HubDirectory, HubEvent, HubRun } from '../infra/hub.ts';
 import { isTerminal, type Phase } from '../tasks/state-machine.ts';
 import type { StateStore, TaskState } from '../tasks/state-store.ts';
-import { updateTask, type TaskFile } from '../tasks/task-file.ts';
+import type { Task, TaskStore } from '../tasks/store.ts';
 import { AREAS, fixerOf, matchesAny, requestsFrom, routeFailure, toRepoPath, writableFor, type Area, type AreaMap } from './areas.ts';
 import { gatherContext } from './context.ts';
 import { deliver } from './deliver.ts';
@@ -31,7 +31,7 @@ import { docPrompt, docSchema, featureFolders, normalizeDoc, renderTaskDoc, writ
 import { gate, MODERATE, SEVERE, severeCount } from './gate.ts';
 import { checkLoop } from './loop-control.ts';
 import { PLAN_SCHEMA, planPrompt, planText, validatePlan } from './planner.ts';
-import { alreadyRefined, describeAreas, judgeRefinement, REFINEMENT_SCHEMA, refinePrompt, writeChildren } from './refine.ts';
+import { alreadyRefined, describeAreas, judgeRefinement, REFINEMENT_SCHEMA, refinePrompt, createChildren } from './refine.ts';
 import { formatFindings, REVIEW_SCHEMA, Review, reviewPrompt, type AreaFinding } from './reviewer.ts';
 import { failureReport, verify, type VerifyResult } from './verifier.ts';
 
@@ -42,6 +42,9 @@ export interface RunDeps {
   hubs: HubDirectory;
   store: StateStore;
   budget: Budget;
+  /** The backlog: the hub's board, or the files without a hub. */
+  tasks: TaskStore;
+  /** Where `lessons.md` lives. */
   tasksDir: string;
   push: boolean;
   log: (msg: string) => void;
@@ -77,7 +80,7 @@ type Run = Omit<AgentRequest, 'role' | 'purpose' | 'signal' | 'onMessage' | 'max
  * to which specialist was next. Code decides every move and who gets the work;
  * models are asked only inside a phase.
  */
-export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutcome> {
+export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome> {
   const { config, store, budget, log } = deps;
   const run = deps.run ?? defaultRun;
   const now = deps.now ?? Date.now;
@@ -93,7 +96,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
   // Finished work is left alone: marking it in progress would make it the next task forever.
   if (state.phase === 'done' || initial.meta.status === 'done') return { phase: 'done', pr: initial.meta.pr, doc: null };
   if (state.phase === 'split' || initial.meta.status === 'split') return { phase: 'split', children: [] };
-  let task = initial.meta.status === 'in_progress' ? initial : updateTask(initial, { status: 'in_progress', blocked_reason: null });
+  let task = initial.meta.status === 'in_progress' ? initial : await deps.tasks.update(initial, { status: 'in_progress', blocked_reason: null });
   if (state.phase === 'blocked') {
     // The Caique put the task back in the backlog: start over in the same
     // worktree, with a fresh loop count — the old one is what blocked it.
@@ -409,14 +412,14 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
           const verdict = judgeRefinement(structured('tasks', result), task.meta);
           if (verdict.kind === 'ask') throw new Stop('blocked', `Tasks pergunta: ${verdict.question}`);
           if (verdict.kind === 'split') {
-            const children = writeChildren(task, verdict.items, deps.tasksDir);
+            const children = await createChildren(deps.tasks, task, verdict.items);
             const ids = children.map((c) => c.meta.id);
-            task = updateTask(task, { status: 'split', cost_usd: round(state.spentUsd) });
+            task = await deps.tasks.update(task, { status: 'split', cost_usd: round(state.spentUsd) });
             await move('split', `dividida em ${ids.join(', ')}`, { children: ids });
             await dropWorktree();
             return { phase: 'split', children: ids };
           }
-          task = updateTask(task, { areas: verdict.areas, criteria: verdict.criteria, complexity: verdict.complexity });
+          task = await deps.tasks.update(task, { areas: verdict.areas, criteria: verdict.criteria, complexity: verdict.complexity });
           save({ areas: verdict.areas, criteria: verdict.criteria, complexity: verdict.complexity });
           await move('context', `${verdict.areas.join(', ')} · complexidade ${verdict.complexity} · ${verdict.criteria.length} criterios`, verdict);
           break;
@@ -721,7 +724,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
             }
           }
 
-          task = updateTask(task, { status: 'done', branch, pr: result.pr, cost_usd: round(state.spentUsd) });
+          task = await deps.tasks.update(task, { status: 'done', branch, pr: result.pr, cost_usd: round(state.spentUsd) });
           const where = result.pr ? `PR rascunho: ${result.pr}` : `branch ${branch} com ${result.commits} commit(s)`;
           await move('done', `${where}${docPath ? ' · task doc gravada' : ''}`, { doc: docPath });
           await dropWorktree();
@@ -741,7 +744,12 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
     }
     const reason = err instanceof Stop ? err.message : `erro: ${(err as Error).message}`;
     if (!isTerminal(state.phase)) await move('blocked', reason);
-    updateTask(task, { status: 'blocked', blocked_reason: reason, cost_usd: round(state.spentUsd) });
+    try {
+      await deps.tasks.update(task, { status: 'blocked', blocked_reason: reason, cost_usd: round(state.spentUsd) });
+    } catch (e) {
+      // The local state already says blocked; the next run reads it and does not resume blindly.
+      log(`${id}: nao consegui marcar a tarefa como bloqueada no backlog: ${(e as Error).message}`);
+    }
     return { phase: 'blocked', reason };
   }
 }
@@ -774,7 +782,7 @@ function apiErrorReason(who: string, result: AgentResult): string {
 }
 
 /** The Documentation sub-agent's narrative, followed by the facts only the orchestrator knows for sure. */
-function prBody(task: TaskFile, state: TaskState): string {
+function prBody(task: Task, state: TaskState): string {
   const verifyLines = state.lastVerify?.steps.map((s) => `- \`${s.command}\`: ${s.ok ? 'ok' : 'falhou'}`).join('\n') ?? '';
   return `${state.docs?.pr_body.trim() ?? task.brief}
 

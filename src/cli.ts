@@ -7,14 +7,14 @@ import { loadConfig, type TeamConfig } from './config.ts';
 import { Budget, localDay } from './infra/budget.ts';
 import { checkApi } from './infra/api-check.ts';
 import { exec } from './infra/exec.ts';
-import { slugify } from './infra/git.ts';
-import { hubDirectory, NullHub, type HubDirectory } from './infra/hub.ts';
+import { hubDirectory, HttpTeamHub, NullHub, type HubDirectory, type TeamHub } from './infra/hub.ts';
 import { teamAgents } from './agents/roles.ts';
 import { runIntake } from './pipeline/intake.ts';
 import { runQueue } from './pipeline/queue.ts';
 import { runTask, type RunDeps, type RunOutcome } from './pipeline/run-task.ts';
 import { StateStore } from './tasks/state-store.ts';
-import { listTasks, nextTask, nextTaskId, TaskMeta, writeTask } from './tasks/task-file.ts';
+import { FileTaskStore, HubTaskStore, type TaskStore } from './tasks/store.ts';
+import { listTasks, nextTask } from './tasks/task-file.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const TASKS = join(ROOT, 'tasks');
@@ -39,6 +39,18 @@ function makeHubs(config: TeamConfig, disabled: boolean): HubDirectory {
   const missing = Object.values(teamAgents(config.hub.agentSlug)).filter((a) => !tokens[a.slug]);
   if (missing.length) log(`sem token no hub para ${missing.map((a) => a.name).join(', ')}: rode \`pnpm run team hub-connect\`. Esses nao reportam.`);
   return hubDirectory(config.hub.url, tokens, (m) => log(m));
+}
+
+/** The team's backlog channel, as the Tech-lead: the one agent that owns the board. */
+function teamHub(config: TeamConfig): TeamHub {
+  const token = hubTokens(config)[config.hub.agentSlug];
+  if (!token) throw new Error('sem token do Tech-lead no hub: rode `pnpm run team hub-connect`, ou use --no-hub para o backlog em arquivos');
+  return new HttpTeamHub(config.hub.url, token, (m) => log(m));
+}
+
+/** The hub's board; the phase-1 files with --no-hub. */
+function makeTasks(config: TeamConfig, noHub: boolean): TaskStore {
+  return noHub ? new FileTaskStore(TASKS) : new HubTaskStore(teamHub(config));
 }
 
 function apiKeyOf(config: TeamConfig): string {
@@ -66,6 +78,7 @@ async function cmdRun(args: string[]) {
     hubs: makeHubs(config, values['no-hub']),
     store: new StateStore(STATE),
     budget: new Budget(STATE, config.budget),
+    tasks: makeTasks(config, values['no-hub']),
     tasksDir: TASKS,
     push: values.push,
     log,
@@ -79,7 +92,7 @@ async function cmdRun(args: string[]) {
     return;
   }
 
-  const tasks = listTasks(TASKS);
+  const tasks = await deps.tasks.list();
   const task = values.task ? tasks.find((t) => t.meta.id === values.task) : nextTask(tasks);
   if (!task) {
     log(values.task ? `tarefa ${values.task} nao encontrada` : 'nada no backlog');
@@ -105,7 +118,7 @@ async function cmdIntake(args: string[]) {
   const config = await loadConfig(join(ROOT, 'team.config.ts'));
   const result = await runIntake(
     { file, text: readFileSync(file, 'utf8'), project: values.project },
-    { config, runner: sdkRunner(config), hubs: makeHubs(config, values['no-hub']), budget: new Budget(STATE, config.budget), tasksDir: TASKS },
+    { config, runner: sdkRunner(config), hubs: makeHubs(config, values['no-hub']), budget: new Budget(STATE, config.budget), tasks: makeTasks(config, values['no-hub']) },
   );
   for (const t of result.created) {
     const who = t.meta.areas.length ? ` → ${t.meta.areas.join(', ')} · complexidade ${t.meta.complexity}` : '';
@@ -113,7 +126,7 @@ async function cmdIntake(args: string[]) {
   }
   for (const d of result.duplicates) log(`ja no backlog como ${d.id}: ${d.title}`);
   log(`Tech-lead: ${result.summary} (US$ ${result.costUsd.toFixed(2)})`);
-  if (result.questions.length) log(`responda as perguntas no brief de cada tarefa e volte o status para backlog`);
+  if (result.questions.length) log(`responda as perguntas no brief de cada tarefa e volte ela para o backlog no quadro`);
 }
 
 async function cmdTaskAdd(args: string[]) {
@@ -127,33 +140,52 @@ async function cmdTaskAdd(args: string[]) {
       priority: { type: 'string', default: '3' },
       brief: { type: 'string' },
       'brief-file': { type: 'string' },
+      'no-hub': { type: 'boolean', default: false },
     },
   });
   if (!values.project || !values.title) throw new Error('uso: task add --project <p> --title "<titulo>" [--brief "..." | --brief-file f] [--complexity 1-5] [--priority 1-5]');
+  const config = await loadConfig(join(ROOT, 'team.config.ts'));
   const brief = values['brief-file'] ? readFileSync(values['brief-file'], 'utf8') : (values.brief ?? '');
-  const id = nextTaskId(listTasks(TASKS));
-  const meta = TaskMeta.parse({
-    id,
+  const task = await makeTasks(config, values['no-hub']).create({
     title: values.title,
     project: values.project,
     complexity: values.complexity ? Number(values.complexity) : null,
     priority: Number(values.priority),
+    brief: brief.trim() || '_Escreva aqui o que precisa ser feito e como saber que ficou pronto._',
   });
-  const path = join(TASKS, `${id}-${slugify(values.title)}.md`);
-  writeTask({ path, meta, brief: brief.trim() || '_Escreva aqui o que precisa ser feito e como saber que ficou pronto._' });
-  log(`criada ${path}`);
+  log(`criada ${task.meta.id}: ${task.meta.title}`);
 }
 
-async function cmdStatus() {
+async function cmdStatus(args: string[]) {
+  const { values } = parseArgs({ args, options: { 'no-hub': { type: 'boolean', default: false } } });
   const config = await loadConfig(join(ROOT, 'team.config.ts'));
   const store = new StateStore(STATE);
   const budget = new Budget(STATE, config.budget);
   console.log(`Gasto hoje (${localDay()}): US$ ${budget.spentToday().toFixed(2)} de ${config.budget.perDayUsd}`);
-  for (const t of listTasks(TASKS)) {
+  for (const t of await makeTasks(config, values['no-hub']).list()) {
     const s = store.load(t.meta.id);
     const extra = s.phase === 'blocked' ? ` — ${s.blockedReason}` : s.worktree ? ` — ${s.worktree}` : '';
     console.log(`${t.meta.id} [${t.meta.status}/${s.phase}] ${t.meta.title} · US$ ${s.spentUsd.toFixed(2)} · voltas ${s.iteration}${extra}`);
   }
+}
+
+/**
+ * Moves the phase-1 files to the hub's board, keeping their ids so the state
+ * in state/<id>.json still matches. A task already on the board is skipped.
+ */
+async function cmdBacklogImport() {
+  const config = await loadConfig(join(ROOT, 'team.config.ts'));
+  const hub = new HubTaskStore(teamHub(config));
+  const onBoard = new Set((await hub.list()).map((t) => t.meta.id));
+  for (const file of listTasks(TASKS)) {
+    if (onBoard.has(file.meta.id)) {
+      log(`${file.meta.id} ja esta no quadro`);
+      continue;
+    }
+    await hub.create({ ...file.meta, brief: file.brief });
+    log(`${file.meta.id} [${file.meta.status}] ${file.meta.title} → quadro`);
+  }
+  log(`pronto. Os arquivos em ${TASKS} podem ser apagados; o lessons.md fica.`);
 }
 
 async function cmdDoctor() {
@@ -247,13 +279,17 @@ const commands: Record<string, (a: string[]) => Promise<void>> = {
   },
   intake: cmdIntake,
   status: cmdStatus,
+  backlog: async (a) => {
+    if (a[0] !== 'import') throw new Error('uso: backlog import');
+    await cmdBacklogImport();
+  },
   doctor: cmdDoctor,
   'hub-connect': cmdHubConnect,
 };
 
 const handler = command ? commands[command] : undefined;
 if (!handler) {
-  console.log('uso: team <run [--all] [--push] [--task T-001] [--no-hub] | intake <lista.md> --project <p> | task add … | status | doctor | hub-connect>');
+  console.log('uso: team <run [--all] [--push] [--task T-001] [--no-hub] | intake <lista.md> --project <p> | task add … | status | backlog import | doctor | hub-connect>');
   process.exitCode = 1;
 } else {
   handler(rest).catch((err: Error) => {

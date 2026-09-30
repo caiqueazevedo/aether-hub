@@ -9,7 +9,8 @@ import { UsageMeter } from '../src/agents/usage.ts';
 import { fixerOf, globToRegExp, matchesAny, ownerOf, requestsFrom, routeFailure, writableFor, type AreaMap } from '../src/pipeline/areas.ts';
 import { DOC_TYPES, docSchema, featureFolders, normalizeDoc, renderTaskDoc, writeTaskDoc, type DocRecord } from '../src/pipeline/document.ts';
 import { planText, validatePlan } from '../src/pipeline/planner.ts';
-import { alreadyRefined, judgeRefinement, writeChildren } from '../src/pipeline/refine.ts';
+import { alreadyRefined, judgeRefinement, createChildren } from '../src/pipeline/refine.ts';
+import { FileTaskStore } from '../src/tasks/store.ts';
 import { listTasks, TaskMeta, writeTask } from '../src/tasks/task-file.ts';
 import { TeamConfig } from '../src/config.ts';
 import rawConfig from '../team.config.ts';
@@ -118,7 +119,7 @@ describe('Tasks sub-agent verdicts', () => {
     expect(judgeRefinement({ ...answer, areas: [] }, base)).toMatchObject({ kind: 'ask' });
   });
 
-  it('splits only with two or more pieces, writing children after the last id', () => {
+  it('splits only with two or more pieces, writing children after the last id', async () => {
     writeTask({ path: join(dir, 'T-007-x.md'), meta: TaskMeta.parse({ id: 'T-007', title: 'Demanda grande', project: 'agent-hub', priority: 2 }), brief: 'x' });
     const parent = listTasks(dir)[0];
     const item = (title: string) => ({ title, brief: `faça ${title}`, areas: ['back-end'] as const, complexity: 2, acceptance_criteria: [`${title} testado`] });
@@ -126,7 +127,7 @@ describe('Tasks sub-agent verdicts', () => {
 
     const verdict = judgeRefinement({ ...answer, split: [item('Endpoint novo'), item('Tela nova')] }, base);
     expect(verdict.kind).toBe('split');
-    const children = writeChildren(parent, verdict.kind === 'split' ? verdict.items : [], dir);
+    const children = await createChildren(new FileTaskStore(dir), parent, verdict.kind === 'split' ? verdict.items : []);
     expect(children.map((c) => c.meta.id)).toEqual(['T-008', 'T-009']);
     expect(children[0].meta).toMatchObject({ parent: 'T-007', priority: 2, areas: ['back-end'], complexity: 2, criteria: ['Endpoint novo testado'] });
     expect(alreadyRefined(children[0].meta)).toBe(true); // children skip a second refinement
@@ -247,12 +248,13 @@ describe('who does the work', () => {
     expect(unowned).toEqual(['README.md']);
   });
 
-  it('does not write the children of a split twice after a crash', () => {
+  it('does not write the children of a split twice after a crash', async () => {
     writeTask({ path: join(dir, 'T-007-x.md'), meta: TaskMeta.parse({ id: 'T-007', title: 'Demanda grande', project: 'agent-hub' }), brief: 'x' });
     const parent = listTasks(dir)[0];
     const items = ['Um item', 'Outro item'].map((title) => ({ title, brief: title, areas: ['back-end' as const], complexity: 2, acceptance_criteria: ['ok'] }));
-    const first = writeChildren(parent, items, dir);
-    const again = writeChildren(parent, items, dir);
+    const store = new FileTaskStore(dir);
+    const first = await createChildren(store, parent, items);
+    const again = await createChildren(store, parent, items);
     expect(again.map((c) => c.meta.id)).toEqual(first.map((c) => c.meta.id));
     expect(listTasks(dir)).toHaveLength(3);
   });
