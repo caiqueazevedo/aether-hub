@@ -12,7 +12,7 @@ import type { DesignBundle } from '../src/design/bundle.ts';
 import type { DesignKit } from '../src/design/kit.ts';
 import { runQueue } from '../src/pipeline/queue.ts';
 import { runTask } from '../src/pipeline/run-task.ts';
-import { StateStore } from '../src/tasks/state-store.ts';
+import { belongsTo, freshState, StateStore, type TaskState } from '../src/tasks/state-store.ts';
 import { FileTaskStore } from '../src/tasks/store.ts';
 import { listTasks, readTask, TaskMeta, writeTask, type TaskFile } from '../src/tasks/task-file.ts';
 import rawConfig from '../team.config.ts';
@@ -635,6 +635,50 @@ describe('a task with a design', () => {
     const kit = new FakeKit([0], 'o token do Figma nao tem acesso a este arquivo');
     const outcome = await runTask(designTask(), { ...deps(new FakeRunner(), new FakeHubs(), [true], withPreview()), design: kit });
     expect(outcome).toEqual({ phase: 'blocked', reason: 'design: o token do Figma nao tem acesso a este arquivo' });
+  });
+});
+
+describe('a task number used before', () => {
+  const old = (over: Partial<TaskState>): TaskState => ({
+    ...freshState('T-001'),
+    phase: 'done',
+    history: [{ from: 'delivering', to: 'done', reason: 'entregue', at: 1 }],
+    ...over,
+  });
+  const waiting = { title: 'Mostrar custo', project: 'demo', status: 'backlog' };
+
+  it("tells a task's own state from another task's", () => {
+    expect(belongsTo(freshState('T-001'), waiting)).toBe(true);
+    expect(belongsTo(old({ title: 'Mostrar custo', project: 'demo', phase: 'blocked' }), waiting)).toBe(true);
+    expect(belongsTo(old({ title: 'Tarefa antiga', project: 'demo' }), waiting)).toBe(false);
+    expect(belongsTo(old({ title: 'Mostrar custo', project: 'outro' }), waiting)).toBe(false);
+    // Saved before titles were: a finished state cannot be a task still waiting in the backlog.
+    expect(belongsTo(old({}), waiting)).toBe(false);
+    expect(belongsTo(old({ phase: 'blocked' }), waiting)).toBe(true);
+    expect(belongsTo(old({}), { ...waiting, status: 'done' })).toBe(true);
+  });
+
+  it('works a new task whose number a finished one had, keeping the old state aside', async () => {
+    new StateStore(join(root, 'state')).save(old({}));
+    const runner = new FakeRunner();
+    const outcome = await runTask(task(), deps(runner, new FakeHubs()));
+    expect(outcome.phase).toBe('done');
+    expect(runner.keys()[0]).toBe('tasks:refine'); // worked, not taken as already delivered
+    expect(readdirSync(join(root, 'state')).filter((f) => /^T-001\.replaced-\d+\.json$/.test(f))).toHaveLength(1);
+    expect(new StateStore(join(root, 'state')).load('T-001')).toMatchObject({ title: 'Mostrar custo', project: 'demo', phase: 'done' });
+  });
+
+  it("does not take over the other task's worktree, and says what to do", async () => {
+    const worktree = join(repo, '.worktrees', 'T-001');
+    mkdirSync(worktree, { recursive: true });
+    new StateStore(join(root, 'state')).save(old({ phase: 'blocked', title: 'Tarefa antiga', project: 'demo', worktree }));
+    const t = task();
+    const runner = new FakeRunner();
+    const outcome = await runTask(t, deps(runner, new FakeHubs()));
+    expect(outcome).toEqual({ phase: 'blocked', reason: expect.stringContaining('ainda e de outra tarefa com o numero T-001 ("Tarefa antiga")') });
+    expect(runner.calls).toHaveLength(0);
+    expect(readTask(t.path).meta.status).toBe('blocked');
+    expect(new StateStore(join(root, 'state')).load('T-001').title).toBe('Tarefa antiga'); // nothing thrown away
   });
 });
 

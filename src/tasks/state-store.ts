@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DesignBundle } from '../design/bundle.ts';
 import type { VisualResult } from '../design/visual.ts';
@@ -32,6 +32,13 @@ export interface IterationSnapshot {
  */
 export interface TaskState {
   taskId: string;
+  /**
+   * Which task this state belongs to. The hub numbers tasks itself, so a board
+   * reset, or old task files never imported, can hand an id used here before
+   * to another task (see belongsTo).
+   */
+  title: string | null;
+  project: string | null;
   phase: Phase;
   /**
    * How many times the task has left the backlog. Every attempt reports under
@@ -78,6 +85,8 @@ export interface TaskState {
 export function freshState(taskId: string): TaskState {
   return {
     taskId,
+    title: null,
+    project: null,
     phase: 'backlog',
     attempt: 0,
     iteration: 0,
@@ -109,9 +118,29 @@ export function freshState(taskId: string): TaskState {
   };
 }
 
+/**
+ * Whether a saved state is this task's, or another task's that had the same
+ * id. States from before the title was recorded are judged by what they say:
+ * a finished one cannot be a task still waiting in the backlog.
+ */
+export function belongsTo(state: TaskState, task: { title: string; project: string; status: string }): boolean {
+  if (state.phase === 'backlog' && !state.history.length) return true;
+  if (state.title !== null) return state.title === task.title && (state.project ?? task.project) === task.project;
+  return !((state.phase === 'done' || state.phase === 'split') && task.status === 'backlog');
+}
+
 export class StateStore {
   constructor(private readonly dir: string) {
     mkdirSync(dir, { recursive: true });
+  }
+
+  /** Moves a state aside, kept for the record, and says where; null when there was none. */
+  archive(taskId: string, now = Date.now()): string | null {
+    const from = this.file(taskId);
+    if (!existsSync(from)) return null;
+    const to = join(this.dir, `${taskId}.replaced-${now}.json`);
+    renameSync(from, to);
+    return to;
   }
 
   private file(taskId: string): string {

@@ -25,7 +25,7 @@ import { exec } from '../infra/exec.ts';
 import { commitAll, commitsAhead, createWorktree, diffAgainst, headOf, isClean, removeWorktree, slugify, touchedSince } from '../infra/git.ts';
 import type { HubDirectory, HubEvent, HubRun } from '../infra/hub.ts';
 import { isTerminal, type Phase } from '../tasks/state-machine.ts';
-import type { StateStore, TaskState } from '../tasks/state-store.ts';
+import { belongsTo, freshState, type StateStore, type TaskState } from '../tasks/state-store.ts';
 import type { Task, TaskStore } from '../tasks/store.ts';
 import { AREAS, fixerOf, matchesAny, requestsFrom, routeFailure, toRepoPath, writableFor, type Area, type AreaMap } from './areas.ts';
 import { gatherContext } from './context.ts';
@@ -103,6 +103,23 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
 
   const id = initial.meta.id;
   let state = store.load(id);
+  if (!belongsTo(state, initial.meta)) {
+    // The id was used before by another task. Its worktree may still hold that
+    // task's work: taking it over would put this one on the other's branch.
+    if (state.worktree && existsSync(state.worktree)) {
+      const reason = `a worktree ${state.worktree} ainda e de outra tarefa com o numero ${id} ("${state.title ?? 'sem titulo'}"): entregue ou remova essa worktree e volte esta tarefa para o backlog`;
+      await deps.tasks.update(initial, { status: 'blocked', blocked_reason: reason });
+      log(`${id}: ${reason}`);
+      return { phase: 'blocked', reason };
+    }
+    const archived = store.archive(id);
+    log(`${id}: o estado salvo era de outra tarefa ("${state.title ?? 'sem titulo'}", ${state.phase}); guardado em ${archived}`);
+    state = freshState(id);
+  }
+  if (state.title === null) {
+    state = { ...state, title: initial.meta.title, project: initial.meta.project };
+    store.save(state);
+  }
   // Finished work is left alone: marking it in progress would make it the next task forever.
   if (state.phase === 'done' || initial.meta.status === 'done') return { phase: 'done', pr: initial.meta.pr, doc: null };
   if (state.phase === 'split' || initial.meta.status === 'split') return { phase: 'split', children: [] };
