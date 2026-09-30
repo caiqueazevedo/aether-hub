@@ -28,6 +28,11 @@ const NewAgent = z.object({
   description: z.string().max(500).default(''),
   heartbeatTtlS: z.number().int().positive().nullable().default(null),
   segment: SegmentRef,
+  /**
+   * Whether start/pause/off apply. Defaults to runtime-only; a runtime agent
+   * that is driven by another (a team's subagent) registers with `false`.
+   */
+  controllable: z.boolean().optional(),
 });
 
 /** Registers an agent. The token is returned once and only its hash is kept. */
@@ -54,7 +59,7 @@ apiRoutes.post('/agents', async (c) => {
       a.project,
       a.description,
       // Claude Code subagents run on the developer's machine; the hub can only watch them.
-      a.kind === 'runtime' ? 1 : 0,
+      a.kind === 'runtime' && a.controllable !== false ? 1 : 0,
       a.heartbeatTtlS,
       await sha256Hex(token),
       segment.id ?? null,
@@ -108,18 +113,38 @@ apiRoutes.patch('/collectors/:slug', async (c) => {
   return c.json({ collector: { ...row, segment: parsed.data.segment } });
 });
 
-/** Moves an agent to another segment, or back to "Sem segmento" with `null`. */
+const AgentPatch = z
+  .object({
+    /** A slug moves the agent; `null` releases it to "Sem segmento"; absent leaves it where it is. */
+    segment: z.string().min(1).nullable().optional(),
+    name: z.string().trim().min(1).max(80).optional(),
+    description: z.string().trim().max(500).optional(),
+  })
+  .refine((p) => Object.keys(p).length > 0, { message: 'nada para alterar' });
+
+/**
+ * Moves or renames an agent. Renaming keeps the slug, token and history — how
+ * the team's orchestrator became "Tech-lead" without losing its runs.
+ */
 apiRoutes.patch('/agents/:slug', async (c) => {
   const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
   if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
-  const parsed = MoveBody.safeParse(await c.req.json().catch(() => null));
+  const parsed = AgentPatch.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Corpo invalido' }, 400);
-  const segment = await resolveSegment(c.env.DB, parsed.data.segment);
+  const p = parsed.data;
+  const segment = await resolveSegment(c.env.DB, p.segment);
   if (!segment.ok) return c.json({ error: segment.error }, 400);
 
   const now = Date.now();
-  const row = await c.env.DB.prepare('UPDATE agents SET segment_id = ?, updated_at = ? WHERE id = ? RETURNING *')
-    .bind(segment.id ?? null, now, agent.id)
+  const row = await c.env.DB.prepare(
+    `UPDATE agents SET
+       segment_id = CASE WHEN ? THEN ? ELSE segment_id END,
+       name = COALESCE(?, name),
+       description = COALESCE(?, description),
+       updated_at = ?
+     WHERE id = ? RETURNING *`,
+  )
+    .bind(segment.id !== undefined ? 1 : 0, segment.id ?? null, p.name ?? null, p.description ?? null, now, agent.id)
     .first<AgentRow>();
   const summary = await summarize(c.env.DB, row!);
   pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'agent', agent: summary }]);

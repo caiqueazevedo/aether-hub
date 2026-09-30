@@ -102,6 +102,28 @@ describe('agents and segments', () => {
     expect((await postJson('/api/agents', { slug: `x-${uniq()}`, name: 'X', kind: 'runtime', segment: 'nao-existe' }, auth)).status).toBe(400);
   });
 
+  it('renames an agent keeping its slug, history and segment, and refuses an empty patch', async () => {
+    const { segment } = await createSegment({ name: `Aetherius ${uniq()}` });
+    const a = await seedAgent();
+    await send('PATCH', `/api/agents/${a.slug}`, { segment: segment!.slug });
+
+    const renamed = (await (await send('PATCH', `/api/agents/${a.slug}`, { name: 'Tech-lead', description: 'Planeja e decide' })).json()) as {
+      agent: AgentSummary;
+    };
+    expect(renamed.agent).toMatchObject({ slug: a.slug, name: 'Tech-lead', description: 'Planeja e decide', segmentId: segment!.id });
+    expect((await send('PATCH', `/api/agents/${a.slug}`, {})).status).toBe(400);
+    expect((await send('PATCH', `/api/agents/${a.slug}`, { name: '' })).status).toBe(400);
+  });
+
+  it('registers a runtime agent as watch-only when it is driven by another', async () => {
+    const res = await postJson('/api/agents', { slug: `tasks-${uniq()}`, name: 'Tasks', kind: 'runtime', controllable: false }, auth);
+    const { agent } = (await res.json()) as { agent: AgentSummary };
+    expect(agent.controllable).toBe(false);
+    expect((await send('POST', `/api/agents/${agent.slug}/state`, { state: 'paused' })).status).toBe(409);
+    const plain = (await (await postJson('/api/agents', { slug: `rt-${uniq()}`, name: 'Rt', kind: 'runtime' }, auth)).json()) as { agent: AgentSummary };
+    expect(plain.agent.controllable).toBe(true);
+  });
+
   it('gives new subagents the segment of the collector that created them', async () => {
     const { segment } = await createSegment({ name: `Pogo ${uniq()}` });
     const project = `proj-${uniq()}`;
