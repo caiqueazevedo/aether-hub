@@ -280,6 +280,39 @@ describe('usage meter', () => {
     expect(meter.estimateUsd()).toBeCloseTo(1.0);
   });
 
+  it('reads the cache at 0.05× on opus and 0.025× on fable, whatever the config omits', () => {
+    const cached = { input_tokens: 0, cache_read_input_tokens: 1_000_000, output_tokens: 0 };
+    const opus = new UsageMeter({ 'claude-opus-5-5': { input: 4, output: 20 } });
+    opus.push(msg('m1', 'claude-opus-5-5', cached));
+    expect(opus.estimateUsd()).toBeCloseTo(0.05 * 4);
+    const fable = new UsageMeter({ 'claude-fable-5-1': { input: 10, output: 50 } });
+    fable.push(msg('m1', 'claude-fable-5-1', cached));
+    expect(fable.estimateUsd()).toBeCloseTo(0.025 * 10);
+    const custom = new UsageMeter({ 'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2 } });
+    custom.push(msg('m1', 'claude-opus-5-5', cached));
+    expect(custom.estimateUsd()).toBeCloseTo(0.2 * 4);
+  });
+
+  it('writes 1h cache at 2× and the rest at 1.25×', () => {
+    const meter = new UsageMeter(prices);
+    meter.push(
+      msg('m1', 'claude-opus-5-5', {
+        cache_creation_input_tokens: 1_000_000,
+        cache_creation: { ephemeral_1h_input_tokens: 400_000, ephemeral_5m_input_tokens: 600_000 },
+      }),
+    );
+    meter.push(msg('m2', 'claude-opus-5-5', { cache_creation_input_tokens: 1_000_000 }));
+    // m1: (2×0.4M + 1.25×0.6M)×4 = 6.2; m2: 1.25×1M×4 = 5
+    expect(meter.estimateUsd()).toBeCloseTo(11.2);
+  });
+
+  it('reports cache tokens and the hit rate', () => {
+    const meter = new UsageMeter(prices);
+    expect(meter.cacheStats().hitRate).toBe(0);
+    meter.push(msg('m1', 'claude-opus-5-5', { input_tokens: 100, cache_creation_input_tokens: 100, cache_read_input_tokens: 800 }));
+    expect(meter.cacheStats()).toEqual({ readTokens: 800, createdTokens: 100, hitRate: 0.8 });
+  });
+
   it('charges an unknown model at the dearest known price, never at zero', () => {
     const meter = new UsageMeter(prices);
     meter.push(msg('m1', 'claude-new-9', { input_tokens: 1_000_000, output_tokens: 0 }));
