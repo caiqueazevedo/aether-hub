@@ -25,6 +25,7 @@ export default defineConfig({
       shared: ['package.json', 'pnpm-lock.yaml'],
       workspace: 'G:/ai-workspace/content/projetos/agent-hub',
       stack: 'node-ts',
+      preview: { command: 'pnpm exec vite --port {port} --strictPort' },
     },
   },
   bash: {

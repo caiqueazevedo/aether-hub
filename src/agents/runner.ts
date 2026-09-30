@@ -66,7 +66,15 @@ const ENV_PASSTHROUGH = [
   'OS', 'LANG', 'TERM', 'PNPM_HOME', 'NODE_OPTIONS',
 ];
 
-export function agentEnv(apiKey: string, sandbox: string, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+/**
+ * The environment for anything that runs code an agent wrote: the agents
+ * themselves, the checks the orchestrator runs on their work, the preview
+ * server. The system basics and nothing else from the host — no key, no
+ * token — and the Caique's logins out of reach: wrangler and gh read their
+ * config from the sandbox and find none, and git gets no credential helper
+ * (it commits, it never authenticates).
+ */
+export function sandboxEnv(sandbox: string, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
   for (const k of ENV_PASSTHROUGH) {
     const v = source[k];
@@ -74,16 +82,19 @@ export function agentEnv(apiKey: string, sandbox: string, source: NodeJS.Process
   }
   return {
     ...env,
-    ANTHROPIC_API_KEY: apiKey,
-    // Anything an agent runs — a script, a test it wrote — must not find the
-    // Caique's logins. wrangler and gh read their config from here and find
-    // none, and git gets no credential helper: it commits, it never authenticates.
     XDG_CONFIG_HOME: join(sandbox, 'config'),
     GH_CONFIG_DIR: join(sandbox, 'gh'),
     GIT_TERMINAL_PROMPT: '0',
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'credential.helper',
     GIT_CONFIG_VALUE_0: '',
+  };
+}
+
+export function agentEnv(apiKey: string, sandbox: string, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return {
+    ...sandboxEnv(sandbox, source),
+    ANTHROPIC_API_KEY: apiKey,
     // Subagents may not spawn their own, and at most four run at once.
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1',
     CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '4',

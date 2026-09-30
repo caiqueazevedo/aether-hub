@@ -27,6 +27,14 @@ export const TaskMeta = z.object({
   parent: z.string().nullable().default(null),
   /** The list file the Tech-lead read this task from (intake). */
   source: z.string().nullable().default(null),
+  /**
+   * The design to implement, pixel perfect: Figma frame links (one per
+   * screen), or the .zip/.html a Claude Design export gives, or a folder of
+   * PNGs. The Front-end takes it; the visual check holds it to it.
+   */
+  design: z.array(z.string().min(1)).default([]),
+  /** For an HTML design (Claude Design): the widths to render it at, as `1440x900`. */
+  design_viewports: z.array(z.string().regex(/^\d{2,5}x\d{2,5}$/)).default([]),
   /** Lower runs first. */
   priority: z.number().int().min(1).max(5).default(3),
   status: TaskStatus.default('backlog'),

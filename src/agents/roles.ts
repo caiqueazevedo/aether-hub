@@ -111,6 +111,10 @@ size.
 - priority: the order you want the work done, 1 first.
 - A vague item gets one question instead of guesses; it waits for the owner.
 - Items already in the backlog are not repeated.
+- A design reference (a Figma frame link, a Claude Design export, a folder of
+  screen images) goes verbatim into that item's design list. The front-end
+  specialist implements it pixel perfect; an item with a design is one task,
+  with every screen of that design in it.
 `.trim();
 
 export const TECH_LEAD_DECIDE_PROMPT = `

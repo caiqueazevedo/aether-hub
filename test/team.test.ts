@@ -102,7 +102,7 @@ describe('the six agents', () => {
 });
 
 describe('Tasks sub-agent verdicts', () => {
-  const base = { complexity: null, criteria: [], areas: [] } as Pick<TaskMeta, 'complexity' | 'criteria' | 'areas'>;
+  const base = { complexity: null, criteria: [], areas: [], design: [] } as Pick<TaskMeta, 'complexity' | 'criteria' | 'areas' | 'design'>;
   const answer = { ready: true, question: '', acceptance_criteria: ['teste cobre X'], areas: ['front-end'], complexity: 2, split: [] };
 
   it('asks when the demand is vague', () => {
@@ -110,8 +110,14 @@ describe('Tasks sub-agent verdicts', () => {
   });
 
   it('keeps what the Caique set over what the sub-agent suggests', () => {
-    const verdict = judgeRefinement({ ...answer, complexity: 4 }, { complexity: 2, criteria: ['o meu criterio'], areas: [] });
+    const verdict = judgeRefinement({ ...answer, complexity: 4 }, { complexity: 2, criteria: ['o meu criterio'], areas: [], design: [] });
     expect(verdict).toEqual({ kind: 'go', areas: ['front-end'], criteria: ['o meu criterio'], complexity: 2 });
+  });
+
+  it('never splits a task with a design, and always gives it to the Front-end', () => {
+    const item = { title: 'Rota', brief: 'x', areas: ['back-end'] as const, complexity: 2, acceptance_criteria: ['ok'] };
+    const verdict = judgeRefinement({ ...answer, areas: ['back-end'], split: [item, { ...item, title: 'Tela' }] }, { ...base, design: ['G:/d/home.zip'] });
+    expect(verdict).toMatchObject({ kind: 'go', areas: ['back-end', 'front-end'] });
   });
 
   it('asks when no area was identified, instead of guessing a specialist', () => {

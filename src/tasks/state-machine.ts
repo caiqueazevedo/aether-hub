@@ -5,6 +5,7 @@ export const PHASES = [
   'backlog',
   'preparing',
   'refining',
+  'designing',
   'context',
   'planning',
   'implementing',
@@ -25,7 +26,9 @@ const NEXT: Record<Phase, Phase[]> = {
   backlog: ['preparing'],
   preparing: ['refining'],
   // A vague demand blocks here with its question; a large one ends as `split`.
-  refining: ['context', 'split'],
+  refining: ['designing', 'context', 'split'],
+  // A task with a design gets its bundle before anyone works on it.
+  designing: ['context'],
   context: ['planning', 'implementing'],
   planning: ['implementing'],
   implementing: ['verifying'],

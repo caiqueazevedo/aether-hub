@@ -16,6 +16,10 @@ import {
 import type { AgentRequest, AgentResult, AgentRunner, Role } from '../agents/runner.ts';
 import { EventBuffer, toEvents } from '../agents/stream-to-events.ts';
 import { UsageMeter } from '../agents/usage.ts';
+import type { DesignBundle, DesignSource } from '../design/bundle.ts';
+import type { DesignKit } from '../design/kit.ts';
+import { designBrief, visualFix, visualReview } from '../design/prompts.ts';
+import { visualReport, worstMismatch, type VisualResult } from '../design/visual.ts';
 import type { Budget } from '../infra/budget.ts';
 import { exec } from '../infra/exec.ts';
 import { commitAll, commitsAhead, createWorktree, diffAgainst, headOf, isClean, removeWorktree, slugify, touchedSince } from '../infra/git.ts';
@@ -31,7 +35,7 @@ import { docPrompt, docSchema, featureFolders, normalizeDoc, renderTaskDoc, writ
 import { gate, MODERATE, SEVERE, severeCount } from './gate.ts';
 import { checkLoop } from './loop-control.ts';
 import { PLAN_SCHEMA, planPrompt, planText, validatePlan } from './planner.ts';
-import { alreadyRefined, describeAreas, judgeRefinement, REFINEMENT_SCHEMA, refinePrompt, writeChildren } from './refine.ts';
+import { alreadyRefined, describeAreas, judgeRefinement, REFINEMENT_SCHEMA, refinePrompt, withDesign, writeChildren } from './refine.ts';
 import { formatFindings, REVIEW_SCHEMA, Review, reviewPrompt, type AreaFinding } from './reviewer.ts';
 import { failureReport, verify, type VerifyResult } from './verifier.ts';
 
@@ -47,6 +51,14 @@ export interface RunDeps {
   log: (msg: string) => void;
   /** Runs setup and verification commands; replaced in tests. */
   run?: (command: string, cwd: string, timeoutMs: number) => ReturnType<typeof exec>;
+  /**
+   * Environment for the commands that run the agents' code (checks, preview
+   * server): the CLI passes sandboxEnv, so a test an agent wrote cannot use
+   * the Caique's logins either. Unset, the host's.
+   */
+  commandEnv?: NodeJS.ProcessEnv;
+  /** Builds the design bundle and runs the visual check; needed only by tasks with a design. */
+  design?: DesignKit;
   /** How often a running agent checks whether the hub switched it off. */
   controlPollMs?: number;
   now?: () => number;
@@ -67,8 +79,6 @@ class Stop extends Error {
   }
 }
 
-const defaultRun = (command: string, cwd: string, timeoutMs: number) => exec(command, { cwd, timeoutMs });
-
 type Run = Omit<AgentRequest, 'role' | 'purpose' | 'signal' | 'onMessage' | 'maxBudgetUsd' | 'canUseTool' | 'cwd' | 'resume'>;
 
 /**
@@ -79,7 +89,7 @@ type Run = Omit<AgentRequest, 'role' | 'purpose' | 'signal' | 'onMessage' | 'max
  */
 export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutcome> {
   const { config, store, budget, log } = deps;
-  const run = deps.run ?? defaultRun;
+  const run = deps.run ?? ((command: string, cwd: string, timeoutMs: number) => exec(command, { cwd, timeoutMs, env: deps.commandEnv }));
   const now = deps.now ?? Date.now;
   const project = config.projects[initial.meta.project];
   if (!project) throw new Error(`${initial.meta.id}: projeto desconhecido "${initial.meta.project}"`);
@@ -110,10 +120,14 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
       requests: [],
       requestRounds: 0,
       reviewRound: null,
+      // The design may have changed while the task was blocked: the bundle is built again.
+      design: null,
+      lastVisual: null,
     };
     store.save(state);
   }
   const branch = state.branch ?? `agent/${id}-${slugify(task.meta.title)}`;
+  const hasDesign = task.meta.design.length > 0;
   const policy = compilePolicy(config.bash.allow, config.bash.deny);
 
   // Computed on use: the attempt number changes when the task leaves the backlog.
@@ -159,9 +173,31 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
   };
 
   const complexity = () => state.complexity ?? task.meta.complexity ?? 3;
-  /** Specialists run on Opus from complexity 3 and on Sonnet below, in both implementing and reviewing. */
-  const specialistModel = () =>
-    complexity() >= 3 ? ({ model: config.models.opus, effort: 'high' } as const) : ({ model: config.models.sonnet, effort: 'medium' } as const);
+  /**
+   * Specialists run on Opus from complexity 3 and on Sonnet below, in every
+   * mode. The Front-end with a design is always on Opus: fidelity rests on
+   * vision and on attention to detail.
+   */
+  const specialistModel = (area: Area) =>
+    complexity() >= 3 || (area === 'front-end' && state.design)
+      ? ({ model: config.models.opus, effort: 'high' } as const)
+      : ({ model: config.models.sonnet, effort: 'medium' } as const);
+
+  const designReport = () => (state.lastVisual && state.design ? visualReport(state.lastVisual, state.design.frames) : null);
+
+  /** Code, not a model: serve the project, screenshot each harness, compare with its reference. */
+  const checkDesign = async (): Promise<VisualResult> => {
+    if (!deps.design) throw new Stop('blocked', 'a tarefa tem design, mas a equipe rodou sem o kit de design');
+    let visual: VisualResult;
+    try {
+      visual = await deps.design.check({ worktree: state.worktree!, bundle: state.design!, taskId: id, round: state.iteration, preview: project.preview });
+    } catch (err) {
+      throw new Stop('blocked', `a checagem visual falhou: ${(err as Error).message}`);
+    }
+    save({ lastVisual: visual });
+    await report([{ type: 'stage', message: `design: ${visualSummary(visual)}`, payload: visual }]);
+    return visual;
+  };
 
   const charge = (usd: number) => {
     budget.record(usd);
@@ -307,7 +343,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
       area,
       'request',
       {
-        ...specialistModel(),
+        ...specialistModel(area),
         systemAppend: specialistPrompt(area, writable),
         prompt: requestPrompt(mine),
         allowedTools: [],
@@ -349,10 +385,13 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
         testsOk: verifyResult.ok,
         failingSteps: verifyResult.steps.filter((s) => !s.ok).length,
         severeFindings: severeCount(state.lastFindings),
+        visualMismatch: worstMismatch(state.lastVisual),
       },
     ];
     save({ snapshots });
-    const verdict = checkLoop(snapshots, state.iteration, config.maxIterations);
+    // Closing in on a design takes more, smaller rounds than fixing a test.
+    const limit = state.design ? Math.max(config.maxIterations, config.visual.maxRounds) : config.maxIterations;
+    const verdict = checkLoop(snapshots, state.iteration, limit);
     if (!verdict.go) throw new Stop('blocked', verdict.reason);
     const targets = areas.length ? areas : state.implemented.slice(-1);
     save({ iteration: state.iteration + 1, pendingFix: targets });
@@ -387,8 +426,9 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
 
         case 'refining': {
           if (alreadyRefined(task.meta)) {
-            save({ areas: task.meta.areas, criteria: task.meta.criteria, complexity: task.meta.complexity });
-            await move('context', `ja refinada: ${task.meta.areas.join(', ')} · complexidade ${task.meta.complexity}`);
+            const areas = withDesign(task.meta.areas, hasDesign);
+            save({ areas, criteria: task.meta.criteria, complexity: task.meta.complexity });
+            await move(hasDesign ? 'designing' : 'context', `ja refinada: ${areas.join(', ')} · complexidade ${task.meta.complexity}`);
             break;
           }
           const result = await runAgent(
@@ -418,7 +458,27 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
           }
           task = updateTask(task, { areas: verdict.areas, criteria: verdict.criteria, complexity: verdict.complexity });
           save({ areas: verdict.areas, criteria: verdict.criteria, complexity: verdict.complexity });
-          await move('context', `${verdict.areas.join(', ')} · complexidade ${verdict.complexity} · ${verdict.criteria.length} criterios`, verdict);
+          await move(
+            hasDesign ? 'designing' : 'context',
+            `${verdict.areas.join(', ')} · complexidade ${verdict.complexity} · ${verdict.criteria.length} criterios`,
+            verdict,
+          );
+          break;
+        }
+
+        case 'designing': {
+          if (!deps.design) throw new Stop('blocked', 'a tarefa tem design, mas a equipe rodou sem o kit de design');
+          // Before anyone is paid: without a preview the design could never be checked.
+          if (!project.preview) throw new Stop('blocked', `o projeto ${initial.meta.project} nao tem preview configurado para a checagem visual (preview.command)`);
+          let bundle: DesignBundle;
+          try {
+            bundle = await deps.design.prepare({ refs: task.meta.design, viewports: task.meta.design_viewports, worktree: state.worktree! });
+          } catch (err) {
+            throw new Stop('blocked', `design: ${(err as Error).message}`);
+          }
+          save({ design: bundle });
+          const screens = bundle.frames.map((f) => `${f.name} ${f.width}×${f.height}`).join(', ');
+          await move('context', `design ${SOURCES[bundle.source]}: ${screens}${bundle.assets.length ? ` · ${bundle.assets.length} asset(s)` : ''}`, { design: bundle });
           break;
         }
 
@@ -445,7 +505,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
               systemAppend: TECH_LEAD_PLAN_PROMPT,
               prompt: planPrompt({
                 title: task.meta.title,
-                brief: task.brief,
+                brief: `${task.brief}${state.design ? `\n\n${designNote(state.design)}` : ''}`,
                 criteria: state.criteria,
                 areas: state.areas,
                 areaMap: describeAreas(map),
@@ -473,7 +533,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
               next,
               'implement',
               {
-                ...specialistModel(),
+                ...specialistModel(next),
                 systemAppend: specialistPrompt(next, writable),
                 prompt: devPrompt({
                   taskId: id,
@@ -484,6 +544,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
                   context: state.context,
                   lessons: lessons(),
                   requests: state.requests.filter((r) => r.to === next),
+                  design: next === 'front-end' && state.design ? designBrief(state.design) : undefined,
                 }),
                 allowedTools: [],
                 disallowedTools: SECRET_RULES,
@@ -516,10 +577,23 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
 
         case 'verifying': {
           const result = await verify(state.worktree!, project.verify, config.timeouts.commandMs, run);
-          save({ lastVerify: result });
+          // Measured again every round, or not at all: a stale figure would pass as progress.
+          save({ lastVerify: result, lastVisual: null });
           const summary = result.steps.map((s) => `${s.name} ${s.ok ? 'ok' : 'falhou'}`).join(', ') || 'nenhuma etapa configurada';
-          if (result.ok) await move('reviewing', `verificacao verde (${summary})`, result);
-          else await loopOrBlock(result, routeFailure(failureReport(result), map, state.implemented), `verificacao vermelha (${summary})`);
+          if (!result.ok) {
+            await loopOrBlock(result, routeFailure(failureReport(result), map, state.implemented), `verificacao vermelha (${summary})`);
+            break;
+          }
+          if (state.design && state.implemented.includes('front-end')) {
+            const visual = await checkDesign();
+            if (!visual.ok) {
+              await loopOrBlock(result, ['front-end'], `design reprovado (${visualSummary(visual)})`);
+              break;
+            }
+            await move('reviewing', `verificacao verde (${summary}); design ok (${visualSummary(visual)})`, { verify: result, visual });
+            break;
+          }
+          await move('reviewing', `verificacao verde (${summary})`, result);
           break;
         }
 
@@ -534,7 +608,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
               area,
               'review',
               {
-                ...specialistModel(),
+                ...specialistModel(area),
                 systemAppend: reviewerPrompt(area),
                 prompt: reviewPrompt({
                   title: task.meta.title,
@@ -544,6 +618,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
                   verifyText: state.lastVerify?.steps.map((s) => `- ${s.name}: ${s.ok ? 'passed' : 'failed'}`).join('\n') ?? '',
                   area,
                   globs: map.areas[area],
+                  visual: area === 'front-end' && designReport() ? visualReview(designReport()!) : undefined,
                 }),
                 allowedTools: [],
                 disallowedTools: SECRET_RULES,
@@ -621,13 +696,14 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
             area,
             'fix',
             {
-              ...specialistModel(),
+              ...specialistModel(area),
               systemAppend: specialistPrompt(area, writable),
               prompt: fixPrompt({
                 iteration: state.iteration,
                 failures: state.lastVerify && !state.lastVerify.ok ? failureReport(state.lastVerify) : null,
                 findings: state.lastFindings.filter((f) => fixerOf(f, map, state.worktree!) === area),
                 supervisorNote: state.supervisorNote,
+                visual: area === 'front-end' && state.lastVisual && !state.lastVisual.ok ? visualFix(designReport()!) : null,
               }),
               allowedTools: [],
               disallowedTools: SECRET_RULES,
@@ -666,7 +742,9 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
                 criteria: state.criteria,
                 planText: planText(state.plan),
                 diffStat: stat.stdout.trim().slice(0, 4000),
-                verifyText: state.lastVerify?.steps.map((s) => `- \`${s.command}\`: ${s.ok ? 'ok' : 'falhou'}`).join('\n') ?? '',
+                verifyText: `${state.lastVerify?.steps.map((s) => `- \`${s.command}\`: ${s.ok ? 'ok' : 'falhou'}`).join('\n') ?? ''}${
+                  state.lastVisual ? `\n- design (${SOURCES[state.design!.source]}): ${visualSummary(state.lastVisual)}` : ''
+                }`,
                 reviewSummary: state.reviewSummary ?? '',
                 folders,
                 docsGlobs: project.docs,
@@ -751,6 +829,20 @@ const round = (usd: number) => Math.round(usd * 10_000) / 10_000;
 /** Rounds of cross-area requests one attempt may take before it is a plan problem. */
 const MAX_REQUEST_ROUNDS = 4;
 
+const SOURCES: Record<DesignSource, string> = { figma: 'do Figma', 'claude-design': 'do Claude Design', images: 'em imagens' };
+
+const pct = (share: number) => `${(share * 100).toFixed(2)}%`;
+
+function visualSummary(visual: VisualResult): string {
+  return `${visual.frames.map((f) => `${f.name} ${pct(f.mismatch)}${f.ok ? '' : ' ✗'}`).join(', ')} (limite ${pct(visual.maxMismatch)})`;
+}
+
+/** For the Tech-lead's plan: a design is on the table, and what the Front-end will need from the others. */
+function designNote(bundle: DesignBundle): string {
+  const screens = bundle.frames.map((f) => `${f.name} ${f.width}×${f.height}`).join(', ');
+  return `The task comes with a design (${bundle.source}: ${screens}) that the front-end specialist implements pixel perfect. Plan the data and contracts the screens need; leave their look to the design.`;
+}
+
 const PURPOSES: Record<string, string> = {
   refine: 'refinar a demanda',
   implement: 'implementar',
@@ -782,7 +874,9 @@ function prBody(task: TaskFile, state: TaskState): string {
 **Equipe Aetherius** · tarefa ${task.meta.id} · **rascunho: revisar antes de mergear**
 
 **Verificação**
-${verifyLines}${state.lastVerify?.flaky.length ? `\n\nInstáveis (passaram na segunda): ${state.lastVerify.flaky.join(', ')}` : ''}
+${verifyLines}${state.lastVerify?.flaky.length ? `\n\nInstáveis (passaram na segunda): ${state.lastVerify.flaky.join(', ')}` : ''}${
+    state.lastVisual && state.design ? `\n\n**Fidelidade ao design** (${SOURCES[state.design.source]})\n${visualSummary(state.lastVisual)}` : ''
+  }
 
 **Revisão**
 ${state.reviewSummary ?? ''}

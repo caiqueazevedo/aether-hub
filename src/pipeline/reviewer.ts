@@ -45,7 +45,17 @@ export const REVIEW_SCHEMA = {
   },
 } as const;
 
-export function reviewPrompt(input: { title: string; brief: string; planText: string; diff: string; verifyText: string; area: Area; globs: string[] }): string {
+export function reviewPrompt(input: {
+  title: string;
+  brief: string;
+  planText: string;
+  diff: string;
+  verifyText: string;
+  area: Area;
+  globs: string[];
+  /** The design check, for the Front-end when the task came with a design. */
+  visual?: string;
+}): string {
   return `# Review, as the ${input.area} specialist: ${input.title}
 
 Focus on the changes in your area (${input.globs.join(', ')}). The rest of the
@@ -59,7 +69,7 @@ ${input.planText}
 
 ## Result of the project's checks
 ${input.verifyText}
-
+${input.visual ? `\n${input.visual}\n` : ''}
 ## Diff against the base branch
 \`\`\`diff
 ${input.diff}

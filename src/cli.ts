@@ -2,7 +2,9 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { SdkRunner } from './agents/runner.ts';
+import { sandboxEnv, SdkRunner } from './agents/runner.ts';
+import { browserAvailable } from './design/browser.ts';
+import { designKit } from './design/kit.ts';
 import { loadConfig, type TeamConfig } from './config.ts';
 import { Budget, localDay } from './infra/budget.ts';
 import { checkApi } from './infra/api-check.ts';
@@ -20,6 +22,8 @@ const ROOT = resolve(import.meta.dirname, '..');
 const TASKS = join(ROOT, 'tasks');
 const STATE = join(ROOT, 'state');
 const HUB_FILE = join(STATE, 'hub.json');
+/** Stands in for the user's config dirs in everything that runs the agents' code (see sandboxEnv). */
+const SANDBOX = join(STATE, 'agent-sandbox');
 
 const log = (msg: string) => console.log(`[${new Date().toLocaleTimeString('pt-BR')}] ${msg}`);
 
@@ -47,7 +51,7 @@ function apiKeyOf(config: TeamConfig): string {
   return apiKey;
 }
 
-const sdkRunner = (config: TeamConfig) => new SdkRunner(apiKeyOf(config), join(STATE, 'agent-sandbox'));
+const sdkRunner = (config: TeamConfig) => new SdkRunner(apiKeyOf(config), SANDBOX);
 
 async function cmdRun(args: string[]) {
   const { values } = parseArgs({
@@ -69,6 +73,16 @@ async function cmdRun(args: string[]) {
     tasksDir: TASKS,
     push: values.push,
     log,
+    commandEnv: sandboxEnv(SANDBOX),
+    design: designKit({
+      env: sandboxEnv(SANDBOX),
+      figmaToken: process.env[config.figma.tokenEnv] ?? null,
+      figmaTokenEnv: config.figma.tokenEnv,
+      cacheDir: join(STATE, 'design-cache'),
+      evidenceDir: join(STATE, 'visual'),
+      browser: config.visual.browser,
+      maxMismatch: config.visual.maxMismatch,
+    }),
   };
 
   if (values.all) {
@@ -127,9 +141,14 @@ async function cmdTaskAdd(args: string[]) {
       priority: { type: 'string', default: '3' },
       brief: { type: 'string' },
       'brief-file': { type: 'string' },
+      // Repeatable: one Figma frame link per screen, or one Claude Design export / PNG folder.
+      design: { type: 'string', multiple: true },
+      viewport: { type: 'string', multiple: true },
     },
   });
-  if (!values.project || !values.title) throw new Error('uso: task add --project <p> --title "<titulo>" [--brief "..." | --brief-file f] [--complexity 1-5] [--priority 1-5]');
+  if (!values.project || !values.title) {
+    throw new Error('uso: task add --project <p> --title "<titulo>" [--brief "..." | --brief-file f] [--design <link|arquivo|pasta>]… [--viewport 1440x900]… [--complexity 1-5] [--priority 1-5]');
+  }
   const brief = values['brief-file'] ? readFileSync(values['brief-file'], 'utf8') : (values.brief ?? '');
   const id = nextTaskId(listTasks(TASKS));
   const meta = TaskMeta.parse({
@@ -138,6 +157,8 @@ async function cmdTaskAdd(args: string[]) {
     project: values.project,
     complexity: values.complexity ? Number(values.complexity) : null,
     priority: Number(values.priority),
+    design: values.design ?? [],
+    design_viewports: values.viewport ?? [],
   });
   const path = join(TASKS, `${id}-${slugify(values.title)}.md`);
   writeTask({ path, meta, brief: brief.trim() || '_Escreva aqui o que precisa ser feito e como saber que ficou pronto._' });
@@ -184,6 +205,10 @@ async function cmdDoctor() {
   }
   const tool = async (cmd: string) => (await exec(cmd, { cwd: ROOT, timeoutMs: 30_000 })).code === 0;
   checks.push(['graphify', await tool('graphify --help'), 'instale o graphify (pip)']);
+  checks.push([`navegador da checagem visual (${config.visual.browser})`, await browserAvailable(config.visual.browser), 'instale o Edge ou o Chrome']);
+  // Optional: only Figma links need it; Claude Design exports and PNG folders do not.
+  if (process.env[config.figma.tokenEnv]) checks.push([`token do Figma (${config.figma.tokenEnv})`, true, '']);
+  else console.log(`info ${config.figma.tokenEnv} nao definido: tarefas com link do Figma vao bloquear (Claude Design e PNG funcionam sem ele)`);
   checks.push(['gh autenticado', await tool('gh auth status'), 'rode gh auth login (so necessario com --push)']);
   for (const [name, p] of Object.entries(config.projects)) {
     checks.push([`projeto ${name}: repo`, existsSync(join(p.repo, '.git')), `${p.repo} nao e um repo git`]);

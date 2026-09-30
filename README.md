@@ -32,7 +32,7 @@ transição antes de agir, então uma queda ou uma pausa retoma de onde parou.
 ```
 backlog → preparing → refining ─┬─ vaga   → blocked (com a pergunta do Tasks)
                                 └─ grande → split (cria T-filhas; fim)
-        → context → [planning] → implementing (por área, em ordem) → verifying → reviewing → deciding
+        → [designing] → context → [planning] → implementing (por área, em ordem) → verifying → reviewing → deciding
                                                           ▲                │                      │
                                                           └──── fixing ◄───┴──────────────────────┘
         deciding → documenting → delivering → done                    (qualquer fase) → blocked
@@ -42,10 +42,11 @@ backlog → preparing → refining ─┬─ vaga   → blocked (com a pergunta 
 |---|---|---|
 | preparing | código | worktree `<repo>/.worktrees/<id>` na branch `agent/<id>-<slug>`, `setup` do projeto |
 | refining | Tasks | critérios de aceite, áreas, complexidade; ou uma pergunta; ou a quebra em filhas. Pula se a tarefa já traz os três |
+| designing | código | só em tarefa com design: monta `.design/` na worktree (referências, spec, assets). Ver [Design pixel perfect](#design-pixel-perfect) |
 | context | Graph | `graphify update` (só AST, sem LLM) + `query --budget` + `affected` dos símbolos citados no brief |
 | planning | Tech-lead | só com complexidade ≥ 3 ou mais de uma área: passos por área, ordem, contratos entre áreas. O código reprova plano sem critérios |
 | implementing | um especialista por vez, na ordem do plano | código + testes + commit na mesma worktree; cada um só edita a sua área |
-| verifying | código | comandos do `.claude/quality.json` do repo; falha é reexecutada uma vez (instável) |
+| verifying | código | comandos do `.claude/quality.json` do repo; falha é reexecutada uma vez (instável). Com design, e só se estiver verde: a checagem visual |
 | reviewing | cada especialista, em **sessão nova** | revisa o diff com foco na sua área; achados com severidade 1–5, marcados com a área |
 | deciding | código → Tech-lead | vermelho ou achado ≥ 4 → correção; só achados 3 → Tech-lead decide; senão segue |
 | fixing | o especialista dono, **sessão retomada** | achado vai para a área que o apontou; falha de teste vai para a área dona dos arquivos citados (senão a última implementada). O código conta as rodadas e bloqueia se uma rodada não melhorar nada |
@@ -69,7 +70,51 @@ workspace: 'G:/ai-workspace/content/projetos/agent-hub',
 
 O mapa decide três coisas: quais áreas o Tasks pode escolher, para quem vai uma
 falha de teste, e o que cada especialista pode editar. Uma edição fora da área
-é negada com o motivo, e o especialista diz no resumo o que precisa mudar.
+é negada com o motivo, e o especialista diz no resumo o que precisa mudar. Esse
+resumo vira um **pedido** ao dono da área, que o atende retomando a própria
+sessão. Um achado de revisão vai para o dono do arquivo que ele cita.
+
+## Design pixel perfect
+
+Uma tarefa pode trazer o design que o Front-end implementa fielmente (campo
+`design` no frontmatter, `--design` no `task add`, ou o link dentro da lista do
+`intake`):
+
+| Origem | O que passar | O que a equipe obtém |
+|---|---|---|
+| **Figma** | o link de cada frame (botão direito → *Copy link to selection*) | PNG do frame, spec com os valores exatos das camadas, ícones em SVG, imagens |
+| **Claude Design** | o `.zip` ou o `.html` do *Export*, e as larguras em `design_viewports` (padrão `1440x900`) | o próprio HTML/CSS, a referência renderizada no Edge e a spec lida do DOM |
+| qualquer ferramenta | uma pasta com um PNG por tela (`desktop@2x.png`) e os assets em `assets/` | referência e assets, sem spec |
+
+- **Figma:** precisa de um token pessoal com escopo `file_content:read` em
+  `AGENT_TEAM_FIGMA_TOKEN`. Só o orquestrador o usa. Os arquivos ficam em cache
+  em `state/design-cache/` pela versão do arquivo, e uma retentativa não gasta
+  chamada: assento View ou Collab tem 20 por mês.
+- **O link de handoff do Claude Design ainda não é aceito:** o formato não é
+  documentado. Use o *Export*.
+
+**Como funciona:**
+1. `designing` monta `.design/` na worktree. Um `.gitignore` de `*` dentro dela
+   garante que nada disso chega a um commit.
+2. O Front-end roda em **Opus**, com a seção de design no prompt: ler as
+   referências, usar os valores da spec, não aproximar. Ele escreve um
+   **harness** por tela (`.design/preview/<tela>.html`) com a UI real e o
+   conteúdo do design.
+3. Depois dos testes verdes, o código sobe o servidor de preview do projeto
+   (`preview.command`, numa porta livre, com o ambiente sem credenciais), abre
+   cada harness no Edge no tamanho da tela e compara com o `pixelmatch`.
+   Reprova se:
+   - a diferença passa do limite: 0,5% para Claude Design, que é o mesmo motor
+     de renderização; 2% para Figma e imagens;
+   - o tamanho não bate;
+   - a página tem erro.
+4. A reprovação volta ao Front-end, que retoma a sessão com o relatório: a %
+   por tela, as regiões que mais diferem (grade de 32 px) e os recortes
+   referência × implementação. O loop segue enquanto a diferença cair pelo
+   menos 10% por rodada, até `visual.maxRounds` (5).
+5. Na revisão, o Front-end compara as imagens em sessão nova: desvio
+   perceptível é severidade 4, sutil é 3. A % vai para o PR e para a task doc.
+   A evidência de cada rodada fica em `state/visual/<tarefa>/`.
 
 ## Uso
 
@@ -79,6 +124,7 @@ pnpm run team doctor            # confere chave, hub e os 6 tokens, graphify, gh
 pnpm run team hub-connect       # registra os agentes no segmento do hub (idempotente)
 pnpm run team intake lista.md --project agent-hub   # o Tech-lead lê a lista e cria as tarefas
 pnpm run team task add --project agent-hub --title "..." --brief-file brief.md
+pnpm run team task add --project agent-hub --title "..." --design "https://www.figma.com/design/…?node-id=12-34"
 pnpm run team status            # tarefas, fase, gasto e voltas
 pnpm run team run --all         # a equipe segue pela fila até acabar (ou até uma pausa)
 pnpm run team run               # só a próxima tarefa
@@ -180,6 +226,9 @@ prioridade.
   do `gh` (`XDG_CONFIG_HOME` e `GH_CONFIG_DIR` apontam para
   `state/agent-sandbox`), e o git dele não tem credential helper: commita, mas
   não autentica em remoto.
+  - Vale também para o que o orquestrador roda sobre o código dos agentes: os
+    comandos do `quality.json` e o servidor de preview.
+  - Só o `deliver` (push e PR) usa o ambiente completo.
 - **Segredos:** `.env*` bloqueado. O ambiente dos agentes recebe só o básico do
   sistema e a chave, nenhuma outra variável do host.
 - **Configuração carregada:** só `settingSources: ['project']`. Os hooks e o

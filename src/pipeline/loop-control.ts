@@ -7,6 +7,9 @@ export function progressed(prev: IterationSnapshot, curr: IterationSnapshot): bo
   if (curr.testsOk && !prev.testsOk) return true;
   if (curr.failingSteps < prev.failingSteps) return true;
   if (curr.testsOk && curr.severeFindings < prev.severeFindings) return true;
+  // Closing in on a design is progress even while it still fails the check: at least a tenth less difference.
+  const [before, after] = [prev.visualMismatch, curr.visualMismatch];
+  if (before != null && after != null && after <= before * 0.9) return true;
   return false;
 }
 
@@ -19,7 +22,7 @@ export function checkLoop(snapshots: IterationSnapshot[], iteration: number, max
   if (iteration >= maxIterations) return { go: false, reason: `limite de ${maxIterations} rodadas de correcao atingido` };
   if (snapshots.length >= 2) {
     const [prev, curr] = snapshots.slice(-2);
-    if (!progressed(prev, curr)) return { go: false, reason: 'a ultima correcao nao melhorou testes nem achados graves' };
+    if (!progressed(prev, curr)) return { go: false, reason: 'a ultima correcao nao melhorou testes, achados graves nem a fidelidade ao design' };
   }
   return { go: true };
 }

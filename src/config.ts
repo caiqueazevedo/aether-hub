@@ -28,6 +28,17 @@ const Project = z.object({
   workspace: z.string().nullable().default(null),
   /** Stack label for the task doc frontmatter (node-ts, react, apex-lwc…). */
   stack: z.string().nullable().default(null),
+  /**
+   * The dev server the visual check renders the Front-end's harnesses on:
+   * `{port}` is replaced by a free port. Without it, tasks with a design block.
+   */
+  preview: z
+    .object({
+      command: z.string().min(1),
+      readyTimeoutMs: z.number().int().positive().default(120_000),
+    })
+    .nullable()
+    .default(null),
 });
 
 export const TeamConfig = z.object({
@@ -67,6 +78,21 @@ export const TeamConfig = z.object({
     'claude-sonnet-5-5': { input: 2, output: 10 },
   }),
   projects: z.record(z.string(), Project),
+  /**
+   * Fidelity to a design. The share of differing pixels a screen may keep, by
+   * where the design came from: a Claude Design export is drawn by the same
+   * engine as the implementation; Figma draws text its own way.
+   */
+  visual: z
+    .object({
+      maxMismatch: z.object({ figma: z.number(), 'claude-design': z.number(), images: z.number() }),
+      /** Fix rounds a task with a design may take (it converges in more, smaller steps). */
+      maxRounds: z.number().int().min(1).max(10),
+      /** Installed browser channel: msedge or chrome. */
+      browser: z.string(),
+    })
+    .default({ maxMismatch: { figma: 0.02, 'claude-design': 0.005, images: 0.02 }, maxRounds: 5, browser: 'msedge' }),
+  figma: z.object({ tokenEnv: z.string() }).default({ tokenEnv: 'AGENT_TEAM_FIGMA_TOKEN' }),
   bash: z.object({
     /** A command segment must match one of these to run (regex source, anchored by the author). */
     allow: z.array(z.string()),

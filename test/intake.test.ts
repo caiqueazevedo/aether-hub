@@ -60,6 +60,11 @@ describe('writing the list as tasks', () => {
     expect(created.map((t) => t.meta.id)).toEqual(['T-005']);
   });
 
+  it('carries the design links of an item into its task', () => {
+    const { created } = write([item({ design: ['https://www.figma.com/design/AbC/Hub?node-id=1-2', 'https://www.figma.com/design/AbC/Hub?node-id=1-3'] })]);
+    expect(created[0].meta.design).toEqual(['https://www.figma.com/design/AbC/Hub?node-id=1-2', 'https://www.figma.com/design/AbC/Hub?node-id=1-3']);
+  });
+
   it('keeps the numbers the model gives inside 1–5 and drops areas that do not exist', () => {
     const parsed = item({ complexity: 9, priority: 0, areas: ['front-end', 'mobile', 'front-end'] });
     expect(parsed).toMatchObject({ complexity: 5, priority: 1, areas: ['front-end'] });
@@ -82,7 +87,7 @@ describe('the Tech-lead reading a list', () => {
   const answer = {
     summary: 'Duas entregas: a rota e a tela juntas, e o CI a parte.',
     tasks: [
-      { title: 'Mostrar custo por segmento', brief: 'rota + tela', areas: ['back-end', 'front-end'], complexity: 3, acceptance_criteria: ['ok'], priority: 1, question: '' },
+      { title: 'Mostrar custo por segmento', brief: 'rota + tela', areas: ['back-end', 'front-end'], complexity: 3, acceptance_criteria: ['ok'], priority: 1, question: '', design: [] },
       { title: 'Criar CI', brief: 'workflow', areas: ['cloud'], complexity: 2, acceptance_criteria: ['ok'], priority: 2, question: '' },
       { title: 'Melhorar a home', brief: '?', areas: [], complexity: 2, acceptance_criteria: [], priority: 3, question: 'O que melhorar?' },
     ],

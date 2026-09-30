@@ -1,5 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { DesignBundle } from '../design/bundle.ts';
+import type { VisualResult } from '../design/visual.ts';
 import type { Area, AreaRequest } from '../pipeline/areas.ts';
 import type { DocRecord } from '../pipeline/document.ts';
 import type { Plan } from '../pipeline/planner.ts';
@@ -20,6 +22,8 @@ export interface IterationSnapshot {
   testsOk: boolean;
   failingSteps: number;
   severeFindings: number;
+  /** The worst screen's share of differing pixels, when the task has a design and it was measured. */
+  visualMismatch?: number | null;
 }
 
 /**
@@ -60,6 +64,9 @@ export interface TaskState {
   /** The reviews already paid for in this round, so a pause or a crash does not buy them again. */
   reviewRound: { iteration: number; done: Partial<Record<Area, { summary: string; findings: Finding[] }>> } | null;
   docs: DocRecord | null;
+  /** The design bundle in the worktree, when the task came with a design. */
+  design: DesignBundle | null;
+  lastVisual: VisualResult | null;
   reviewSummary: string | null;
   /** What the supervisor asked for when it sent the task back; read by the next fix round. */
   supervisorNote: string | null;
@@ -92,6 +99,8 @@ export function freshState(taskId: string): TaskState {
     requestRounds: 0,
     reviewRound: null,
     docs: null,
+    design: null,
+    lastVisual: null,
     reviewSummary: null,
     supervisorNote: null,
     snapshots: [],

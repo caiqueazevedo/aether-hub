@@ -22,6 +22,7 @@ export const IntakeItem = z.object({
   acceptance_criteria: z.array(z.string().trim().min(1)),
   priority: z.number().transform(oneToFive),
   question: z.string().trim(),
+  design: z.array(z.string().trim().min(1)).default([]),
 });
 
 export type IntakeItem = z.infer<typeof IntakeItem>;
@@ -39,8 +40,13 @@ export const INTAKE_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['title', 'brief', 'areas', 'complexity', 'acceptance_criteria', 'priority', 'question'],
+        required: ['title', 'brief', 'areas', 'complexity', 'acceptance_criteria', 'priority', 'question', 'design'],
         properties: {
+          design: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Design references for this item, copied verbatim from the list: Figma frame links, a Claude Design export (.zip/.html) or a folder of PNGs. Empty if none.',
+          },
           title: { type: 'string', description: 'Portuguese (pt-BR), imperative, at most 80 characters.' },
           brief: { type: 'string', description: 'Portuguese (pt-BR): what to do, with every detail the list gives (links, names, numbers), and how to know it is done.' },
           areas: { type: 'array', items: { type: 'string', enum: [...AREAS] }, description: 'Specialists the task needs; empty only when you cannot tell.' },
@@ -102,6 +108,7 @@ export function writeIntake(items: IntakeItem[], input: { project: string; sourc
       project: input.project,
       priority: item.priority,
       source: input.source,
+      design: item.design,
       ...(question
         ? { status: 'blocked', blocked_reason: `Tech-lead pergunta: ${question}` }
         : { complexity: item.complexity, areas: item.areas, criteria: item.acceptance_criteria }),

@@ -12,6 +12,8 @@ export function devPrompt(input: {
   lessons: string | null;
   /** What other areas asked this one to change in its own files. */
   requests?: AreaRequest[];
+  /** The design section, for the Front-end when the task came with one. */
+  design?: string;
 }): string {
   const requests = input.requests?.length ? `\n## Requests from other areas\n${formatRequests(input.requests)}\n` : '';
   return `# Task ${input.taskId}: ${input.title}
@@ -27,7 +29,7 @@ ${input.planText}
 
 ## Dossier: what the code graph says about this task
 ${input.context ?? '_No graph available; use the explorer subagent to find your way._'}
-${input.lessons ? `\n## Lessons from earlier tasks in this project\n${input.lessons}\n` : ''}${requests}
+${input.lessons ? `\n## Lessons from earlier tasks in this project\n${input.lessons}\n` : ''}${requests}${input.design ? `\n${input.design}\n` : ''}
 ## How to finish
 1. Implement your part with tests for the behaviour you add or change.
 2. Run the project's checks (see .claude/quality.json) and make them pass.
@@ -35,12 +37,19 @@ ${input.lessons ? `\n## Lessons from earlier tasks in this project\n${input.less
 4. End with a short summary: what changed, which files, how it was verified.`;
 }
 
-export function fixPrompt(input: { iteration: number; failures: string | null; findings: Finding[]; supervisorNote: string | null }): string {
+export function fixPrompt(input: {
+  iteration: number;
+  failures: string | null;
+  findings: Finding[];
+  supervisorNote: string | null;
+  /** The visual check's report, when the design did not match. */
+  visual?: string | null;
+}): string {
   return `# Round ${input.iteration} of fixes
 
 Your previous work did not pass the gate. Fix what follows, keep what already
 works, run the checks again, and commit.
-${input.failures ? `\n## Failing checks\n${input.failures}\n` : ''}${
+${input.failures ? `\n## Failing checks\n${input.failures}\n` : ''}${input.visual ? `\n${input.visual}\n` : ''}${
     input.findings.length ? `\n## Review findings to address\n${formatFindings(input.findings)}\n` : ''
   }${input.supervisorNote ? `\n## Supervisor's note\n${input.supervisorNote}\n` : ''}
 If a finding is wrong, do not change the code for it; explain why in your final message.`;

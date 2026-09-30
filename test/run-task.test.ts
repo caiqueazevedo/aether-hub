@@ -8,6 +8,8 @@ import { Budget } from '../src/infra/budget.ts';
 import { exec } from '../src/infra/exec.ts';
 import { commitsAhead, createWorktree, isClean, removeWorktree } from '../src/infra/git.ts';
 import type { DesiredState, Hub, HubEvent, HubRun } from '../src/infra/hub.ts';
+import type { DesignBundle } from '../src/design/bundle.ts';
+import type { DesignKit } from '../src/design/kit.ts';
 import { runQueue } from '../src/pipeline/queue.ts';
 import { runTask } from '../src/pipeline/run-task.ts';
 import { StateStore } from '../src/tasks/state-store.ts';
@@ -256,7 +258,8 @@ describe('a small task of one area', () => {
     const doc = 'doc' in outcome ? outcome.doc : null;
     expect(doc).toBe(join(root, 'ws', 'equipe', 'show-today-cost', 'index.md'));
     const text = readFileSync(doc!, 'utf8');
-    expect(text).toMatch(/refs:\n {2}task: T-001\n {2}commits:\n {4}- [0-9a-f]{7}/);
+    // An all-digit hash is quoted, or YAML would read a number and the site's schema would reject it.
+    expect(text).toMatch(/refs:\n {2}task: T-001\n {2}commits:\n {4}- "?[0-9a-f]{7}"?\n/);
     expect(text).toContain('## Problema\n\nFaltava o custo.');
     expect(text).toContain('refining → context');
     expect(text).toContain('Entregue pela equipe Aetherius');
@@ -546,6 +549,90 @@ describe('what the files say, not the tools', () => {
     const outcome = await runTask(task(), deps(runner, new FakeHubs()));
     expect('doc' in outcome && outcome.doc).toBe(join(root, 'ws', 'geral', 'show-today-cost', 'index.md'));
     expect(existsSync(join(root, 'ws', 'Nova'))).toBe(false);
+  });
+});
+
+/** A design kit that returns what each round is scripted to measure. */
+class FakeKit implements DesignKit {
+  calls = { prepare: 0, check: 0 };
+  bundle: DesignBundle = {
+    source: 'claude-design',
+    frames: [{ name: 'desktop', width: 1440, height: 900, scale: 1, reference: '.design/reference/desktop.png' }],
+    spec: '.design/spec.md',
+    assets: ['.design/assets/logo.svg'],
+    sourceDir: '.design/source',
+  };
+  constructor(
+    private readonly mismatches: number[],
+    private readonly prepareError?: string,
+  ) {}
+  async prepare() {
+    this.calls.prepare++;
+    if (this.prepareError) throw new Error(this.prepareError);
+    return this.bundle;
+  }
+  async check() {
+    const mismatch = this.mismatches[Math.min(this.calls.check++, this.mismatches.length - 1)];
+    const ok = mismatch <= 0.005;
+    const regions = ok ? [] : [{ x: 0, y: 0, width: 320, height: 64, pixels: 9000, share: 0.44 }];
+    const images = { actual: '.design/check/desktop-actual.png', diff: '.design/check/desktop-diff.png', crops: [] };
+    const size = { width: 1440, height: 900 };
+    return { ok, maxMismatch: 0.005, frames: [{ name: 'desktop', ok, mismatch, reference: size, actual: size, regions, images, error: null }] };
+  }
+}
+
+describe('a task with a design', () => {
+  const withPreview = () => {
+    const cfg = config();
+    cfg.projects.demo.preview = { command: 'fake-preview {port}', readyTimeoutMs: 1000 };
+    return cfg;
+  };
+  const designTask = () => task({ design: ['G:/designs/home.zip'] });
+
+  it('gets its bundle first, puts the Front-end on Opus, fixes on the measured difference and reviews with the images', async () => {
+    const kit = new FakeKit([0.08, 0.003]);
+    const runner = new FakeRunner();
+    const outcome = await runTask(designTask(), { ...deps(runner, new FakeHubs(), [true], withPreview()), design: kit });
+
+    expect(outcome.phase).toBe('done');
+    expect(runner.keys()).toEqual(['tasks:refine', 'front-end:implement', 'front-end:fix', 'front-end:review', 'documentation:document']);
+    const [, implement, fix, review] = runner.calls;
+    expect(implement.model).toBe('claude-opus-5-5'); // complexity 2 would be Sonnet; a design is not
+    expect(implement.prompt).toContain('Design: implement it exactly, pixel for pixel');
+    expect(implement.prompt).toContain('`.design/preview/desktop.html`');
+    expect(fix.resume).toBe('front-end-session');
+    expect(fix.prompt).toContain('desktop: reprovado · 8.00% diferente (limite 0.50%)');
+    expect(review.prompt).toContain('Fidelity to the design');
+    expect(kit.calls).toEqual({ prepare: 1, check: 2 });
+    const doc = readFileSync('doc' in outcome ? outcome.doc! : '', 'utf8');
+    expect(doc).toContain('design ok (desktop 0.30% (limite 0.50%))');
+    expect(new StateStore(join(root, 'state')).load('T-001').history.map((h) => h.to)).toContain('designing');
+  });
+
+  it('gives a design more rounds while it keeps closing in', async () => {
+    const kit = new FakeKit([0.1, 0.085, 0.07, 0.06, 0.004]);
+    const runner = new FakeRunner();
+    expect((await runTask(designTask(), { ...deps(runner, new FakeHubs(), [true], withPreview()), design: kit })).phase).toBe('done');
+    expect(runner.find('front-end:fix')).toHaveLength(4); // beyond the 3 rounds a task without a design gets
+  });
+
+  it('blocks when a round does not bring the design any closer', async () => {
+    const kit = new FakeKit([0.08, 0.079]);
+    const outcome = await runTask(designTask(), { ...deps(new FakeRunner(), new FakeHubs(), [true], withPreview()), design: kit });
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'a ultima correcao nao melhorou testes, achados graves nem a fidelidade ao design' });
+  });
+
+  it('blocks before any specialist is paid when the project has no preview to check it on', async () => {
+    const runner = new FakeRunner();
+    const outcome = await runTask(designTask(), { ...deps(runner, new FakeHubs()), design: new FakeKit([0]) });
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'o projeto demo nao tem preview configurado para a checagem visual (preview.command)' });
+    expect(runner.keys()).toEqual(['tasks:refine']);
+  });
+
+  it('blocks with the reason when the design cannot be read', async () => {
+    const kit = new FakeKit([0], 'o token do Figma nao tem acesso a este arquivo');
+    const outcome = await runTask(designTask(), { ...deps(new FakeRunner(), new FakeHubs(), [true], withPreview()), design: kit });
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'design: o token do Figma nao tem acesso a este arquivo' });
   });
 });
 
