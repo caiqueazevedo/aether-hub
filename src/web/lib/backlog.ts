@@ -23,6 +23,34 @@ export const AREA_LABEL: Record<string, string> = {
   cloud: 'Cloud',
 };
 
+export type DesignKind = 'link' | 'file' | 'folder' | 'path';
+
+/** A link or a path on the team's PC: what the form accepts typed (uploads come from the buttons). */
+export const isTypedDesignRef = (text: string) => /^https?:\/\/\S+$/i.test(text) || /^([A-Za-z]:[\\/]|\\\\|\/)/.test(text);
+
+/** How a design reference reads: a link, a file or folder sent from the form, or a path on the team's PC. */
+export function describeDesign(ref: string): { kind: DesignKind; label: string } {
+  if (/^https?:\/\//i.test(ref)) {
+    try {
+      const url = new URL(ref);
+      const figma = /(^|\.)figma\.com$/.test(url.hostname);
+      const name = figma ? decodeURIComponent(url.pathname.split('/')[3] ?? '').replace(/-/g, ' ') : '';
+      return { kind: 'link', label: figma ? `Figma${name ? ` · ${name}` : ''}` : `${url.hostname}${url.pathname}` };
+    } catch {
+      return { kind: 'link', label: ref };
+    }
+  }
+  if (ref.startsWith('hub:')) return ref.endsWith('/') ? { kind: 'folder', label: 'pasta enviada' } : { kind: 'file', label: ref.split('/').pop() ?? ref };
+  return { kind: 'path', label: ref };
+}
+
+/** Widths typed as "1440x900, 390x844". */
+export const parseViewports = (text: string) =>
+  text
+    .split(/[\s,;]+/)
+    .map((v) => v.trim().toLowerCase())
+    .filter(Boolean);
+
 export interface BoardColumn {
   key: string;
   title: string;

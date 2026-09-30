@@ -19,6 +19,9 @@
   "durable_objects": {
     "bindings": [{ "name": "FLEET_ROOM", "class_name": "FleetRoom" }]
   },
+  // Design files the owner attaches to a request (zips, images, folders).
+  // Local dev emulates it; production needs the bucket created before a deploy.
+  "r2_buckets": [{ "binding": "DESIGNS", "bucket_name": "agent-hub-designs" }],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FleetRoom"] }],
   "triggers": { "crons": ["*/15 * * * *"] },
   "vars": {

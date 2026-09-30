@@ -3,6 +3,7 @@ import type {
   AgentSummary,
   BacklogRequest,
   BoardTask,
+  DesignUpload,
   DesiredState,
   RequestDetail,
   RequestMessage,
@@ -54,8 +55,23 @@ export const api = {
     request<{ agent: AgentSummary }>(`/api/agents/${agentSlug}`, { method: 'PATCH', body: JSON.stringify({ segment: segmentSlug }) }).then((r) => r.agent),
   requests: () => request<{ requests: BacklogRequest[] }>('/api/requests').then((r) => r.requests),
   request: (id: string) => request<RequestDetail>(`/api/requests/${id}`),
-  createRequest: (input: { project: string; title: string; brief: string; priority: number }) =>
+  createRequest: (input: { project: string; title: string; brief: string; priority: number; design: string[]; designViewports: string[] }) =>
     request<{ request: BacklogRequest }>('/api/requests', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.request),
+  /** Files, or a picked folder with each file's path inside it; one upload becomes one design reference. */
+  uploadDesign: async (files: File[], paths: string[] = []): Promise<DesignUpload> => {
+    const form = new FormData();
+    files.forEach((file, i) => {
+      form.append('files', file);
+      form.append('paths', paths[i] ?? '');
+    });
+    // Not through `request`: the browser sets the multipart boundary itself.
+    const res = await fetch('/api/designs', { method: 'POST', body: form, credentials: 'same-origin' });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new ApiError(res.status, body?.error ?? `HTTP ${res.status}`);
+    }
+    return res.json() as Promise<DesignUpload>;
+  },
   answer: (id: string, text: string) =>
     request<{ request: BacklogRequest; message: RequestMessage }>(`/api/requests/${id}/answer`, { method: 'POST', body: JSON.stringify({ text }) }),
   cancelRequest: (id: string) => request<{ request: BacklogRequest }>(`/api/requests/${id}/cancel`, { method: 'POST' }).then((r) => r.request),

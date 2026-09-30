@@ -8,6 +8,8 @@ export interface Bindings {
   ACCESS_AUD: string;
   /** Slug of the segment whose agents may read and write the backlog. */
   TEAM_SEGMENT: string;
+  /** Design files attached to requests: `uploads/<id>/<relative path>`. */
+  DESIGNS: R2Bucket;
 }
 
 export interface AgentRow {
@@ -82,6 +84,9 @@ export interface RequestRow {
   status: 'new' | 'refining' | 'needs_input' | 'refined' | 'failed' | 'cancelled';
   question: string | null;
   failure: string | null;
+  /** JSON arrays (migration 0006). */
+  design: string;
+  design_viewports: string;
   created_at: number;
   updated_at: number;
 }
@@ -112,6 +117,8 @@ export interface TaskRow {
   pr: string | null;
   cost_usd: number;
   blocked_reason: string | null;
+  design: string;
+  design_viewports: string;
   created_at: number;
   updated_at: number;
 }

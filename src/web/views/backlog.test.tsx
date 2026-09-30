@@ -36,6 +36,8 @@ const req = (over: Partial<BacklogRequest>): BacklogRequest => ({
   status: 'new',
   question: null,
   failure: null,
+  design: [],
+  designViewports: [],
   createdAt: 1,
   updatedAt: 1,
   ...over,
@@ -58,6 +60,8 @@ const task = (over: Partial<BoardTask>): BoardTask => ({
   pr: null,
   costUsd: 0,
   blockedReason: null,
+  design: [],
+  designViewports: [],
   createdAt: 1,
   updatedAt: 1,
   ...over,
@@ -74,9 +78,17 @@ function serve(opts: { requests?: BacklogRequest[]; detail?: RequestDetail; task
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const body = init?.body instanceof FormData ? init.body : init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, url, body });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+
+    if (url === '/api/designs' && method === 'POST') {
+      const files = (body as FormData).getAll('files') as File[];
+      const id = '0f0f0f0f-0000-4000-8000-000000000000';
+      return files.length === 1
+        ? json({ ref: `hub:uploads/${id}/${files[0].name}`, label: files[0].name, files: 1, bytes: files[0].size }, 201)
+        : json({ ref: `hub:uploads/${id}/`, label: 'arquivos enviados', files: files.length, bytes: 10 }, 201);
+    }
 
     if (url === '/api/requests' && method === 'GET') return json({ requests: opts.requests ?? [] });
     if (url === '/api/requests' && method === 'POST') return json({ request: req({ id: 'P-007', ...(body as object) }) }, 201);
@@ -180,7 +192,49 @@ describe('BacklogView', () => {
     await userEvent.click(within(form).getByRole('button', { name: 'Registrar pedido' }));
 
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/backlog/P-007'));
-    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ project: 'agent-hub', title: 'Mostrar custo no cabeçalho', brief: '', priority: 1 });
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
+      project: 'agent-hub',
+      title: 'Mostrar custo no cabeçalho',
+      brief: '',
+      priority: 1,
+      design: [],
+      designViewports: [],
+    });
+  });
+
+  it('attaches a design: a link, files and a folder, uploaded before the request is registered', async () => {
+    const calls = serve();
+    renderAt('/backlog');
+    const form = screen.getByRole('form', { name: 'Novo pedido' });
+    const typed = within(form).getByLabelText('Link ou caminho do design');
+
+    await userEvent.type(typed, 'figma home');
+    await userEvent.click(within(form).getByRole('button', { name: 'Adicionar' }));
+    expect(within(form).getByRole('alert')).toHaveTextContent('Design: use um link');
+
+    await userEvent.clear(typed);
+    await userEvent.type(typed, 'https://www.figma.com/design/AbC123/Agent-Hub?node-id=1-2{Enter}');
+    const attached = within(form).getByRole('list', { name: 'Design anexado' });
+    expect(within(attached).getByRole('link', { name: 'Figma · Agent Hub' })).toBeInTheDocument();
+
+    await userEvent.upload(within(form).getByLabelText('Arquivos'), new File(['PK'], 'home.zip', { type: 'application/zip' }));
+    expect(await within(attached).findByText('home.zip')).toBeInTheDocument();
+    await userEvent.upload(within(form).getByLabelText('Pasta'), [new File(['a'], 'desktop.png'), new File(['b'], 'mobile.png')]);
+    expect(await within(attached).findByText('arquivos enviados · 2 arquivos')).toBeInTheDocument();
+    const folderUpload = calls.filter((c) => c.url === '/api/designs').at(-1)!.body as FormData;
+    expect(folderUpload.getAll('paths')).toEqual(['desktop.png', 'mobile.png']);
+
+    await userEvent.click(within(attached).getByRole('button', { name: 'Remover home.zip' }));
+    expect(within(attached).queryByText('home.zip')).not.toBeInTheDocument();
+
+    await userEvent.type(within(form).getByLabelText('Título'), 'Nova home');
+    await userEvent.type(within(form).getByLabelText(/Larguras/), '1440x900, 390x844');
+    await userEvent.click(within(form).getByRole('button', { name: 'Registrar pedido' }));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/backlog/P-007'));
+    expect(calls.find((c) => c.url === '/api/requests' && c.method === 'POST')!.body).toMatchObject({
+      design: ['https://www.figma.com/design/AbC123/Agent-Hub?node-id=1-2', 'hub:uploads/0f0f0f0f-0000-4000-8000-000000000000/'],
+      designViewports: ['1440x900', '390x844'],
+    });
   });
 });
 
@@ -224,6 +278,17 @@ describe('RequestView', () => {
     expect(screen.getByText('sendo detalhado')).toBeInTheDocument();
   });
 
+  it('lists the design the owner attached: links open, uploads by name, paths as written', async () => {
+    const design = ['https://www.figma.com/design/AbC123/Agent-Hub?node-id=1-2', 'hub:uploads/0f0f0f0f-0000-4000-8000-000000000000/home.zip', 'G:\\designs\\home'];
+    serve({ detail: { ...detail, request: { ...detail.request, status: 'new', question: null, design, designViewports: ['1440x900'] } } });
+    renderAt('/backlog/P-004');
+    const list = await screen.findByRole('list', { name: 'Design do pedido' });
+    expect(within(list).getByRole('link', { name: 'Figma · Agent Hub' })).toHaveAttribute('href', design[0]);
+    expect(within(list).getByText('home.zip')).toBeInTheDocument();
+    expect(within(list).getByText('G:\\designs\\home')).toBeInTheDocument();
+    expect(screen.getByText('larguras: 1440x900')).toBeInTheDocument();
+  });
+
   it('says so when the request does not exist', async () => {
     serve();
     renderAt('/backlog/P-999');
@@ -251,6 +316,15 @@ describe('BoardView', () => {
     await userEvent.click(within(blocked).getByRole('button', { name: 'Voltar para o backlog' }));
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Backlog' })).getByText('Parada')).toBeInTheDocument());
     expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({ url: '/api/tasks/T-003', body: { status: 'backlog' } });
+  });
+
+  it('marks the tasks that carry a design', async () => {
+    serve({ tasks: [task({ id: 'T-001', title: 'Tela nova', design: ['https://www.figma.com/design/AbC/Hub?node-id=1-2'] }), task({ id: 'T-002', title: 'Rota' })] });
+    renderAt('/board');
+    const backlog = await screen.findByRole('region', { name: 'Backlog' });
+    const card = (await within(backlog).findByText('Tela nova')).parentElement!;
+    expect(within(card).getByText('design')).toBeInTheDocument();
+    expect(within(within(backlog).getByText('Rota').parentElement!).queryByText('design')).not.toBeInTheDocument();
   });
 
   it('moves a card when the team reports a change', async () => {

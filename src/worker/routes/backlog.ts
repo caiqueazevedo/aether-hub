@@ -6,6 +6,7 @@ import {
   insertRequest,
   listRequests,
   listTasks,
+  missingUploads,
   NewRequest,
   OwnerTaskPatch,
   requestById,
@@ -16,6 +17,7 @@ import {
   toTask,
   updateTask,
 } from '../backlog';
+import { planUpload } from '../designs';
 import type { HubEnv, RequestMessageRow, RequestRow } from '../env';
 import { pushToFleet } from '../fleet-room';
 
@@ -37,10 +39,27 @@ backlogRoutes.get('/requests', async (c) => {
 backlogRoutes.post('/requests', async (c) => {
   const parsed = NewRequest.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Corpo invalido', issues: parsed.error.issues }, 400);
+  const missing = await missingUploads(c.env.DESIGNS, parsed.data.design);
+  if (missing.length) return c.json({ error: `arquivo de design nao encontrado: ${missing.join(', ')}; envie de novo` }, 400);
   const row = await insertRequest(c.env.DB, parsed.data, Date.now());
   const request = toRequest(row!);
   pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'request', request }]);
   return c.json({ request }, 201);
+});
+
+/**
+ * Design files, uploaded before the request is registered: the form shows
+ * them as they arrive and the request is created with their references, so
+ * the team never sees a request whose design is still on its way.
+ */
+backlogRoutes.post('/designs', async (c) => {
+  const form = await c.req.formData().catch(() => null);
+  if (!form) return c.json({ error: 'Envie os arquivos como multipart/form-data' }, 400);
+  const files = form.getAll('files').filter((f): f is File => typeof f !== 'string');
+  const plan = planUpload(files, form.getAll('paths').map(String), crypto.randomUUID());
+  if (!plan.ok) return c.json({ error: plan.error }, plan.status);
+  for (const { key, file, type } of plan.files) await c.env.DESIGNS.put(key, file.stream(), { httpMetadata: { contentType: type } });
+  return c.json(plan.upload, 201);
 });
 
 backlogRoutes.get('/requests/:id', async (c) => {

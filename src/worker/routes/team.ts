@@ -187,6 +187,25 @@ async function existingTasks(db: D1Database, requestId: string): Promise<BoardTa
   return results.map(toTask);
 }
 
+/** The files of an uploaded design folder (`?prefix=uploads/<id>/`), for the team to download one by one. */
+teamRoutes.get('/designs', async (c) => {
+  const prefix = c.req.query('prefix') ?? '';
+  if (!/^uploads\/[a-f0-9-]{36}\/$/.test(prefix)) return c.json({ error: 'prefixo invalido: use uploads/<id>/' }, 400);
+  const listed = await c.env.DESIGNS.list({ prefix, limit: 1000 });
+  return c.json({ files: listed.objects.map((o) => ({ key: o.key, size: o.size })) });
+});
+
+/** One uploaded design file. */
+teamRoutes.get('/designs/:key{.+}', async (c) => {
+  const key = c.req.param('key');
+  if (!key.startsWith('uploads/')) return c.json({ error: 'Arquivo nao encontrado' }, 404);
+  const object = await c.env.DESIGNS.get(key);
+  if (!object) return c.json({ error: 'Arquivo nao encontrado' }, 404);
+  return new Response(object.body, {
+    headers: { 'Content-Type': object.httpMetadata?.contentType ?? 'application/octet-stream', 'Content-Length': String(object.size) },
+  });
+});
+
 teamRoutes.get('/tasks', async (c) => {
   return c.json({ tasks: await listTasks(c.env.DB, statusFilter(c.req.query('status'), TASK_STATUSES)) });
 });

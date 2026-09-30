@@ -15,6 +15,8 @@ export function toRequest(row: RequestRow): BacklogRequest {
     status: row.status,
     question: row.question,
     failure: row.failure,
+    design: jsonList(row.design),
+    designViewports: jsonList(row.design_viewports),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -51,6 +53,8 @@ export function toTask(row: TaskRow): BoardTask {
     pr: row.pr,
     costUsd: row.cost_usd,
     blockedReason: row.blocked_reason,
+    design: jsonList(row.design),
+    designViewports: jsonList(row.design_viewports),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -62,12 +66,48 @@ const Project = z.string().trim().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/, 'projeto:
 const Priority = z.number().int().min(1).max(5);
 const Text = z.string().trim().min(1).max(20_000);
 
+/** An uploaded design: one file, or a folder when it ends in `/`. */
+export const UPLOAD_REF = /^hub:uploads\/[a-f0-9-]{36}\/(?:[^\\:*?"<>|]+)?$/;
+
+/**
+ * A design reference: a link (Figma), a file the owner uploaded here, or a
+ * path on the team's PC (the orchestrator runs there). Anything else is a
+ * typo the team could only guess at.
+ */
+export const DesignRef = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2000)
+  .refine((ref) => /^https?:\/\/\S+$/i.test(ref) || UPLOAD_REF.test(ref) || /^([A-Za-z]:[\\/]|\\\\|\/)/.test(ref), {
+    message: 'design: use um link (https://…), um arquivo enviado ou um caminho do PC (G:\\…)',
+  });
+
+export const Viewport = z.string().trim().regex(/^\d{2,5}x\d{2,5}$/, 'largura: use LARGURAxALTURA, como 1440x900');
+
+const DesignFields = {
+  design: z.array(DesignRef).max(20).default([]),
+  designViewports: z.array(Viewport).max(6).default([]),
+};
+
 export const NewRequest = z.object({
   project: Project,
   title: z.string().trim().min(3).max(120),
   brief: z.string().trim().max(20_000).default(''),
   priority: Priority.default(3),
+  ...DesignFields,
 });
+
+/** Uploads a request points at that are not in the bucket: a stale form, or a made-up reference. */
+export async function missingUploads(bucket: R2Bucket, refs: string[]): Promise<string[]> {
+  const missing: string[] = [];
+  for (const ref of refs.filter((r) => r.startsWith('hub:'))) {
+    const key = ref.slice('hub:'.length);
+    const found = key.endsWith('/') ? (await bucket.list({ prefix: key, limit: 1 })).objects.length > 0 : Boolean(await bucket.head(key));
+    if (!found) missing.push(ref);
+  }
+  return missing;
+}
 
 export const Answer = z.object({ text: Text });
 
@@ -88,6 +128,7 @@ const TaskFields = {
   areas: z.array(z.string().min(1).max(40)).max(10).default([]),
   criteria: z.array(z.string().trim().min(1).max(1000)).max(30).default([]),
   priority: Priority.default(3),
+  ...DesignFields,
 };
 
 export const RefinedTasks = z.object({ tasks: z.array(z.object(TaskFields)).min(1).max(20) });
@@ -117,6 +158,8 @@ export const TaskPatch = z
     pr: z.string().max(500).nullable(),
     costUsd: z.number().min(0),
     blockedReason: z.string().max(2000).nullable(),
+    design: z.array(DesignRef).max(20),
+    designViewports: z.array(Viewport).max(6),
   })
   .partial()
   .refine((p) => Object.keys(p).length > 0, { message: 'nada para alterar' });
@@ -139,10 +182,10 @@ const nextId = (table: 'requests' | 'tasks', prefix: string) =>
 export function insertRequest(db: D1Database, input: z.infer<typeof NewRequest>, now: number) {
   return db
     .prepare(
-      `INSERT INTO requests (id, project, title, brief, priority, status, created_at, updated_at)
-       VALUES (${nextId('requests', 'P')}, ?, ?, ?, ?, 'new', ?, ?) RETURNING *`,
+      `INSERT INTO requests (id, project, title, brief, priority, status, design, design_viewports, created_at, updated_at)
+       VALUES (${nextId('requests', 'P')}, ?, ?, ?, ?, 'new', ?, ?, ?, ?) RETURNING *`,
     )
-    .bind(input.project, input.title, input.brief, input.priority, now, now)
+    .bind(input.project, input.title, input.brief, input.priority, JSON.stringify(input.design), JSON.stringify(input.designViewports), now, now)
     .first<RequestRow>();
 }
 
@@ -217,8 +260,8 @@ export function insertTask(
 ): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO tasks (id, request_id, project, title, brief, complexity, areas, criteria, parent, source, priority, status, branch, pr, cost_usd, blocked_reason, created_at, updated_at)
-       VALUES (COALESCE(?, ${nextId('tasks', 'T')}), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      `INSERT INTO tasks (id, request_id, project, title, brief, complexity, areas, criteria, parent, source, priority, status, branch, pr, cost_usd, blocked_reason, design, design_viewports, created_at, updated_at)
+       VALUES (COALESCE(?, ${nextId('tasks', 'T')}), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
     )
     .bind(
       t.id ?? null,
@@ -237,6 +280,8 @@ export function insertTask(
       t.pr,
       t.costUsd,
       t.blockedReason,
+      JSON.stringify(t.design),
+      JSON.stringify(t.designViewports),
       now,
       now,
     );
@@ -252,12 +297,17 @@ const PATCH_COLUMNS: Record<string, string> = {
   pr: 'pr',
   costUsd: 'cost_usd',
   blockedReason: 'blocked_reason',
+  design: 'design',
+  designViewports: 'design_viewports',
 };
+
+/** Columns stored as JSON arrays. */
+const JSON_COLUMNS = new Set(['areas', 'criteria', 'design', 'designViewports']);
 
 export function updateTask(db: D1Database, id: string, patch: Record<string, unknown>, now: number) {
   const entries = Object.entries(patch).filter(([k]) => k in PATCH_COLUMNS);
   const sets = entries.map(([k]) => `${PATCH_COLUMNS[k]} = ?`);
-  const values = entries.map(([k, v]) => (k === 'areas' || k === 'criteria' ? JSON.stringify(v) : v));
+  const values = entries.map(([k, v]) => (JSON_COLUMNS.has(k) ? JSON.stringify(v) : v));
   return db
     .prepare(`UPDATE tasks SET ${[...sets, 'updated_at = ?'].join(', ')} WHERE id = ? RETURNING *`)
     .bind(...values, now, id)

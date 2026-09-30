@@ -155,6 +155,25 @@ O Caique registra **pedidos** e a equipe os transforma em **tarefas** no quadro.
 | `/backlog/:id` | a conversa entre Tasks e Tech-lead ao vivo, a caixa de resposta quando eles perguntam algo, e as tarefas que o pedido gerou |
 | `/board` | o quadro: Backlog · Em andamento · Bloqueadas · Concluídas. Uma tarefa bloqueada volta ao backlog pelo botão |
 
+**Design no pedido.** O formulário aceita o design que o Front-end da equipe
+implementa pixel a pixel:
+- link (Figma);
+- caminho no PC da equipe;
+- arquivos: o `.zip` ou o `.html` do Claude Design, imagens;
+- uma pasta, pelo seletor de pastas do sistema.
+
+Como funciona o envio:
+- Os arquivos sobem na hora para o R2 (`POST /api/designs`, binding
+  `DESIGNS`): até 50 arquivos e 50 MB por envio, e só tipos de design.
+- Cada envio vira uma referência: `hub:uploads/<id>/<arquivo>` para um arquivo,
+  `hub:uploads/<id>/` para uma pasta.
+- O pedido é registrado já com essas referências, e cada tarefa do quadro leva a
+  sua parte (selo "design").
+- A equipe baixa os arquivos por `/ingest/team/designs`.
+
+No dev local, o R2 é emulado. **Em produção, crie o bucket `agent-hub-designs`
+antes do próximo deploy.**
+
 Ciclo de um pedido: `new` → `refining` → (`needs_input` → resposta → `new`) → `refined`.
 Pode terminar também em `failed` ou `cancelled`.
 

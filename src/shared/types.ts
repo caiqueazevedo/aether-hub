@@ -120,6 +120,10 @@ export interface BacklogRequest {
   status: RequestStatus;
   question: string | null;
   failure: string | null;
+  /** What the owner attached for the front-end: links, local paths, uploads (`hub:…`). */
+  design: string[];
+  /** Widths an HTML design is rendered at, as `1440x900`. */
+  designViewports: string[];
   createdAt: number;
   updatedAt: number;
 }
@@ -157,8 +161,19 @@ export interface BoardTask {
   pr: string | null;
   costUsd: number;
   blockedReason: string | null;
+  /** The part of the request's design this task implements. */
+  design: string[];
+  designViewports: string[];
   createdAt: number;
   updatedAt: number;
+}
+
+/** A design upload as the owner's form gets it back. */
+export interface DesignUpload {
+  ref: string;
+  label: string;
+  files: number;
+  bytes: number;
 }
 
 export interface RequestDetail {

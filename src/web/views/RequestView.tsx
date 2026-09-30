@@ -2,6 +2,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import type { RequestMessage } from '../../shared/types';
+import { DesignRef } from '../components/DesignRef';
 import { useRequestDetail } from '../hooks/backlog';
 import { api } from '../lib/api';
 import { AREA_LABEL, AUTHOR, REQUEST_STATUS } from '../lib/backlog';
@@ -121,6 +122,19 @@ export function RequestView() {
       <section className="glass flex flex-col gap-2 p-5" aria-label="Pedido">
         <p className="eyebrow">Pedido</p>
         <p className="whitespace-pre-wrap break-words text-sm text-white/80">{request.brief || <span className="meta">Sem detalhes.</span>}</p>
+        {request.design.length > 0 && (
+          <div className="mt-2 flex flex-col gap-1.5">
+            <p className="eyebrow">Design</p>
+            <ul className="flex flex-col gap-1" aria-label="Design do pedido">
+              {request.design.map((ref) => (
+                <li key={ref} className="min-w-0">
+                  <DesignRef value={ref} />
+                </li>
+              ))}
+            </ul>
+            {request.designViewports.length > 0 && <p className="meta">larguras: {request.designViewports.join(', ')}</p>}
+          </div>
+        )}
       </section>
 
       <section className="flex flex-col gap-3" aria-label="Conversa">

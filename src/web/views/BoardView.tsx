@@ -31,7 +31,16 @@ function TaskCard({ task, onChange }: { task: BoardTask; onChange(task: BoardTas
         <span>p{task.priority}</span>
       </p>
       <p className="break-words text-sm text-white">{task.title}</p>
-      {task.areas.length > 0 && <p className="meta">{task.areas.map((a) => AREA_LABEL[a] ?? a).join(' + ')}</p>}
+      {(task.areas.length > 0 || task.design.length > 0) && (
+        <p className="meta flex flex-wrap items-center gap-2">
+          {task.areas.length > 0 && <span>{task.areas.map((a) => AREA_LABEL[a] ?? a).join(' + ')}</span>}
+          {task.design.length > 0 && (
+            <span className="rounded-full border border-acc-40 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-acc" title={task.design.join('\n')}>
+              design
+            </span>
+          )}
+        </p>
+      )}
       {task.status === 'blocked' && task.blockedReason && <p className="break-words text-sm text-err">{task.blockedReason}</p>}
       <p className="meta flex flex-wrap gap-x-3">
         {task.costUsd > 0 && <span>{formatCost(task.costUsd)}</span>}
