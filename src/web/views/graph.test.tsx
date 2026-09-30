@@ -57,9 +57,11 @@ function Where() {
   return <output data-testid="where">{pathname}</output>;
 }
 
-function renderAt(path: string) {
+function renderAt(path: string, agents: 'ok' | 'fail' | 'pending' = 'ok') {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = String(input);
+    if (url === '/api/agents' && agents === 'fail') return new Response(JSON.stringify({ error: 'D1 indisponível' }), { status: 503 });
+    if (url === '/api/agents' && agents === 'pending') return new Promise<Response>(() => {});
     const body = url === '/api/segments' ? { segments: SEGMENTS } : url === '/api/agents' ? { agents: FLEET } : url === '/api/services' ? { services: [] } : {};
     return new Response(JSON.stringify(body), { status: 200 });
   });
@@ -133,6 +135,19 @@ describe('SegmentView graph', () => {
     expect(edit).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('form', { name: 'Editar segmento' })).toBeInTheDocument();
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  });
+
+  it('edits the segment even while its agents fail to load or are still loading', async () => {
+    const { unmount } = renderAt('/s/pogo', 'fail');
+    expect(await screen.findByText('D1 indisponível')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Editar/ }));
+    expect(screen.getByRole('form', { name: 'Editar segmento' })).toBeInTheDocument();
+    unmount();
+
+    renderAt('/s/pogo', 'pending');
+    await userEvent.click(await screen.findByRole('button', { name: /Editar/ }));
+    expect(screen.getByText('carregando…')).toBeInTheDocument();
+    expect(screen.getByRole('form', { name: 'Editar segmento' })).toBeInTheDocument();
   });
 
   it('dims the agents a filter leaves out instead of removing them', async () => {

@@ -45,7 +45,7 @@ export function SegmentGraph({
             ))}
           </div>
           {projects.length > 1 && (
-            <select value={project} onChange={(e) => setProject(e.target.value)} aria-label="Filtrar por projeto" className="ah-pills meta px-2.5 py-1 text-2xs">
+            <select value={project} onChange={(e) => setProject(e.target.value)} aria-label="Filtrar por projeto" className="ah-select rounded-full px-2.5 py-1.5 font-mono text-2xs leading-4 text-white/60">
               <option value="all">Todos os projetos</option>
               {projects.map((p) => (
                 <option key={p} value={p}>

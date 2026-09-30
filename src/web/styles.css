@@ -329,6 +329,8 @@
     line-height: 20px;
     color: rgb(255 255 255 / 0.9);
     outline: none;
+    /* The native option list follows it: dark, so its text stays readable. */
+    color-scheme: dark;
   }
   .ah-select:focus {
     border-color: var(--acc-40);
@@ -516,8 +518,11 @@
   .ah-gnode:hover .ah-hex {
     transform: scale(1.05);
   }
+  /* A ring of its own: working and selected hexes already have the accent edge. */
   .ah-gnode:focus-visible {
-    outline: none;
+    outline: 2px solid var(--acc-strong);
+    outline-offset: 4px;
+    border-radius: var(--radius-glass-sm);
   }
   .ah-gnode:focus-visible .ah-hex::before {
     background: var(--acc);

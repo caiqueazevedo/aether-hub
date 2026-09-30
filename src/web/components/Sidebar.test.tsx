@@ -133,5 +133,9 @@ describe('Sidebar', () => {
     vi.stubGlobal('WebSocket', socket(false));
     renderAt('/');
     expect(screen.getByText('reconectando')).toHaveAttribute('title', 'Reconectando…');
+
+    // Collapsed, the badge is only a dot: it still has to say what it means.
+    await userEvent.click(screen.getByRole('button', { name: 'Recolher menu' }));
+    expect(screen.getByRole('img', { name: 'reconectando' })).toBeInTheDocument();
   });
 });

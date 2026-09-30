@@ -84,15 +84,18 @@ export function SegmentView() {
       </header>
 
       {segmentServices.length > 0 && (
-        <div className="border-b border-white/10 px-6 py-4">
+        // Bounded, so an open log scrolls here instead of squeezing the graph away.
+        <div className="max-h-[40vh] shrink-0 overflow-y-auto border-b border-white/10 px-6 py-4">
           <ServicesPanel services={segmentServices} onChange={services.replace} />
         </div>
       )}
 
       <div className="relative min-h-0 flex-1">
-        {agents.error ? (
-          <div className="p-6">
-            <p className="glass px-4 py-3 text-err">{agents.error}</p>
+        {agents.error || agents.loading ? (
+          // Editing the segment does not depend on its agents: the form shows while they load or fail.
+          <div className="flex flex-col gap-4 p-6">
+            {agents.error ? <p className="glass px-4 py-3 text-err">{agents.error}</p> : <p className="meta">carregando…</p>}
+            {panel}
           </div>
         ) : loading ? (
           <p className="meta p-6">carregando…</p>

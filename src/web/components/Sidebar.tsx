@@ -23,7 +23,7 @@ export function currentItem(pathname: string, segments: Segment[], agents: Agent
 
 /** Shown only while the realtime socket is down. */
 function ConnectionBadge({ collapsed }: { collapsed: boolean }) {
-  if (collapsed) return <span title="reconectando" className="mx-auto size-2 rounded-full bg-err" />;
+  if (collapsed) return <span role="img" aria-label="reconectando" title="reconectando" className="mx-auto size-2 rounded-full bg-err" />;
   return (
     <span className="meta inline-flex items-center gap-2 pl-2" title="Reconectando…">
       <span aria-hidden className="size-2 rounded-full bg-err" />
