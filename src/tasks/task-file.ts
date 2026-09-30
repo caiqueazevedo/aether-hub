@@ -25,6 +25,8 @@ export const TaskMeta = z.object({
   criteria: z.array(z.string()).default([]),
   /** Set on tasks the Tasks sub-agent split off a larger demand. */
   parent: z.string().nullable().default(null),
+  /** The list file the Tech-lead read this task from (intake). */
+  source: z.string().nullable().default(null),
   /** Lower runs first. */
   priority: z.number().int().min(1).max(5).default(3),
   status: TaskStatus.default('backlog'),

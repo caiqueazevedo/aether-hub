@@ -13,7 +13,7 @@ cada especialista.
 
 | Agente (slug no hub) | Modelo | Papel | Controle |
 |---|---|---|---|
-| **Tech-lead** (`team`) | Fable | planeja tarefas de várias áreas ou complexas, divide entre especialistas, decide a zona cinzenta da revisão | pausá-lo para a equipe |
+| **Tech-lead** (`team`) | Fable | lê as listas de tarefas e delega, planeja tarefas de várias áreas ou complexas, decide a zona cinzenta da revisão | pausá-lo para a equipe |
 | **Front-end** (`team-front-end`) | Opus (complexidade ≥ 3) / Sonnet (1–2) | interface, componentes, acessibilidade, identidade visual | pausa ou desliga |
 | **Back-end** (`team-back-end`) | idem | API, dados, migrações, regras de negócio | pausa ou desliga |
 | **Cloud** (`team-cloud`) | idem | infraestrutura como código, build, CI. **Nunca faz deploy** | pausa ou desliga |
@@ -77,9 +77,11 @@ falha de teste, e o que cada especialista pode editar. Uma edição fora da áre
 pnpm install
 pnpm run team doctor            # confere chave, hub e os 6 tokens, graphify, gh, repos
 pnpm run team hub-connect       # registra os agentes no segmento do hub (idempotente)
+pnpm run team intake lista.md --project agent-hub   # o Tech-lead lê a lista e cria as tarefas
 pnpm run team task add --project agent-hub --title "..." --brief-file brief.md
 pnpm run team status            # tarefas, fase, gasto e voltas
-pnpm run team run               # pega a próxima tarefa e leva até o fim
+pnpm run team run --all         # a equipe segue pela fila até acabar (ou até uma pausa)
+pnpm run team run               # só a próxima tarefa
 pnpm run team run --task T-001  # uma tarefa específica
 pnpm run team run --push        # entrega com push da branch e PR rascunho
 ```
@@ -101,6 +103,16 @@ Cada tarefa é um markdown em `tasks/`: um frontmatter que o orquestrador lê e
 atualiza, e um brief que o Caique escreve. Um bom brief diz o que fazer e
 **como saber que ficou pronto**.
 
+**Listas:** `intake` entrega uma lista (markdown, do jeito que vier) ao
+Tech-lead. É uma chamada Fable por lista, com leitura do repo e nenhuma
+escrita. Ele devolve as tarefas com áreas, complexidade, critérios e
+prioridade.
+- O código grava as tarefas já refinadas, então o Tasks não as lê de novo.
+- Item vago vira tarefa `blocked`, com a pergunta do Tech-lead como motivo.
+- Título repetido não duplica.
+- Itens dependentes (a API e a tela que a usa) viram uma tarefa só, de duas
+  áreas, porque tarefas separadas não veem o código uma da outra até o merge.
+
 - `complexity`, `areas` e `criteria` são opcionais: o Tasks preenche o que
   faltar. O que o Caique escreve prevalece.
 - Demanda com entregas independentes vira tarefas filhas (`parent`) no backlog,
@@ -118,9 +130,17 @@ atualiza, e um brief que o Caique escreve. Um bom brief diz o que fazer e
 - Antes de dar trabalho a um especialista, o código lê o controle **dele**:
   pausado → a tarefa pausa e o próximo `run` retoma nele, sem refazer as
   outras áreas; desligado → a tarefa bloqueia com "Front-end desligado".
-- Desligar um agente no meio de um run aborta esse run em até 15 s.
+- Desligar um agente no meio de um run aborta esse run em até 15 s. O que ele
+  já gastou é cobrado pelo uso transmitido, porque o SDK não reporta custo de um
+  run abortado.
 - Tasks e Documentation são só observação; quem os para é o Tech-lead.
 - Hub fora do ar não para nada, porque o controle falha aberto.
+- **Teto do dia pausa, não bloqueia:** o próximo `run` retoma de onde parou. O
+  teto da tarefa bloqueia, porque a tarefa passou do que valia.
+- **`run --all`:** segue pela fila por prioridade, passando por tarefas
+  bloqueadas e divididas, e para na primeira pausa. A linha do tempo do
+  Tech-lead mostra cada entrega de trabalho ("Tech-lead → Front-end:
+  implementar").
 
 ## Segurança
 
@@ -144,10 +164,22 @@ atualiza, e um brief que o Caique escreve. Um bom brief diz o que fazer e
     tokens do hub.
   - A task doc no ai-workspace é gravada pelo **código**, não pelo agente.
 - **Bash:**
-  - a denylist vale sobre o comando inteiro;
+  - a denylist vale sobre o comando inteiro, fora a mensagem de commit;
   - cada trecho de `&&`, `|` e `;` precisa estar na allowlist;
-  - substituição de comando e redirecionamento para arquivo são recusados.
-  - Listas em `team.config.ts`.
+  - substituição de comando e redirecionamento para arquivo são recusados;
+  - `pnpm run` só roda scripts nomeados, e o **corpo** do script no
+    `package.json` (com pre/post e os hooks do `install`) passa pela denylist:
+    `pnpm run deploy` é `wrangler deploy`;
+  - listas em `team.config.ts`.
+- **Auditoria depois de cada run:** cada agente começa com a árvore limpa, e no
+  fim o código confere tudo o que mudou na worktree, commitado ou não. Mudança
+  fora do que o perfil pode escrever bloqueia a tarefa, venha de um Edit, de
+  um script ou de um teste. O que sobrou sem commit é commitado em nome do
+  agente.
+- **Sem credenciais:** o que um agente roda não acha o login do wrangler nem o
+  do `gh` (`XDG_CONFIG_HOME` e `GH_CONFIG_DIR` apontam para
+  `state/agent-sandbox`), e o git dele não tem credential helper: commita, mas
+  não autentica em remoto.
 - **Segredos:** `.env*` bloqueado. O ambiente dos agentes recebe só o básico do
   sistema e a chave, nenhuma outra variável do host.
 - **Configuração carregada:** só `settingSources: ['project']`. Os hooks e o

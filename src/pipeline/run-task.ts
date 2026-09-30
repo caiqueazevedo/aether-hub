@@ -137,13 +137,18 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
     store.save(state);
   };
 
+  /** The task's own cap blocks it; the day's cap pauses it, and the next run resumes where it stopped. */
+  const budgetStop = (fallback: string) => {
+    const hit = budget.limitHit(state.spentUsd);
+    return new Stop(hit?.kind === 'day' ? 'paused' : 'blocked', hit?.reason ?? fallback);
+  };
+
   /** Between phases: the Tech-lead's switch governs the whole team, and the budget. */
   const checkpoint = async () => {
     const control = await techHub.control();
     if (control.desiredState === 'off') throw new Stop('blocked', 'equipe desligada no Tech-lead');
     if (control.desiredState === 'paused') throw new Stop('paused', 'Tech-lead pausado');
-    const exhausted = budget.exhausted(state.spentUsd);
-    if (exhausted) throw new Stop('blocked', exhausted);
+    if (budget.limitHit(state.spentUsd)) throw budgetStop('sem orcamento');
   };
 
   /** Before a specialist gets work: its own switch. Paused waits (resumable); off blocks. */
@@ -178,11 +183,13 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
   ): Promise<AgentResult & { deniedWrites: string[] }> => {
     const cwd = state.worktree!;
     const available = budget.available(state.spentUsd);
-    if (available <= 0) throw new Stop('blocked', budget.exhausted(state.spentUsd) ?? 'sem orcamento');
+    if (available <= 0) throw budgetStop('sem orcamento');
     // Every agent starts from a clean tree, so the audit sees only what this one did.
     if (!(await isClean(cwd))) await commitAll(cwd, 'chore: include uncommitted changes');
     const before = await headOf(cwd);
     const hub = hubOf(role);
+    // The Tech-lead's timeline shows every hand-off: who got the work, and to do what.
+    if (role !== 'tech-lead') await report([{ type: 'stage', message: `Tech-lead → ${agents[role].name}: ${PURPOSES[purpose] ?? purpose}` }]);
     const agentRun: HubRun = { externalId: `${runId()}:${purpose}:${state.iteration}`, title: `[${purpose}] ${id} · ${task.meta.title}` };
     const buffer = new EventBuffer((events) => hub.send(agentRun, events));
     await hub.send({ ...agentRun, status: 'running', reopen: true }, [
@@ -255,7 +262,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
     const ok = result.subtype === 'success' && !result.isError;
     await hub.send({ ...agentRun, status: ok ? 'done' : 'failed', addUsage: { costUsd: cost }, summary: result.text.slice(0, 300) || result.subtype }, []);
     if (switchedOff) throw new Stop('blocked', `${agents[watchedRole].name} desligado durante a execucao`);
-    if (result.subtype === 'error_max_budget_usd') throw new Stop('blocked', budget.exhausted(state.spentUsd) ?? 'teto de gasto atingido');
+    if (result.subtype === 'error_max_budget_usd') throw budgetStop('teto de gasto atingido');
     // First API error ends the task: an agent that never worked must not be "verified" and reviewed.
     if (result.isError) throw new Stop('blocked', apiErrorReason(agents[role].name, result));
 
@@ -743,6 +750,15 @@ const round = (usd: number) => Math.round(usd * 10_000) / 10_000;
 
 /** Rounds of cross-area requests one attempt may take before it is a plan problem. */
 const MAX_REQUEST_ROUNDS = 4;
+
+const PURPOSES: Record<string, string> = {
+  refine: 'refinar a demanda',
+  implement: 'implementar',
+  review: 'revisar a propria area',
+  fix: 'corrigir',
+  request: 'atender o pedido de outra area',
+  document: 'documentar',
+};
 
 const API_ERRORS: Record<string, string> = {
   billing_error: 'a API recusou por falta de credito: adicione creditos no Console da Anthropic',

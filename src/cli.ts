@@ -10,7 +10,9 @@ import { exec } from './infra/exec.ts';
 import { slugify } from './infra/git.ts';
 import { hubDirectory, NullHub, type HubDirectory } from './infra/hub.ts';
 import { teamAgents } from './agents/roles.ts';
-import { runTask } from './pipeline/run-task.ts';
+import { runIntake } from './pipeline/intake.ts';
+import { runQueue } from './pipeline/queue.ts';
+import { runTask, type RunDeps, type RunOutcome } from './pipeline/run-task.ts';
 import { StateStore } from './tasks/state-store.ts';
 import { listTasks, nextTask, nextTaskId, TaskMeta, writeTask } from './tasks/task-file.ts';
 
@@ -39,11 +41,43 @@ function makeHubs(config: TeamConfig, disabled: boolean): HubDirectory {
   return hubDirectory(config.hub.url, tokens, (m) => log(m));
 }
 
-async function cmdRun(args: string[]) {
-  const { values } = parseArgs({ args, options: { push: { type: 'boolean', default: false }, task: { type: 'string' }, 'no-hub': { type: 'boolean', default: false } } });
-  const config = await loadConfig(join(ROOT, 'team.config.ts'));
+function apiKeyOf(config: TeamConfig): string {
   const apiKey = process.env[config.apiKeyEnv];
   if (!apiKey) throw new Error(`defina ${config.apiKeyEnv} com a chave de API da equipe`);
+  return apiKey;
+}
+
+const sdkRunner = (config: TeamConfig) => new SdkRunner(apiKeyOf(config), join(STATE, 'agent-sandbox'));
+
+async function cmdRun(args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      push: { type: 'boolean', default: false },
+      task: { type: 'string' },
+      all: { type: 'boolean', default: false },
+      'no-hub': { type: 'boolean', default: false },
+    },
+  });
+  const config = await loadConfig(join(ROOT, 'team.config.ts'));
+  const deps: RunDeps = {
+    config,
+    runner: sdkRunner(config),
+    hubs: makeHubs(config, values['no-hub']),
+    store: new StateStore(STATE),
+    budget: new Budget(STATE, config.budget),
+    tasksDir: TASKS,
+    push: values.push,
+    log,
+  };
+
+  if (values.all) {
+    const { ran, stopped } = await runQueue(deps);
+    for (const { id, outcome } of ran) log(`${id}: ${describeOutcome(outcome)}`);
+    log(`fila parou: ${stopped} · ${ran.length} tarefa(s) nesta rodada`);
+    if (ran.some((r) => r.outcome.phase === 'blocked')) process.exitCode = 2;
+    return;
+  }
 
   const tasks = listTasks(TASKS);
   const task = values.task ? tasks.find((t) => t.meta.id === values.task) : nextTask(tasks);
@@ -52,18 +86,34 @@ async function cmdRun(args: string[]) {
     return;
   }
   log(`${task.meta.id}: ${task.meta.title} (${task.meta.project}, complexidade ${task.meta.complexity ?? 'a definir pelo Tasks'})`);
-  const outcome = await runTask(task, {
-    config,
-    runner: new SdkRunner(apiKey, join(STATE, 'agent-sandbox')),
-    hubs: makeHubs(config, values['no-hub']),
-    store: new StateStore(STATE),
-    budget: new Budget(STATE, config.budget),
-    tasksDir: TASKS,
-    push: values.push,
-    log,
-  });
-  log(`resultado: ${JSON.stringify(outcome)}`);
+  const outcome = await runTask(task, deps);
+  log(`resultado: ${describeOutcome(outcome)}`);
   if (outcome.phase === 'blocked') process.exitCode = 2;
+}
+
+function describeOutcome(outcome: RunOutcome): string {
+  if ('paused' in outcome) return `pausada em ${outcome.phase}: ${outcome.reason}`;
+  if (outcome.phase === 'blocked') return `bloqueada: ${outcome.reason}`;
+  if (outcome.phase === 'split') return `dividida em ${outcome.children.join(', ')}`;
+  return `entregue${outcome.pr ? `: ${outcome.pr}` : ''}${outcome.doc ? ` · task doc ${outcome.doc}` : ''}`;
+}
+
+async function cmdIntake(args: string[]) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { project: { type: 'string' }, 'no-hub': { type: 'boolean', default: false } } });
+  const [file] = positionals;
+  if (!file || !values.project) throw new Error('uso: intake <lista.md> --project <projeto>');
+  const config = await loadConfig(join(ROOT, 'team.config.ts'));
+  const result = await runIntake(
+    { file, text: readFileSync(file, 'utf8'), project: values.project },
+    { config, runner: sdkRunner(config), hubs: makeHubs(config, values['no-hub']), budget: new Budget(STATE, config.budget), tasksDir: TASKS },
+  );
+  for (const t of result.created) {
+    const who = t.meta.areas.length ? ` → ${t.meta.areas.join(', ')} · complexidade ${t.meta.complexity}` : '';
+    log(`${t.meta.id} [${t.meta.status}] ${t.meta.title}${who}${t.meta.blocked_reason ? ` — ${t.meta.blocked_reason}` : ''}`);
+  }
+  for (const d of result.duplicates) log(`ja no backlog como ${d.id}: ${d.title}`);
+  log(`Tech-lead: ${result.summary} (US$ ${result.costUsd.toFixed(2)})`);
+  if (result.questions.length) log(`responda as perguntas no brief de cada tarefa e volte o status para backlog`);
 }
 
 async function cmdTaskAdd(args: string[]) {
@@ -195,6 +245,7 @@ const commands: Record<string, (a: string[]) => Promise<void>> = {
     if (a[0] !== 'add') throw new Error('uso: task add …');
     await cmdTaskAdd(a.slice(1));
   },
+  intake: cmdIntake,
   status: cmdStatus,
   doctor: cmdDoctor,
   'hub-connect': cmdHubConnect,
@@ -202,7 +253,7 @@ const commands: Record<string, (a: string[]) => Promise<void>> = {
 
 const handler = command ? commands[command] : undefined;
 if (!handler) {
-  console.log('uso: team <run [--push] [--task T-001] [--no-hub] | task add … | status | doctor | hub-connect>');
+  console.log('uso: team <run [--all] [--push] [--task T-001] [--no-hub] | intake <lista.md> --project <p> | task add … | status | doctor | hub-connect>');
   process.exitCode = 1;
 } else {
   handler(rest).catch((err: Error) => {

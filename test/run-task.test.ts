@@ -8,6 +8,7 @@ import { Budget } from '../src/infra/budget.ts';
 import { exec } from '../src/infra/exec.ts';
 import { commitsAhead, createWorktree, isClean, removeWorktree } from '../src/infra/git.ts';
 import type { DesiredState, Hub, HubEvent, HubRun } from '../src/infra/hub.ts';
+import { runQueue } from '../src/pipeline/queue.ts';
 import { runTask } from '../src/pipeline/run-task.ts';
 import { StateStore } from '../src/tasks/state-store.ts';
 import { listTasks, readTask, TaskMeta, writeTask, type TaskFile } from '../src/tasks/task-file.ts';
@@ -545,6 +546,62 @@ describe('what the files say, not the tools', () => {
     const outcome = await runTask(task(), deps(runner, new FakeHubs()));
     expect('doc' in outcome && outcome.doc).toBe(join(root, 'ws', 'geral', 'show-today-cost', 'index.md'));
     expect(existsSync(join(root, 'ws', 'Nova'))).toBe(false);
+  });
+});
+
+describe('the team on its own', () => {
+  const add = (id: string, title: string, priority: number) =>
+    writeTask({ path: join(root, 'tasks', `${id}.md`), meta: TaskMeta.parse({ id, title, project: 'demo', priority }), brief: title });
+
+  it('works through the backlog by priority, past a blocked task, until it is empty', async () => {
+    add('T-001', 'Mostrar custo', 3);
+    add('T-002', 'Pergunta vaga', 1);
+    add('T-003', 'Mostrar total', 2);
+    const runner = new FakeRunner({
+      'tasks:refine': (req) => ({ structured: req.prompt.includes('Pergunta vaga') ? refinement({ ready: false, question: 'Qual?' }) : refinement() }),
+    });
+    const result = await runQueue(deps(runner, new FakeHubs()));
+    expect(result.ran.map((r) => [r.id, r.outcome.phase])).toEqual([
+      ['T-002', 'blocked'],
+      ['T-003', 'done'],
+      ['T-001', 'done'],
+    ]);
+    expect(result.stopped).toBe('fila vazia');
+  });
+
+  it('stops at a pause, leaving the rest of the queue for later', async () => {
+    add('T-001', 'Mostrar custo', 3);
+    add('T-002', 'Mostrar total', 3);
+    const hubs = new FakeHubs();
+    hubs.get('team-front-end').state = 'paused';
+    const result = await runQueue(deps(new FakeRunner(), hubs));
+    expect(result.ran.map((r) => r.id)).toEqual(['T-001']);
+    expect(result.stopped).toBe('T-001 pausada: Front-end pausado');
+  });
+
+  it("pauses on the day's cap instead of blocking, so the task resumes the next day", async () => {
+    const t = task();
+    const cfg = config({ budget: { perTaskUsd: 10, perDayUsd: 1 } });
+    const outcome = await runTask(t, deps(new FakeRunner(), new FakeHubs(), [true], cfg));
+    expect(outcome).toMatchObject({ paused: true, reason: 'teto do dia atingido (US$ 1); retoma amanha' });
+    expect(readTask(t.path).meta.status).toBe('in_progress');
+  });
+
+  it("still blocks on the task's own cap", async () => {
+    const cfg = config({ budget: { perTaskUsd: 1, perDayUsd: 40 } });
+    expect(await runTask(task(), deps(new FakeRunner(), new FakeHubs(), [true], cfg))).toEqual({ phase: 'blocked', reason: 'teto da tarefa atingido (US$ 1)' });
+  });
+
+  it("shows every hand-off on the Tech-lead's timeline", async () => {
+    const hubs = new FakeHubs();
+    await runTask(task(), deps(new FakeRunner(), hubs));
+    const messages = hubs.get('team').sends.flatMap((s) => s.events.map((e) => e.message));
+    expect(messages.filter((m) => m.startsWith('Tech-lead →'))).toEqual([
+      'Tech-lead → Tasks: refinar a demanda',
+      'Tech-lead → Front-end: implementar',
+      'Tech-lead → Front-end: revisar a propria area',
+      'Tech-lead → Documentation: documentar',
+    ]);
   });
 });
 
