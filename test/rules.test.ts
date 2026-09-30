@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compilePolicy, insideRoot, judgeBash, judgeTool, makeCanUseTool, splitCommand } from '../src/agents/permissions.ts';
+import { compilePolicy, insideRoot, judgeBash, judgeTool, makeCanUseTool, PROFILES, splitCommand, type Profile } from '../src/agents/permissions.ts';
 import { gate } from '../src/pipeline/gate.ts';
 import { checkLoop, progressed } from '../src/pipeline/loop-control.ts';
 import type { Finding } from '../src/pipeline/reviewer.ts';
@@ -72,45 +72,47 @@ describe('judgeBash', () => {
 
 describe('tool permissions', () => {
   const root = 'G:/agent-hub/.worktrees/T-001';
-  const judge = (role: Parameters<typeof judgeTool>[0]['role'], tool: string, input: Record<string, unknown>, blockedPath?: string) =>
-    judgeTool({ role, root, tool, input, blockedPath }, policy);
+  // A specialist that may write anywhere under src/, to test confinement apart from ownership.
+  const dev = PROFILES.specialist('back-end', ['src/**']);
+  const reader = PROFILES.readOnly('tech-lead');
+  const judge = (profile: Profile, tool: string, input: Record<string, unknown>, blockedPath?: string) =>
+    judgeTool({ profile, root, tool, input, blockedPath }, policy);
 
   it('keeps file tools inside the worktree', () => {
-    expect(judge('dev', 'Edit', { file_path: `${root}/src/web/App.tsx` })).toEqual({ allow: true });
-    expect(judge('dev', 'Write', { file_path: 'src/new.ts' })).toEqual({ allow: true });
-    expect(judge('dev', 'Read', { file_path: 'C:/Users/Caique/.claude/.credentials.json' })).toMatchObject({ allow: false });
-    expect(judge('planner', 'Grep', { pattern: 'key', path: 'G:/agent-team/state' })).toMatchObject({ allow: false });
-    expect(judge('planner', 'Glob', { pattern: 'C:/Users/**/*.txt' })).toMatchObject({ allow: false });
-    expect(judge('planner', 'Glob', { pattern: 'src/**/*.ts' })).toEqual({ allow: true });
-    expect(judge('dev', 'Read', { file_path: `${root}/.env.local` })).toMatchObject({ allow: false });
+    expect(judge(dev, 'Edit', { file_path: `${root}/src/web/App.tsx` })).toEqual({ allow: true });
+    expect(judge(dev, 'Write', { file_path: 'src/new.ts' })).toEqual({ allow: true });
+    expect(judge(dev, 'Read', { file_path: 'C:/Users/Caique/.claude/.credentials.json' })).toMatchObject({ allow: false });
+    expect(judge(reader, 'Grep', { pattern: 'key', path: 'G:/agent-team/state' })).toMatchObject({ allow: false });
+    expect(judge(reader, 'Glob', { pattern: 'C:/Users/**/*.txt' })).toMatchObject({ allow: false });
+    expect(judge(reader, 'Glob', { pattern: 'src/**/*.ts' })).toEqual({ allow: true });
+    expect(judge(dev, 'Read', { file_path: `${root}/.env.local` })).toMatchObject({ allow: false });
   });
 
   it('refuses whatever Claude Code itself flags as outside the working directories', () => {
-    expect(judge('dev', 'Read', { file_path: 'src/a.ts' }, 'C:/Users/Caique/secrets.txt')).toMatchObject({ allow: false });
+    expect(judge(dev, 'Read', { file_path: 'src/a.ts' }, 'C:/Users/Caique/secrets.txt')).toMatchObject({ allow: false });
   });
 
-  it('gives each role only its tools', () => {
-    expect(judge('planner', 'Read', { file_path: 'src/a.ts' })).toEqual({ allow: true });
-    expect(judge('planner', 'Edit', { file_path: 'src/a.ts' })).toMatchObject({ allow: false });
-    expect(judge('reviewer', 'Bash', { command: 'git status' })).toMatchObject({ allow: false });
-    expect(judge('supervisor', 'Read', { file_path: 'src/a.ts' })).toMatchObject({ allow: false });
-    expect(judge('dev', 'Bash', { command: 'pnpm test' })).toEqual({ allow: true });
-    expect(judge('dev', 'Agent', { subagent_type: 'explorer' })).toEqual({ allow: true });
+  it('gives each profile only its tools', () => {
+    expect(judge(reader, 'Read', { file_path: 'src/a.ts' })).toEqual({ allow: true });
+    expect(judge(reader, 'Edit', { file_path: 'src/a.ts' })).toMatchObject({ allow: false });
+    expect(judge(reader, 'Bash', { command: 'git status' })).toMatchObject({ allow: false });
+    expect(judge(dev, 'Bash', { command: 'pnpm test' })).toEqual({ allow: true });
+    expect(judge(dev, 'Agent', { subagent_type: 'explorer' })).toEqual({ allow: true });
   });
 
   it('refuses tools that would bypass the policy, and unknown ones', () => {
-    expect(judge('dev', 'PowerShell', { command: 'Get-Content $env:USERPROFILE\\.ssh\\id_rsa' })).toMatchObject({ allow: false });
-    expect(judge('dev', 'WebFetch', { url: 'https://x' })).toMatchObject({ allow: false });
-    expect(judge('dev', 'SomethingNew', {})).toMatchObject({ allow: false });
+    expect(judge(dev, 'PowerShell', { command: 'Get-Content $env:USERPROFILE\\.ssh\\id_rsa' })).toMatchObject({ allow: false });
+    expect(judge(dev, 'WebFetch', { url: 'https://x' })).toMatchObject({ allow: false });
+    expect(judge(dev, 'SomethingNew', {})).toMatchObject({ allow: false });
   });
 
-  it('always lets the structured answer through, for every role', () => {
-    for (const role of ['planner', 'dev', 'reviewer', 'supervisor'] as const) expect(judge(role, 'StructuredOutput', {})).toEqual({ allow: true });
+  it('always lets the structured answer through, for every profile', () => {
+    for (const profile of [dev, reader, PROFILES.documentation([])]) expect(judge(profile, 'StructuredOutput', {})).toEqual({ allow: true });
   });
 
   it('answers the SDK and logs every decision', async () => {
     const log: string[] = [];
-    const canUse = makeCanUseTool({ role: 'dev', root, policy, log: ({ tool, verdict }) => log.push(`${tool}:${verdict.allow}`) });
+    const canUse = makeCanUseTool({ profile: dev, root, policy, log: ({ tool, verdict }) => log.push(`${tool}:${verdict.allow}`) });
     const opts = { signal: new AbortController().signal, toolUseID: 't', requestId: 'r' } as Parameters<typeof canUse>[2];
     expect(await canUse('Bash', { command: 'pnpm test' }, opts)).toMatchObject({ behavior: 'allow' });
     expect(await canUse('Bash', { command: 'git push' }, opts)).toMatchObject({ behavior: 'deny', message: expect.stringContaining('Negado') });
@@ -172,23 +174,40 @@ describe('loop control', () => {
 
 describe('state machine', () => {
   it('follows the happy path and the fix loop', () => {
-    const path = ['backlog', 'preparing', 'context', 'planning', 'implementing', 'verifying', 'reviewing', 'deciding', 'delivering', 'done'] as const;
+    const path = [
+      'backlog',
+      'preparing',
+      'refining',
+      'context',
+      'planning',
+      'implementing',
+      'verifying',
+      'reviewing',
+      'deciding',
+      'documenting',
+      'delivering',
+      'done',
+    ] as const;
     for (let i = 1; i < path.length; i++) expect(canTransition(path[i - 1], path[i])).toBe(true);
     expect(canTransition('verifying', 'fixing')).toBe(true);
     expect(canTransition('deciding', 'fixing')).toBe(true);
     expect(canTransition('fixing', 'verifying')).toBe(true);
     expect(canTransition('context', 'implementing')).toBe(true);
+    expect(canTransition('refining', 'split')).toBe(true);
   });
 
-  it('refuses shortcuts: no delivery without review, no review of red code', () => {
+  it('refuses shortcuts: no delivery without review and docs, no review of red code', () => {
     expect(canTransition('implementing', 'delivering')).toBe(false);
     expect(canTransition('verifying', 'delivering')).toBe(false);
+    expect(canTransition('deciding', 'delivering')).toBe(false);
     expect(canTransition('fixing', 'reviewing')).toBe(false);
+    expect(canTransition('preparing', 'context')).toBe(false);
     expect(canTransition('done', 'backlog')).toBe(false);
   });
 
   it('lets any live phase block, and only a blocked task return to the backlog', () => {
-    for (const p of PHASES) expect(canTransition(p, 'blocked')).toBe(p !== 'done' && p !== 'blocked');
+    for (const p of PHASES) expect(canTransition(p, 'blocked')).toBe(!['done', 'blocked', 'split'].includes(p));
     expect(canTransition('blocked', 'backlog')).toBe(true);
+    expect(canTransition('split', 'backlog')).toBe(false);
   });
 });

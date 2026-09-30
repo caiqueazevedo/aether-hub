@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Area } from './areas.ts';
 
 export const Finding = z.object({
   file: z.string(),
@@ -15,6 +16,9 @@ export const Review = z.object({
 
 export type Finding = z.infer<typeof Finding>;
 export type Review = z.infer<typeof Review>;
+
+/** A finding plus the area of the specialist who raised it — who gets it back if it must be fixed. */
+export type AreaFinding = Finding & { area: Area };
 
 /** Given to the SDK as the reviewer's output format. */
 export const REVIEW_SCHEMA = {
@@ -41,8 +45,11 @@ export const REVIEW_SCHEMA = {
   },
 } as const;
 
-export function reviewPrompt(input: { title: string; brief: string; planText: string; diff: string; verifyText: string }): string {
-  return `# Task: ${input.title}
+export function reviewPrompt(input: { title: string; brief: string; planText: string; diff: string; verifyText: string; area: Area; globs: string[] }): string {
+  return `# Review, as the ${input.area} specialist: ${input.title}
+
+Focus on the changes in your area (${input.globs.join(', ')}). The rest of the
+diff is there for context; flag it only when it breaks your area.
 
 ## Brief
 ${input.brief}

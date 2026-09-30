@@ -5,6 +5,7 @@ export function devPrompt(input: {
   taskId: string;
   title: string;
   brief: string;
+  criteria: string[];
   planText: string;
   context: string | null;
   lessons: string | null;
@@ -14,6 +15,9 @@ export function devPrompt(input: {
 ## Brief
 ${input.brief}
 
+## Acceptance criteria
+${input.criteria.map((c) => `- ${c}`).join('\n') || '- see the plan'}
+
 ## Plan
 ${input.planText}
 
@@ -21,7 +25,7 @@ ${input.planText}
 ${input.context ?? '_No graph available; use the explorer subagent to find your way._'}
 ${input.lessons ? `\n## Lessons from earlier tasks in this project\n${input.lessons}\n` : ''}
 ## How to finish
-1. Implement the plan with tests for the behaviour you add or change.
+1. Implement your part with tests for the behaviour you add or change.
 2. Run the project's checks (see .claude/quality.json) and make them pass.
 3. Commit your work with a conventional message. Do not push.
 4. End with a short summary: what changed, which files, how it was verified.`;

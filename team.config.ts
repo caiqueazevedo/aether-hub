@@ -5,7 +5,7 @@ export default defineConfig({
   apiKeyEnv: 'AGENT_TEAM_ANTHROPIC_API_KEY',
   budget: { perTaskUsd: 10, perDayUsd: 40 },
   maxIterations: 3,
-  maxTurns: { planner: 40, dev: 150, reviewer: 60, supervisor: 3 },
+  maxTurns: { techLead: 40, implement: 150, review: 60, tasks: 15, documentation: 40 },
   models: {
     fable: 'claude-fable-5-1',
     opus: 'claude-opus-5-5',
@@ -17,6 +17,14 @@ export default defineConfig({
       base: 'master',
       setup: ['pnpm install --frozen-lockfile'],
       verify: ['typecheck', 'test'],
+      areas: {
+        'front-end': ['src/web/**', 'index.html', 'public/**'],
+        'back-end': ['src/worker/**', 'src/shared/**', 'migrations/**', 'test/worker/**', 'scripts/**'],
+        cloud: ['wrangler.jsonc', 'vite.config.ts', 'vitest.config.ts', 'tsconfig*.json', '.github/**', '.graphifyignore'],
+      },
+      shared: ['package.json', 'pnpm-lock.yaml'],
+      workspace: 'G:/ai-workspace/content/projetos/agent-hub',
+      stack: 'node-ts',
     },
   },
   bash: {

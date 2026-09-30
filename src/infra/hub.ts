@@ -79,6 +79,25 @@ export class HttpHub implements Hub {
   }
 }
 
+/**
+ * One client per team agent, by hub slug: each run is reported, and each
+ * start/pause/off read, as the agent it belongs to. An agent without a token
+ * (not connected yet) reports nowhere and reads as online.
+ */
+export type HubDirectory = (slug: string) => Hub;
+
+export function hubDirectory(url: string, tokens: Record<string, string>, log: (msg: string) => void): HubDirectory {
+  const clients = new Map<string, Hub>();
+  return (slug) => {
+    let hub = clients.get(slug);
+    if (!hub) {
+      hub = tokens[slug] ? new HttpHub(url, tokens[slug], log) : new NullHub();
+      clients.set(slug, hub);
+    }
+    return hub;
+  };
+}
+
 /** For runs without a hub (tests, `--no-hub`). */
 export class NullHub implements Hub {
   async send(): Promise<void> {}

@@ -12,6 +12,22 @@ const Project = z.object({
   setup: z.array(z.string()).default([]),
   /** Which quality.json steps gate a task. Build is usually too slow to run on every loop. */
   verify: z.array(z.enum(['lint', 'typecheck', 'test', 'e2e', 'build'])).default(['lint', 'typecheck', 'test']),
+  /**
+   * Who owns which paths (globs, repo-relative). A specialist edits only its
+   * area and `shared`; failing checks are routed by these same globs.
+   */
+  areas: z.object({
+    'front-end': z.array(z.string()).default([]),
+    'back-end': z.array(z.string()).default([]),
+    cloud: z.array(z.string()).default([]),
+  }),
+  shared: z.array(z.string()).default(['package.json', 'pnpm-lock.yaml']),
+  /** The Documentation sub-agent's repo docs; only it edits these. */
+  docs: z.array(z.string()).default(['README.md', 'docs/**', '*.md']),
+  /** This project's folder in the ai-workspace, where task docs are written (…/content/projetos/<projeto>). */
+  workspace: z.string().nullable().default(null),
+  /** Stack label for the task doc frontmatter (node-ts, react, apex-lwc…). */
+  stack: z.string().nullable().default(null),
 });
 
 export const TeamConfig = z.object({
@@ -30,10 +46,14 @@ export const TeamConfig = z.object({
   }),
   maxIterations: z.number().int().min(1).max(10).default(3),
   maxTurns: z.object({
-    planner: z.number().int().positive(),
-    dev: z.number().int().positive(),
-    reviewer: z.number().int().positive(),
-    supervisor: z.number().int().positive(),
+    /** Planning a task, and again for a grey-zone decision. */
+    techLead: z.number().int().positive(),
+    /** A specialist implementing or fixing its area. */
+    implement: z.number().int().positive(),
+    /** A specialist reviewing its area in a fresh session. */
+    review: z.number().int().positive(),
+    tasks: z.number().int().positive(),
+    documentation: z.number().int().positive(),
   }),
   models: z.object({
     fable: z.string(),

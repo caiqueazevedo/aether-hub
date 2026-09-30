@@ -4,6 +4,7 @@
 export const PHASES = [
   'backlog',
   'preparing',
+  'refining',
   'context',
   'planning',
   'implementing',
@@ -11,32 +12,38 @@ export const PHASES = [
   'reviewing',
   'deciding',
   'fixing',
+  'documenting',
   'delivering',
   'done',
   'blocked',
+  'split',
 ] as const;
 
 export type Phase = (typeof PHASES)[number];
 
 const NEXT: Record<Phase, Phase[]> = {
   backlog: ['preparing'],
-  preparing: ['context'],
+  preparing: ['refining'],
+  // A vague demand blocks here with its question; a large one ends as `split`.
+  refining: ['context', 'split'],
   context: ['planning', 'implementing'],
   planning: ['implementing'],
   implementing: ['verifying'],
   // Red tests skip review: there is nothing to review until the code works.
   verifying: ['reviewing', 'fixing'],
   reviewing: ['deciding'],
-  deciding: ['delivering', 'fixing'],
+  deciding: ['documenting', 'fixing'],
   fixing: ['verifying'],
+  documenting: ['delivering'],
   delivering: ['done'],
   done: [],
+  split: [],
   // A blocked task goes back to the queue only when the Caique unblocks it.
   blocked: ['backlog'],
 };
 
 /** Any phase that is not terminal can block: budget, hub off, crash, no convergence. */
-const CAN_BLOCK = (from: Phase) => from !== 'done' && from !== 'blocked';
+const CAN_BLOCK = (from: Phase) => !isTerminal(from);
 
 export function canTransition(from: Phase, to: Phase): boolean {
   if (to === 'blocked') return CAN_BLOCK(from);
@@ -48,5 +55,5 @@ export function assertTransition(from: Phase, to: Phase): void {
 }
 
 export function isTerminal(phase: Phase): boolean {
-  return phase === 'done' || phase === 'blocked';
+  return phase === 'done' || phase === 'blocked' || phase === 'split';
 }

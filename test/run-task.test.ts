@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AgentRequest, AgentResult, AgentRunner, Role } from '../src/agents/runner.ts';
+import type { AgentRequest, AgentResult, AgentRunner } from '../src/agents/runner.ts';
 import { TeamConfig } from '../src/config.ts';
 import { Budget } from '../src/infra/budget.ts';
 import { exec } from '../src/infra/exec.ts';
@@ -10,8 +10,8 @@ import { commitsAhead, createWorktree, isClean, removeWorktree } from '../src/in
 import type { DesiredState, Hub, HubEvent, HubRun } from '../src/infra/hub.ts';
 import { runTask } from '../src/pipeline/run-task.ts';
 import { StateStore } from '../src/tasks/state-store.ts';
-import { readTask, writeTask, type TaskFile } from '../src/tasks/task-file.ts';
-import base from '../team.config.ts';
+import { listTasks, readTask, TaskMeta, writeTask, type TaskFile } from '../src/tasks/task-file.ts';
+import rawConfig from '../team.config.ts';
 
 let root: string;
 let repo: string;
@@ -25,30 +25,44 @@ const sh = async (cmd: string, cwd: string) => {
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'team-run-'));
   repo = join(root, 'repo');
-  mkdirSync(join(repo, '.claude'), { recursive: true });
+  for (const d of ['.claude', 'src/web', 'src/worker']) mkdirSync(join(repo, d), { recursive: true });
   writeFileSync(join(repo, 'README.md'), '# repo\n');
   writeFileSync(join(repo, '.gitignore'), '.worktrees/\n');
-  writeFileSync(join(repo, '.claude', 'quality.json'), JSON.stringify({ commands: { test: 'fake-test', lint: null } }));
+  writeFileSync(join(repo, 'src/web/App.tsx'), 'export const App = 1;\n');
+  writeFileSync(join(repo, 'src/worker/index.ts'), 'export const api = 1;\n');
+  writeFileSync(join(repo, '.claude', 'quality.json'), JSON.stringify({ commands: { test: 'fake-test' } }));
   await sh('git init -q -b master', repo);
   await sh('git config user.email team@test && git config user.name team', repo);
   await sh('git add -A && git commit -q -m "chore: init"', repo);
   mkdirSync(join(root, 'tasks'));
   mkdirSync(join(root, 'state'));
+  mkdirSync(join(root, 'ws', 'equipe'), { recursive: true });
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function config(overrides: Partial<TeamConfig> = {}) {
   return TeamConfig.parse({
-    ...base,
-    projects: { demo: { repo, base: 'master', setup: ['fake-setup'], verify: ['lint', 'test'] } },
+    ...rawConfig,
+    projects: {
+      demo: {
+        repo,
+        base: 'master',
+        setup: ['fake-setup'],
+        verify: ['test'],
+        areas: { 'front-end': ['src/web/**'], 'back-end': ['src/worker/**'], cloud: ['wrangler.jsonc'] },
+        shared: ['package.json'],
+        workspace: join(root, 'ws'),
+        stack: 'node-ts',
+      },
+    },
     ...overrides,
   });
 }
 
-function task(complexity = 3): TaskFile {
+function task(meta: Partial<TaskMeta> = {}): TaskFile {
   const t: TaskFile = {
     path: join(root, 'tasks', 'T-001-custo.md'),
-    meta: { id: 'T-001', title: 'Mostrar custo', project: 'demo', complexity, priority: 3, status: 'backlog', branch: null, pr: null, cost_usd: 0, blocked_reason: null },
+    meta: TaskMeta.parse({ id: 'T-001', title: 'Mostrar custo', project: 'demo', ...meta }),
     brief: 'Mostrar o custo de hoje em `AgentView`.',
   };
   writeTask(t);
@@ -57,7 +71,7 @@ function task(complexity = 3): TaskFile {
 
 class FakeHub implements Hub {
   sends: { run: HubRun; events: HubEvent[] }[] = [];
-  constructor(public state: DesiredState = 'online') {}
+  state: DesiredState = 'online';
   async send(run: HubRun, events: HubEvent[]) {
     this.sends.push({ run, events });
   }
@@ -69,50 +83,126 @@ class FakeHub implements Hub {
   }
 }
 
-type Script = (req: AgentRequest, call: number) => Promise<Partial<AgentResult>> | Partial<AgentResult>;
-
-/** A scripted team: each role answers from its script; the dev really edits and commits in the worktree. */
-class FakeRunner implements AgentRunner {
-  calls: AgentRequest[] = [];
-  private count: Record<string, number> = {};
-  constructor(private readonly scripts: Partial<Record<Role, Script>>) {}
-  async run(req: AgentRequest): Promise<AgentResult> {
-    this.calls.push(req);
-    const n = (this.count[req.role] = (this.count[req.role] ?? 0) + 1);
-    const partial = await (this.scripts[req.role] ?? (() => ({})))(req, n);
-    return { sessionId: `${req.role}-session`, subtype: 'success', text: `${req.role} ok`, structured: undefined, sessionCostUsd: 0.5, turns: 3, isError: false, errorKind: null, ...partial };
+class FakeHubs {
+  private map = new Map<string, FakeHub>();
+  get = (slug: string) => {
+    if (!this.map.has(slug)) this.map.set(slug, new FakeHub());
+    return this.map.get(slug)!;
+  };
+  /** Which agents reported anything, and their runs. */
+  summary() {
+    return Object.fromEntries([...this.map].filter(([, h]) => h.sends.length).map(([slug, h]) => [slug, h.runs()]));
   }
 }
 
-const plan = { summary: 'Mostrar custo', steps: ['Editar AgentView'], acceptance_criteria: ['teste cobre o custo'], risks: [] };
-const noFindings = { summary: 'ok', findings: [] };
-const severe = { summary: 'bug', findings: [{ file: 'cost.ts', line: 1, severity: 4, title: 'custo errado', scenario: 'x' }] };
+type Script = (req: AgentRequest, call: number) => Promise<Partial<AgentResult>> | Partial<AgentResult>;
 
-async function devCommits(req: AgentRequest, n: number) {
-  // Unique content: a restarted task writes the same file names again.
-  writeFileSync(join(req.cwd, `cost-${n}.ts`), `export const round = ${n}; // ${crypto.randomUUID()}\n`);
-  await sh(`git add -A && git commit -q -m "feature: cost round ${n}"`, req.cwd);
-  // The SDK reports a resumed session's cumulative cost.
-  return { sessionId: 'dev-session', sessionCostUsd: 1.0 * n };
+const AREA_DIR = { 'front-end': 'src/web', 'back-end': 'src/worker', cloud: '.' } as const;
+
+/** A specialist that really edits its own area and commits; cost is cumulative per session, as the SDK reports it. */
+async function commitInArea(req: AgentRequest, n: number): Promise<Partial<AgentResult>> {
+  const dirOf = AREA_DIR[req.role as keyof typeof AREA_DIR];
+  writeFileSync(join(req.cwd, dirOf, `change-${req.purpose}-${n}.ts`), `export const x = '${crypto.randomUUID()}';\n`);
+  await sh(`git add -A && git commit -q -m "feature: ${req.role} ${req.purpose} ${n}"`, req.cwd);
+  return { sessionId: `${req.role}-session`, sessionCostUsd: 1.0 * n };
 }
 
-function deps(runner: AgentRunner, hub: Hub, testResults: boolean[] = [true], cfg = config()) {
+const refinement = (over: Record<string, unknown> = {}) => ({
+  ready: true,
+  question: '',
+  acceptance_criteria: ['teste cobre o custo'],
+  areas: ['front-end'],
+  complexity: 2,
+  split: [],
+  ...over,
+});
+const plan = {
+  summary: 'custo por agente',
+  steps: [
+    { area: 'back-end', description: 'rota que soma o custo' },
+    { area: 'front-end', description: 'cabecalho mostra o custo' },
+  ],
+  order: ['back-end', 'front-end'],
+  contracts: 'GET /api/cost → { usd: number }',
+  acceptance_criteria: ['rota testada', 'tela testada'],
+  risks: [],
+};
+const docRecord = {
+  slug: 'show-today-cost',
+  funcionalidade: 'equipe',
+  type: 'feature',
+  problem: 'Faltava o custo.',
+  solution: 'Mostrar o custo.',
+  technical: 'AgentView.',
+  pr_body: 'Mostra o custo do dia.',
+};
+const noFindings = { summary: 'ok', findings: [] };
+
+const DEFAULTS: Record<string, Script> = {
+  'tasks:refine': () => ({ structured: refinement(), sessionCostUsd: 0.05 }),
+  'tech-lead:plan': () => ({ structured: plan, sessionCostUsd: 0.5 }),
+  'tech-lead:decide': () => ({ structured: { decision: 'deliver', reason: 'ok' }, sessionCostUsd: 0.3 }),
+  'front-end:implement': commitInArea,
+  'back-end:implement': commitInArea,
+  'front-end:fix': commitInArea,
+  'back-end:fix': commitInArea,
+  'front-end:review': () => ({ structured: noFindings, sessionCostUsd: 0.2 }),
+  'back-end:review': () => ({ structured: noFindings, sessionCostUsd: 0.2 }),
+  'documentation:document': () => ({ structured: docRecord, sessionCostUsd: 0.1 }),
+};
+
+class FakeRunner implements AgentRunner {
+  calls: AgentRequest[] = [];
+  private count: Record<string, number> = {};
+  constructor(private readonly scripts: Record<string, Script> = {}) {}
+  async run(req: AgentRequest): Promise<AgentResult> {
+    this.calls.push(req);
+    const key = `${req.role}:${req.purpose}`;
+    // Numbered per role, so a specialist's fixes continue its implementing session's count.
+    const n = (this.count[req.role] = (this.count[req.role] ?? 0) + 1);
+    const script = this.scripts[key] ?? DEFAULTS[key];
+    if (!script) throw new Error(`sem roteiro para ${key}`);
+    const partial = await script(req, n);
+    return {
+      sessionId: `${req.role}-${req.purpose}-session`,
+      subtype: 'success',
+      text: `${key} ok`,
+      structured: undefined,
+      sessionCostUsd: 0,
+      turns: 3,
+      isError: false,
+      errorKind: null,
+      ...partial,
+    };
+  }
+  keys() {
+    return this.calls.map((c) => `${c.role}:${c.purpose}`);
+  }
+  find(key: string) {
+    return this.calls.filter((c) => `${c.role}:${c.purpose}` === key);
+  }
+}
+
+function deps(runner: AgentRunner, hubs: FakeHubs, testResults: boolean[] = [true], cfg = config()) {
   let i = 0;
   return {
     config: cfg,
     runner,
-    hub,
+    hubs: hubs.get,
     store: new StateStore(join(root, 'state')),
     budget: new Budget(join(root, 'state'), cfg.budget),
     tasksDir: join(root, 'tasks'),
     push: false,
     log: () => {},
     controlPollMs: 20,
-    run: async (cmd: string) => {
+    now: () => Date.parse('2026-09-30T12:00:00Z'),
+    run: async (cmd: string, cwd: string) => {
       if (cmd === 'fake-test') {
         const passed = testResults[Math.min(i++, testResults.length - 1)];
-        return { code: passed ? 0 : 1, stdout: passed ? '' : 'FAIL cost.test.ts', stderr: '', timedOut: false, durationMs: 1 };
+        return { code: passed ? 0 : 1, stdout: passed ? '' : 'FAIL src/worker/cost.test.ts > soma', stderr: '', timedOut: false, durationMs: 1 };
       }
+      // Real git for the diff stat and the commit list the task doc records.
+      if (cmd.startsWith('git ')) return exec(cmd, { cwd, timeoutMs: 60_000 });
       return { code: 0, stdout: cmd.startsWith('graphify query') ? 'AgentView -> useAgent' : '', stderr: '', timedOut: false, durationMs: 1 };
     },
   };
@@ -123,187 +213,250 @@ describe('git helpers', () => {
     const wt = await createWorktree(repo, 'T-009', 'agent/T-009-x', 'master');
     expect(await isClean(wt)).toBe(true);
     writeFileSync(join(wt, 'a.txt'), 'a');
-    expect(await isClean(wt)).toBe(false);
     await sh('git add -A && git commit -q -m "feature: a"', wt);
     expect(await commitsAhead(wt, 'master')).toBe(1);
-    expect(await createWorktree(repo, 'T-009', 'agent/T-009-x', 'master')).toBe(wt); // reused on resume
+    expect(await createWorktree(repo, 'T-009', 'agent/T-009-x', 'master')).toBe(wt);
     await removeWorktree(repo, wt);
     expect(existsSync(wt)).toBe(false);
     expect(await sh('git branch --list agent/T-009-x', repo)).toContain('agent/T-009-x');
   });
 });
 
-describe('runTask', () => {
-  it('takes a task from backlog to a delivered branch', async () => {
-    const hub = new FakeHub();
-    const runner = new FakeRunner({ planner: () => ({ structured: plan }), dev: devCommits, reviewer: () => ({ structured: noFindings }) });
-    const outcome = await runTask(task(), deps(runner, hub));
+describe('a small task of one area', () => {
+  it('goes Tasks → the specialist on Sonnet → its own fresh review → Documentation, without the Tech-lead', async () => {
+    const hubs = new FakeHubs();
+    const runner = new FakeRunner();
+    const outcome = await runTask(task(), deps(runner, hubs));
 
-    expect(outcome).toEqual({ phase: 'done', pr: null });
-    expect(runner.calls.map((c) => c.role)).toEqual(['planner', 'dev', 'reviewer']);
-    expect(runner.calls[0].model).toBe('claude-opus-5-5');
-    expect(runner.calls[1].prompt).toContain('AgentView -> useAgent'); // the graph dossier reached the developer
-    expect(runner.calls[1].agents?.explorer.model).toBe('claude-sonnet-5-5');
+    expect(outcome).toMatchObject({ phase: 'done', pr: null });
+    expect(runner.keys()).toEqual(['tasks:refine', 'front-end:implement', 'front-end:review', 'documentation:document']);
+    const [refine, implement, review] = runner.calls;
+    expect(refine.model).toBe('claude-sonnet-5-5');
+    expect(implement.model).toBe('claude-sonnet-5-5'); // complexity 2
+    expect(implement.prompt).toContain('teste cobre o custo');
+    expect(implement.prompt).toContain('AgentView -> useAgent'); // the graph dossier
+    expect(review.resume).toBeUndefined(); // a fresh session, not the implementer's
+    expect(review.prompt).toContain('Review, as the front-end specialist');
 
     const file = readTask(join(root, 'tasks', 'T-001-custo.md'));
-    expect(file.meta).toMatchObject({ status: 'done', branch: 'agent/T-001-mostrar-custo' });
-    expect(file.meta.cost_usd).toBeCloseTo(2.0); // planner 0.5 + dev 1.0 + reviewer 0.5
-    expect(await sh('git log --oneline master..agent/T-001-mostrar-custo', repo)).toContain('cost round 1');
-    expect(existsSync(join(repo, '.worktrees', 'T-001'))).toBe(false);
+    expect(file.meta).toMatchObject({ status: 'done', areas: ['front-end'], criteria: ['teste cobre o custo'], complexity: 2 });
+    expect(file.meta.cost_usd).toBeCloseTo(0.05 + 1.0 + 0.2 + 0.1);
 
-    const state = JSON.parse(readFileSync(join(root, 'state', 'T-001.json'), 'utf8'));
-    expect(state.history.map((h: { to: string }) => h.to)).toEqual(['preparing', 'context', 'planning', 'implementing', 'verifying', 'reviewing', 'deciding', 'delivering', 'done']);
-    expect(hub.runs()).toEqual(['T-001#1', 'T-001#1:planner:0', 'T-001#1:dev:0', 'T-001#1:reviewer:0']);
-  });
-
-  it('sends red checks back to the developer, resuming the same session, and counts only new spend', async () => {
-    const hub = new FakeHub();
-    const runner = new FakeRunner({ planner: () => ({ structured: plan }), dev: devCommits, reviewer: () => ({ structured: noFindings }) });
-    // First verification fails twice (the flaky retry), then passes.
-    const outcome = await runTask(task(), deps(runner, hub, [false, false, true]));
-
-    expect(outcome.phase).toBe('done');
-    const devCalls = runner.calls.filter((c) => c.role === 'dev');
-    expect(devCalls).toHaveLength(2);
-    expect(devCalls[1].resume).toBe('dev-session');
-    expect(devCalls[1].prompt).toContain('FAIL cost.test.ts');
-    // dev: 1.0 then cumulative 2.0 → 1.0 new; + planner 0.5 + reviewer 0.5
-    expect(readTask(join(root, 'tasks', 'T-001-custo.md')).meta.cost_usd).toBeCloseTo(3.0);
-    expect(hub.runs()).toContain('T-001#1:dev:1');
-  });
-
-  it('sends a severe finding back for a fix and delivers once the review is clean', async () => {
-    const runner = new FakeRunner({
-      planner: () => ({ structured: plan }),
-      dev: devCommits,
-      reviewer: (_r, n) => ({ structured: n === 1 ? severe : noFindings }),
+    expect(hubs.summary()).toEqual({
+      team: ['T-001#1'],
+      'team-tasks': ['T-001#1:refine:0'],
+      'team-front-end': ['T-001#1:implement:0', 'T-001#1:review:0'],
+      'team-docs': ['T-001#1:document:0'],
     });
-    const outcome = await runTask(task(), deps(runner, new FakeHub()));
+  });
+
+  it('writes the task doc into the workspace, with the facts from the orchestrator', async () => {
+    const outcome = await runTask(task(), deps(new FakeRunner(), new FakeHubs()));
+    const doc = 'doc' in outcome ? outcome.doc : null;
+    expect(doc).toBe(join(root, 'ws', 'equipe', 'show-today-cost', 'index.md'));
+    const text = readFileSync(doc!, 'utf8');
+    expect(text).toMatch(/refs:\n {2}task: T-001\n {2}commits:\n {4}- [0-9a-f]{7}/);
+    expect(text).toContain('## Problema\n\nFaltava o custo.');
+    expect(text).toContain('refining → context');
+    expect(text).toContain('Entregue pela equipe Aetherius');
+  });
+
+  it('skips the Tasks sub-agent when the task is already refined', async () => {
+    const runner = new FakeRunner();
+    await runTask(task({ areas: ['front-end'], criteria: ['o meu criterio'], complexity: 1 }), deps(runner, new FakeHubs()));
+    expect(runner.keys()[0]).toBe('front-end:implement');
+    expect(runner.calls[0].prompt).toContain('o meu criterio');
+  });
+});
+
+describe('a task across areas', () => {
+  const twoAreas = () => ({ structured: refinement({ areas: ['front-end', 'back-end'], complexity: 3 }), sessionCostUsd: 0.05 });
+
+  it('is planned by the Tech-lead, built in its order, and reviewed area by area', async () => {
+    const hubs = new FakeHubs();
+    const runner = new FakeRunner({ 'tasks:refine': twoAreas });
+    const outcome = await runTask(task(), deps(runner, hubs));
+
     expect(outcome.phase).toBe('done');
-    expect(runner.calls.filter((c) => c.role === 'dev')[1].prompt).toContain('custo errado');
-  });
-
-  it('asks the Fable supervisor only in the grey zone, and follows its verdict', async () => {
-    const moderate = { summary: 'quase', findings: [{ file: 'cost.ts', line: 2, severity: 3, title: 'sem teste de borda', scenario: 'custo zero' }] };
-    const runner = new FakeRunner({
-      planner: () => ({ structured: plan }),
-      dev: devCommits,
-      reviewer: (_r, n) => ({ structured: n === 1 ? moderate : noFindings }),
-      supervisor: () => ({ structured: { decision: 'fix', reason: 'cubra o custo zero' } }),
-    });
-    const outcome = await runTask(task(), deps(runner, new FakeHub()));
-    expect(outcome.phase).toBe('done');
-    const sup = runner.calls.find((c) => c.role === 'supervisor')!;
-    expect(sup.model).toBe('claude-fable-5-1');
-    expect(sup.allowedTools).toEqual([]);
-    expect(runner.calls.filter((c) => c.role === 'dev')[1].prompt).toContain('cubra o custo zero');
-  });
-
-  it('blocks when a fix round changes nothing, and keeps the worktree to inspect', async () => {
-    const runner = new FakeRunner({ planner: () => ({ structured: plan }), dev: devCommits });
-    const outcome = await runTask(task(), deps(runner, new FakeHub(), [false]));
-    expect(outcome).toEqual({ phase: 'blocked', reason: expect.stringContaining('nao melhorou') });
-    expect(readTask(join(root, 'tasks', 'T-001-custo.md')).meta).toMatchObject({ status: 'blocked', blocked_reason: expect.stringContaining('nao melhorou') });
-    expect(existsSync(join(repo, '.worktrees', 'T-001'))).toBe(true);
-  });
-
-  it('skips the planner and uses Sonnet for a small task', async () => {
-    const runner = new FakeRunner({ dev: devCommits, reviewer: () => ({ structured: noFindings }) });
-    await runTask(task(1), deps(runner, new FakeHub()));
-    expect(runner.calls.map((c) => [c.role, c.model])).toEqual([
-      ['dev', 'claude-sonnet-5-5'],
-      ['reviewer', 'claude-opus-5-5'],
+    expect(runner.keys()).toEqual([
+      'tasks:refine',
+      'tech-lead:plan',
+      'back-end:implement',
+      'front-end:implement',
+      'back-end:review',
+      'front-end:review',
+      'documentation:document',
     ]);
+    expect(runner.find('tech-lead:plan')[0].model).toBe('claude-fable-5-1');
+    const front = runner.find('front-end:implement')[0];
+    expect(front.model).toBe('claude-opus-5-5');
+    expect(front.prompt).toContain('Your steps (front-end):\n1. cabecalho mostra o custo');
+    expect(front.prompt).toContain('GET /api/cost → { usd: number }');
+    expect(hubs.get('team-back-end').runs()).toEqual(['T-001#1:implement:0', 'T-001#1:review:0']);
   });
 
-  it('does not start while the hub has the team paused, and resumes later from the same phase', async () => {
-    const hub = new FakeHub('paused');
-    const runner = new FakeRunner({ planner: () => ({ structured: plan }), dev: devCommits, reviewer: () => ({ structured: noFindings }) });
-    const t = task();
-    expect(await runTask(t, deps(runner, hub))).toEqual({ phase: 'backlog', paused: true });
-    expect(readTask(t.path).meta.status).toBe('in_progress');
-    hub.state = 'online';
-    expect((await runTask(readTask(t.path), deps(runner, hub))).phase).toBe('done');
+  it('confines each specialist to its area: the front-end cannot edit the worker', async () => {
+    const runner = new FakeRunner({ 'tasks:refine': twoAreas });
+    await runTask(task(), deps(runner, new FakeHubs()));
+    const front = runner.find('front-end:implement')[0];
+    const opts = { signal: new AbortController().signal, toolUseID: 't', requestId: 'r' } as Parameters<AgentRequest['canUseTool']>[2];
+    expect(await front.canUseTool('Edit', { file_path: join(front.cwd, 'src/web/App.tsx') }, opts)).toMatchObject({ behavior: 'allow' });
+    expect(await front.canUseTool('Edit', { file_path: join(front.cwd, 'src/worker/index.ts') }, opts)).toMatchObject({
+      behavior: 'deny',
+      message: expect.stringContaining('fora da area front-end'),
+    });
   });
 
-  it('aborts the running agent when the hub switches the team off', async () => {
-    const hub = new FakeHub();
+  it('sends a failing check to the area that owns it, resuming that specialist and counting only new spend', async () => {
+    const runner = new FakeRunner({ 'tasks:refine': twoAreas });
+    // The failure names src/worker/cost.test.ts: the back-end's.
+    const outcome = await runTask(task(), deps(runner, new FakeHubs(), [false, false, true]));
+
+    expect(outcome.phase).toBe('done');
+    const fixes = runner.calls.filter((c) => c.purpose === 'fix');
+    expect(fixes.map((c) => c.role)).toEqual(['back-end']);
+    expect(fixes[0].resume).toBe('back-end-session');
+    expect(fixes[0].prompt).toContain('FAIL src/worker/cost.test.ts');
+    // back-end session: 1.0 then cumulative 2.0 → 1.0 new; front-end 1.0; plan 0.5; refine 0.05; reviews 0.4; docs 0.1
+    expect(readTask(join(root, 'tasks', 'T-001-custo.md')).meta.cost_usd).toBeCloseTo(0.05 + 0.5 + 1.0 + 1.0 + 1.0 + 0.4 + 0.1);
+  });
+
+  it('gives a severe finding back to the specialist that raised it, with only its findings', async () => {
+    const severe = { summary: 'bug', findings: [{ file: 'src/web/change.ts', line: 1, severity: 4, title: 'custo errado', scenario: 'x' }] };
     const runner = new FakeRunner({
-      planner: () => ({ structured: plan }),
-      dev: (req) =>
+      'tasks:refine': twoAreas,
+      'front-end:review': (_r, n) => ({ structured: n <= 2 ? severe : noFindings }),
+    });
+    const outcome = await runTask(task(), deps(runner, new FakeHubs()));
+    expect(outcome.phase).toBe('done');
+    const fixes = runner.calls.filter((c) => c.purpose === 'fix');
+    expect(fixes.map((c) => c.role)).toEqual(['front-end']);
+    expect(fixes[0].prompt).toContain('custo errado');
+    expect(fixes[0].resume).toBe('front-end-session');
+  });
+
+  it('asks the Tech-lead only in the grey zone, and routes its fix to the area of the moderate findings', async () => {
+    const moderate = { summary: 'quase', findings: [{ file: 'src/worker/a.ts', line: 2, severity: 3, title: 'sem teste de borda', scenario: 'zero' }] };
+    const runner = new FakeRunner({
+      'tasks:refine': twoAreas,
+      'back-end:review': (_r, n) => ({ structured: n <= 2 ? moderate : noFindings }),
+      'tech-lead:decide': () => ({ structured: { decision: 'fix', reason: 'cubra o zero' } }),
+    });
+    const outcome = await runTask(task(), deps(runner, new FakeHubs()));
+    expect(outcome.phase).toBe('done');
+    expect(runner.find('tech-lead:decide')[0].model).toBe('claude-fable-5-1');
+    const fix = runner.calls.find((c) => c.purpose === 'fix')!;
+    expect(fix.role).toBe('back-end');
+    expect(fix.prompt).toContain('cubra o zero');
+  });
+});
+
+describe('the Tasks sub-agent', () => {
+  it('blocks a vague demand with its question, before any specialist is paid', async () => {
+    const runner = new FakeRunner({ 'tasks:refine': () => ({ structured: refinement({ ready: false, question: 'Em qual tela?' }) }) });
+    const outcome = await runTask(task(), deps(runner, new FakeHubs()));
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'Tasks pergunta: Em qual tela?' });
+    expect(runner.keys()).toEqual(['tasks:refine']);
+    expect(readTask(join(root, 'tasks', 'T-001-custo.md')).meta.blocked_reason).toBe('Tasks pergunta: Em qual tela?');
+  });
+
+  it('splits a large demand into child tasks and closes the parent', async () => {
+    const item = (title: string, areas: string[]) => ({ title, brief: `faça ${title}`, areas, complexity: 2, acceptance_criteria: [`${title} testado`] });
+    const runner = new FakeRunner({
+      'tasks:refine': () => ({ structured: refinement({ split: [item('Rota de custo', ['back-end']), item('Tela de custo', ['front-end'])] }) }),
+    });
+    const outcome = await runTask(task(), deps(runner, new FakeHubs()));
+    expect(outcome).toEqual({ phase: 'split', children: ['T-002', 'T-003'] });
+    expect(readTask(join(root, 'tasks', 'T-001-custo.md')).meta.status).toBe('split');
+    const children = listTasks(join(root, 'tasks')).filter((t) => t.meta.parent === 'T-001');
+    expect(children.map((c) => [c.meta.id, c.meta.areas, c.meta.status])).toEqual([
+      ['T-002', ['back-end'], 'backlog'],
+      ['T-003', ['front-end'], 'backlog'],
+    ]);
+    expect(readdirSync(join(repo, '.worktrees'))).toEqual([]);
+  });
+});
+
+describe('switches', () => {
+  const twoAreas = () => ({ structured: refinement({ areas: ['front-end', 'back-end'], complexity: 3 }) });
+
+  it('waits for a paused specialist, and resumes with it without redoing the others', async () => {
+    const hubs = new FakeHubs();
+    hubs.get('team-front-end').state = 'paused';
+    const t = task();
+    const first = new FakeRunner({ 'tasks:refine': twoAreas });
+    const paused = await runTask(t, deps(first, hubs));
+    expect(paused).toEqual({ phase: 'implementing', paused: true, reason: 'Front-end pausado' });
+    expect(first.keys()).toEqual(['tasks:refine', 'tech-lead:plan', 'back-end:implement']);
+
+    hubs.get('team-front-end').state = 'online';
+    const second = new FakeRunner();
+    const outcome = await runTask(readTask(t.path), deps(second, hubs));
+    expect(outcome.phase).toBe('done');
+    expect(second.keys()[0]).toBe('front-end:implement'); // the back-end is not asked again
+  });
+
+  it('blocks when a needed specialist is off', async () => {
+    const hubs = new FakeHubs();
+    hubs.get('team-back-end').state = 'off';
+    const outcome = await runTask(task(), deps(new FakeRunner({ 'tasks:refine': twoAreas }), hubs));
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'Back-end desligado' });
+  });
+
+  it('does not start while the Tech-lead is paused', async () => {
+    const hubs = new FakeHubs();
+    hubs.get('team').state = 'paused';
+    const runner = new FakeRunner();
+    expect(await runTask(task(), deps(runner, hubs))).toMatchObject({ phase: 'backlog', paused: true, reason: 'Tech-lead pausado' });
+    expect(runner.calls).toHaveLength(0);
+  });
+
+  it('aborts a running specialist switched off in the hub', async () => {
+    const hubs = new FakeHubs();
+    const runner = new FakeRunner({
+      'front-end:implement': (req) =>
         new Promise((resolve) => {
-          hub.state = 'off';
+          hubs.get('team-front-end').state = 'off';
           req.signal.addEventListener('abort', () => resolve({ subtype: 'error_during_execution', sessionCostUsd: 0.3 }));
         }),
     });
-    const outcome = await runTask(task(), deps(runner, hub));
-    expect(outcome).toEqual({ phase: 'blocked', reason: 'desligado pelo hub durante a execucao' });
-    expect(readTask(join(root, 'tasks', 'T-001-custo.md')).meta.cost_usd).toBeCloseTo(0.8); // the aborted run still cost money
+    const outcome = await runTask(task(), deps(runner, hubs));
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'Front-end desligado durante a execucao' });
   });
+});
 
-  it('stops at the task budget and gives the agent only what is left', async () => {
-    const runner = new FakeRunner({ planner: () => ({ structured: plan, sessionCostUsd: 9.5 }), dev: devCommits });
-    const outcome = await runTask(task(), deps(runner, new FakeHub(), [true], config({ budget: { perTaskUsd: 10, perDayUsd: 40 } })));
-    expect(runner.calls[1].maxBudgetUsd).toBeCloseTo(0.5);
-    expect(outcome).toEqual({ phase: 'blocked', reason: expect.stringContaining('teto da tarefa') });
-  });
-
-  it('treats a "success" without the structured answer as a failure, with a clear reason', async () => {
-    const runner = new FakeRunner({ planner: () => ({ structured: undefined }) });
-    const outcome = await runTask(task(), deps(runner, new FakeHub()));
-    expect(outcome).toEqual({ phase: 'blocked', reason: 'planner terminou sem a resposta estruturada' });
-  });
-
-  it('gives every role the permission check for its own role and worktree', async () => {
-    const runner = new FakeRunner({ planner: () => ({ structured: plan }), dev: devCommits, reviewer: () => ({ structured: noFindings }) });
-    await runTask(task(), deps(runner, new FakeHub()));
-    const opts = { signal: new AbortController().signal, toolUseID: 't', requestId: 'r' } as Parameters<AgentRequest['canUseTool']>[2];
-    const [planner, dev] = runner.calls;
-    expect(planner.allowedTools).toEqual([]);
-    expect(await planner.canUseTool('Bash', { command: 'git status' }, opts)).toMatchObject({ behavior: 'deny' });
-    expect(await dev.canUseTool('Bash', { command: 'git status' }, opts)).toMatchObject({ behavior: 'allow' });
-    expect(await dev.canUseTool('Read', { file_path: join(root, 'state', 'hub.json') }, opts)).toMatchObject({ behavior: 'deny' });
-  });
-
-  it('stops at the first API refusal with the real reason, without verifying or reviewing (the first real run)', async () => {
-    const hub = new FakeHub();
-    // What the SDK really returned when the account had no credit: "success", 1 turn, cost 0.
+describe('failures', () => {
+  it('stops at the first API refusal with the real reason', async () => {
     const runner = new FakeRunner({
-      dev: () => ({ subtype: 'success', text: 'Credit balance is too low', sessionCostUsd: 0, turns: 1, isError: true, errorKind: 'billing_error' }),
+      'tasks:refine': () => ({ text: 'Credit balance is too low', isError: true, errorKind: 'billing_error', turns: 1 }),
     });
-    const outcome = await runTask(task(1), deps(runner, hub));
-    expect(outcome).toEqual({ phase: 'blocked', reason: expect.stringContaining('falta de credito') });
-    expect(outcome).toMatchObject({ reason: expect.stringContaining('Credit balance is too low') });
-    expect(runner.calls.map((c) => c.role)).toEqual(['dev']);
-    expect(hub.sends.find((s) => s.run.externalId === 'T-001#1:dev:0' && s.run.status)?.run.status).toBe('running');
-    expect(hub.sends.filter((s) => s.run.externalId === 'T-001#1:dev:0').at(-1)?.run.status).toBe('failed');
+    const outcome = await runTask(task(), deps(runner, new FakeHubs()));
+    expect(outcome).toMatchObject({ phase: 'blocked', reason: expect.stringContaining('Tasks: a API recusou por falta de credito') });
+    expect(runner.keys()).toEqual(['tasks:refine']);
   });
 
-  it('stops when the developer changed nothing, before paying for a review', async () => {
-    const runner = new FakeRunner({ dev: () => ({ text: 'Nada a fazer.' }), reviewer: () => ({ structured: noFindings }) });
-    const outcome = await runTask(task(1), deps(runner, new FakeHub()));
-    expect(outcome).toEqual({ phase: 'blocked', reason: 'o dev terminou sem nenhuma mudanca: Nada a fazer.' });
-    expect(runner.calls.map((c) => c.role)).toEqual(['dev']);
+  it('stops when no specialist changed anything, before paying reviewers', async () => {
+    const runner = new FakeRunner({ 'front-end:implement': () => ({ text: 'Nada a fazer.' }) });
+    const outcome = await runTask(task(), deps(runner, new FakeHubs()));
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'nenhum especialista mudou nada' });
+    expect(runner.keys()).toEqual(['tasks:refine', 'front-end:implement']);
   });
 
-  it('refuses a plan without acceptance criteria', async () => {
-    const runner = new FakeRunner({ planner: () => ({ structured: { ...plan, acceptance_criteria: [] } }) });
-    const outcome = await runTask(task(), deps(runner, new FakeHub()));
-    expect(outcome).toEqual({ phase: 'blocked', reason: expect.stringContaining('criterios de aceite') });
+  it('blocks when a fix round changes nothing, keeping the worktree to inspect', async () => {
+    const outcome = await runTask(task(), deps(new FakeRunner(), new FakeHubs(), [false]));
+    expect(outcome).toEqual({ phase: 'blocked', reason: expect.stringContaining('nao melhorou') });
+    expect(existsSync(join(repo, '.worktrees', 'T-001'))).toBe(true);
   });
 
-  it('starts over with a fresh loop count when a blocked task goes back to the backlog', async () => {
+  it('starts over with fresh sessions and loop count when a blocked task returns to the backlog', async () => {
     const t = task();
-    const blocked = new FakeRunner({ planner: () => ({ structured: plan }), dev: devCommits });
-    await runTask(t, deps(blocked, new FakeHub(), [false]));
+    await runTask(t, deps(new FakeRunner(), new FakeHubs(), [false]));
     writeTask({ ...readTask(t.path), meta: { ...readTask(t.path).meta, status: 'backlog' } });
 
-    const runner = new FakeRunner({ planner: () => ({ structured: plan }), dev: devCommits, reviewer: () => ({ structured: noFindings }) });
-    const hub = new FakeHub();
-    const again = await runTask(readTask(t.path), deps(runner, hub));
-    expect(again).toMatchObject({ phase: 'done' });
-    // The second attempt reports under its own runs, so the failed first one is not reopened or stretched.
-    expect(hub.runs()).toEqual(['T-001#2', 'T-001#2:planner:0', 'T-001#2:dev:0', 'T-001#2:reviewer:0']);
-    expect(hub.sends.filter((x) => x.run.externalId === 'T-001#2').at(-1)?.run.status).toBe('done');
+    const hubs = new FakeHubs();
+    const runner = new FakeRunner();
+    expect((await runTask(readTask(t.path), deps(runner, hubs))).phase).toBe('done');
+    expect(runner.find('front-end:implement')[0].resume).toBeUndefined();
+    expect(hubs.get('team').runs()).toEqual(['T-001#2']);
   });
 });

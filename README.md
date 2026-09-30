@@ -5,8 +5,23 @@ entregue (e, com `--push`, um PR rascunho) num repositório. Fase 1 do
 [plano-mestre](../ai-workspace/content/projetos/agent-hub/geral/equipe-autonoma/index.md):
 MVP assistido, rodado sob comando, com o Caique olhando.
 
-O painel é o [Agent Hub](../agent-hub): o orquestrador aparece lá como o agente
-`team`, e **Pausar** e **Desligar** funcionam de verdade.
+O painel é o [Agent Hub](../agent-hub): a equipe é o segmento **Aetherius**, com
+um agente do hub por papel. **Pausar** e **Desligar** funcionam de verdade em
+cada especialista.
+
+## A equipe
+
+| Agente (slug no hub) | Modelo | Papel | Controle |
+|---|---|---|---|
+| **Tech-lead** (`team`) | Fable | planeja tarefas de várias áreas ou complexas, divide entre especialistas, decide a zona cinzenta da revisão | pausá-lo para a equipe |
+| **Front-end** (`team-front-end`) | Opus (complexidade ≥ 3) / Sonnet (1–2) | interface, componentes, acessibilidade, identidade visual | pausa ou desliga |
+| **Back-end** (`team-back-end`) | idem | API, dados, migrações, regras de negócio | pausa ou desliga |
+| **Cloud** (`team-cloud`) | idem | infraestrutura como código, build, CI. **Nunca faz deploy** | pausa ou desliga |
+| **Tasks** (`team-tasks`) | Sonnet | refina a demanda, quebra as grandes, devolve a pergunta se estiver vaga | só observação |
+| **Documentation** (`team-docs`) | Sonnet | task doc no ai-workspace, corpo do PR, README e `docs/` do repo | só observação |
+
+Os especialistas usam o subagente interno `explorer` (Sonnet, só leitura) para
+buscas; ele aparece como linhas "↳" no ao vivo de quem o chamou.
 
 ## Princípio
 
@@ -15,30 +30,54 @@ estados (`src/tasks/state-machine.ts`) move a tarefa. Cada fase persiste a
 transição antes de agir, então uma queda ou uma pausa retoma de onde parou.
 
 ```
-backlog → preparing → context → [planning] → implementing → verifying → reviewing → deciding → delivering → done
-                                                   ▲             │                      │
-                                                   └── fixing ◄──┴──────────────────────┘      (qualquer fase) → blocked
+backlog → preparing → refining ─┬─ vaga   → blocked (com a pergunta do Tasks)
+                                └─ grande → split (cria T-filhas; fim)
+        → context → [planning] → implementing (por área, em ordem) → verifying → reviewing → deciding
+                                                          ▲                │                      │
+                                                          └──── fixing ◄───┴──────────────────────┘
+        deciding → documenting → delivering → done                    (qualquer fase) → blocked
 ```
 
 | Fase | Quem | O que acontece |
 |---|---|---|
 | preparing | código | worktree `<repo>/.worktrees/<id>` na branch `agent/<id>-<slug>`, `setup` do projeto |
+| refining | Tasks | critérios de aceite, áreas, complexidade; ou uma pergunta; ou a quebra em filhas. Pula se a tarefa já traz os três |
 | context | Graph | `graphify update` (só AST, sem LLM) + `query --budget` + `affected` dos símbolos citados no brief |
-| planning | Opus (complexidade 3–4) / Fable (5) | plano estruturado; o código reprova plano sem critérios de aceite. Tarefas 1–2 pulam esta fase |
-| implementing | Opus (3–5) / Sonnet (1–2) + subagente `explorer` (Sonnet) | código + testes + commit na worktree |
+| planning | Tech-lead | só com complexidade ≥ 3 ou mais de uma área: passos por área, ordem, contratos entre áreas. O código reprova plano sem critérios |
+| implementing | um especialista por vez, na ordem do plano | código + testes + commit na mesma worktree; cada um só edita a sua área |
 | verifying | código | comandos do `.claude/quality.json` do repo; falha é reexecutada uma vez (instável) |
-| reviewing | Opus, contexto limpo | achados estruturados com severidade 1–5 |
-| deciding | código → Fable | vermelho ou achado ≥ 4 → correção; só achados 3 → supervisor Fable decide; senão entrega |
-| fixing | o mesmo dev, sessão retomada | recebe a falha e os achados; o código conta as rodadas e bloqueia se uma rodada não melhorar nada |
-| delivering | código | commit do que sobrou, branch; com `--push`, push + `gh pr create --draft`. **Nunca merge** |
+| reviewing | cada especialista, em **sessão nova** | revisa o diff com foco na sua área; achados com severidade 1–5, marcados com a área |
+| deciding | código → Tech-lead | vermelho ou achado ≥ 4 → correção; só achados 3 → Tech-lead decide; senão segue |
+| fixing | o especialista dono, **sessão retomada** | achado vai para a área que o apontou; falha de teste vai para a área dona dos arquivos citados (senão a última implementada). O código conta as rodadas e bloqueia se uma rodada não melhorar nada |
+| documenting | Documentation | README/`docs/` na worktree, e em saída estruturada: slug, funcionalidade, Problema/Solução/Descrição Técnica e corpo do PR |
+| delivering | código | branch; com `--push`, push + `gh pr create --draft`. Grava a task doc no ai-workspace. **Nunca merge** |
+
+## Áreas
+
+Cada projeto em `team.config.ts` declara o dono de cada caminho, em globs:
+
+```ts
+areas: {
+  'front-end': ['src/web/**', 'index.html', 'public/**'],
+  'back-end': ['src/worker/**', 'src/shared/**', 'migrations/**', 'test/worker/**', 'scripts/**'],
+  cloud: ['wrangler.jsonc', 'vite.config.ts', 'vitest.config.ts', 'tsconfig*.json', '.github/**'],
+},
+shared: ['package.json', 'pnpm-lock.yaml'],   // qualquer especialista edita
+docs: ['README.md', 'docs/**', '*.md'],       // da Documentation
+workspace: 'G:/ai-workspace/content/projetos/agent-hub',
+```
+
+O mapa decide três coisas: quais áreas o Tasks pode escolher, para quem vai uma
+falha de teste, e o que cada especialista pode editar. Uma edição fora da área
+é negada com o motivo, e o especialista diz no resumo o que precisa mudar.
 
 ## Uso
 
 ```bash
 pnpm install
-pnpm run team doctor            # confere chave, hub, graphify, gh, repos
-pnpm run team hub-connect       # registra o agente "team" no hub (uma vez)
-pnpm run team task add --project agent-hub --title "..." --brief-file brief.md --complexity 2
+pnpm run team doctor            # confere chave, hub e os 6 tokens, graphify, gh, repos
+pnpm run team hub-connect       # registra os agentes no segmento do hub (idempotente)
+pnpm run team task add --project agent-hub --title "..." --brief-file brief.md
 pnpm run team status            # tarefas, fase, gasto e voltas
 pnpm run team run               # pega a próxima tarefa e leva até o fim
 pnpm run team run --task T-001  # uma tarefa específica
@@ -46,6 +85,11 @@ pnpm run team run --push        # entrega com push da branch e PR rascunho
 ```
 
 > É `pnpm run team`, não `pnpm team`: `team` é um comando nativo do npm.
+
+`hub-connect` registra os que faltam e atualiza nome, descrição e segmento dos
+que já têm token. Os tokens ficam em `state/hub.json` (fora do git). O token do
+formato antigo (`{ token }`) vira o do Tech-lead, que mantém o slug `team` e o
+histórico.
 
 A chave de API da equipe fica em `AGENT_TEAM_ANTHROPIC_API_KEY`. O Agent SDK
 exige chave de API; ele não usa o login do claude.ai. O custo sai dessa chave,
@@ -55,26 +99,40 @@ fora da assinatura.
 
 Cada tarefa é um markdown em `tasks/`: um frontmatter que o orquestrador lê e
 atualiza, e um brief que o Caique escreve. Um bom brief diz o que fazer e
-**como saber que ficou pronto**; isso vira o critério de aceite.
+**como saber que ficou pronto**.
 
+- `complexity`, `areas` e `criteria` são opcionais: o Tasks preenche o que
+  faltar. O que o Caique escreve prevalece.
+- Demanda com entregas independentes vira tarefas filhas (`parent`) no backlog,
+  e a mãe fica `split`.
 - Nomes de símbolos entre crases (`` `AgentView` ``) viram consultas de impacto
   no grafo.
-- `complexity` roteia o modelo: 1–2 Sonnet sem planner; 3–4 Opus planeja e
-  implementa; 5 Fable planeja.
 - Tarefa bloqueada: corrigir a causa e voltar o `status` para `backlog`. Ela
-  recomeça na mesma worktree, com o contador de rodadas zerado.
-- `tasks/lessons.md` vai para o dev em toda tarefa.
+  recomeça na mesma worktree, com sessões novas e o contador de rodadas zerado.
+- `tasks/lessons.md` vai para os especialistas em toda tarefa.
+
+## Controles
+
+- O **Tech-lead** é o checkpoint entre fases: pausado, a tarefa para na
+  próxima fase; desligado, ela bloqueia.
+- Antes de dar trabalho a um especialista, o código lê o controle **dele**:
+  pausado → a tarefa pausa e o próximo `run` retoma nele, sem refazer as
+  outras áreas; desligado → a tarefa bloqueia com "Front-end desligado".
+- Desligar um agente no meio de um run aborta esse run em até 15 s.
+- Tasks e Documentation são só observação; quem os para é o Tech-lead.
+- Hub fora do ar não para nada, porque o controle falha aberto.
 
 ## Segurança
 
 - **Isolamento:** worktree por tarefa. A equipe nunca toca a branch base, nunca
   faz merge e só faz push com `--push`.
 - **Uma decisão só por chamada de ferramenta** (`judgeTool` em
-  `src/agents/permissions.ts`). Nenhuma ferramenta é pré-aprovada; tudo que o
-  modo padrão do SDK não libera sozinho passa por ela, com o papel de quem pede:
-  - planner e reviewer só leem;
-  - o supervisor não usa ferramenta;
-  - só o dev edita, usa Bash e aciona o subagente `explorer`;
+  `src/agents/permissions.ts`), com o perfil de quem pede:
+  - Tech-lead e Tasks só leem;
+  - especialistas editam só a sua área e os compartilhados, usam Bash e o
+    `explorer`;
+  - Documentation edita só os docs do projeto (`docs` no config: README,
+    `docs/`, `*.md` da raiz) e usa Bash para commitar;
   - PowerShell (que no Windows contornaria a política de Bash), web e
     ferramentas desconhecidas são negadas;
   - a exceção é a ferramenta de resposta estruturada do SDK.
@@ -82,8 +140,9 @@ atualiza, e um brief que o Caique escreve. Um bom brief diz o que fazer e
   - Read, Edit, Write, Grep e Glob têm o caminho checado;
   - no Bash, caminho absoluto, `~`, `../` e expansão de variável (`$VAR`,
     `%VAR%`) são recusados.
-  - Um `cat` permitido não lê o histórico do PowerShell, o `~/.ssh` nem o
-    token do hub.
+  - Um `cat` permitido não lê o histórico do PowerShell, o `~/.ssh` nem os
+    tokens do hub.
+  - A task doc no ai-workspace é gravada pelo **código**, não pelo agente.
 - **Bash:**
   - a denylist vale sobre o comando inteiro;
   - cada trecho de `&&`, `|` e `;` precisa estar na allowlist;
@@ -97,19 +156,16 @@ atualiza, e um brief que o Caique escreve. Um bom brief diz o que fazer e
 - **Orçamento:** teto por tarefa e por dia (`team.config.ts`). Cada agente
   recebe no máximo o que sobra (`maxBudgetUsd`). Numa sessão retomada, conta só
   o gasto novo, porque o SDK reporta o custo acumulado da sessão.
-- **Hub:**
-  - `off` aborta o agente em até 15 s e marca a tarefa como bloqueada;
-  - `paused` para entre fases;
-  - hub fora do ar não para nada, porque o controle falha aberto.
 
 ## Desenvolvimento
 
 ```bash
-pnpm test        # vitest: regras, infra, e run-task de ponta a ponta com runner falso e git real
+pnpm test        # vitest: regras, áreas, infra, e run-task de ponta a ponta com runner falso e git real
 pnpm typecheck
 pnpm lint
 ```
 
 O SDK fica atrás de `AgentRunner` (`src/agents/runner.ts`). Os testes de
-`run-task` usam um runner roteirizado que edita e commita de verdade numa
-worktree temporária, sem gastar API.
+`run-task` usam um runner roteirizado por papel e propósito, que edita e
+commita de verdade numa worktree temporária, e um hub falso por agente, sem
+gastar API.

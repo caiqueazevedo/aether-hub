@@ -1,8 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Finding } from '../pipeline/reviewer.ts';
-import type { VerifyResult } from '../pipeline/verifier.ts';
+import type { Area } from '../pipeline/areas.ts';
+import type { DocRecord } from '../pipeline/document.ts';
 import type { Plan } from '../pipeline/planner.ts';
+import type { AreaFinding } from '../pipeline/reviewer.ts';
+import type { VerifyResult } from '../pipeline/verifier.ts';
 import { assertTransition, type Phase } from './state-machine.ts';
 
 export interface Transition {
@@ -38,11 +40,21 @@ export interface TaskState {
   worktree: string | null;
   branch: string | null;
   context: string | null;
+  /** Resolved by the Tasks sub-agent unless the Caique set them. */
+  complexity: number | null;
+  areas: Area[];
+  criteria: string[];
   plan: Plan | null;
-  /** Dev session, resumed on every fix; `costUsd` is the SDK's cumulative figure for it. */
-  devSession: { id: string; costUsd: number } | null;
+  /** The order the specialists work in, and which of them already finished implementing. */
+  order: Area[];
+  implemented: Area[];
+  /** Each specialist's session, resumed on its fixes; `costUsd` is the SDK's cumulative figure for it. */
+  sessions: Partial<Record<Area, { id: string; costUsd: number }>>;
   lastVerify: VerifyResult | null;
-  lastFindings: Finding[];
+  lastFindings: AreaFinding[];
+  /** Specialists that must fix something in the next round, decided by code. */
+  pendingFix: Area[];
+  docs: DocRecord | null;
   reviewSummary: string | null;
   /** What the supervisor asked for when it sent the task back; read by the next fix round. */
   supervisorNote: string | null;
@@ -61,10 +73,17 @@ export function freshState(taskId: string): TaskState {
     worktree: null,
     branch: null,
     context: null,
+    complexity: null,
+    areas: [],
+    criteria: [],
     plan: null,
-    devSession: null,
+    order: [],
+    implemented: [],
+    sessions: {},
     lastVerify: null,
     lastFindings: [],
+    pendingFix: [],
+    docs: null,
     reviewSummary: null,
     supervisorNote: null,
     snapshots: [],
@@ -84,7 +103,8 @@ export class StateStore {
 
   load(taskId: string): TaskState {
     const f = this.file(taskId);
-    return existsSync(f) ? (JSON.parse(readFileSync(f, 'utf8')) as TaskState) : freshState(taskId);
+    // Defaults first: a state file written by an older version still loads.
+    return existsSync(f) ? { ...freshState(taskId), ...(JSON.parse(readFileSync(f, 'utf8')) as Partial<TaskState>) } : freshState(taskId);
   }
 
   save(state: TaskState): void {

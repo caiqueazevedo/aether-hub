@@ -2,18 +2,29 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
+import { AREAS } from '../pipeline/areas.ts';
 
 // The backlog is plain markdown files: frontmatter the orchestrator reads and
 // updates, and a brief the Caique writes. Editable by hand, reviewable in git.
 
-export const TaskStatus = z.enum(['backlog', 'in_progress', 'done', 'blocked']);
+/** `split`: the Tasks sub-agent broke it into child tasks; the children carry the work. */
+export const TaskStatus = z.enum(['backlog', 'in_progress', 'done', 'blocked', 'split']);
 
 export const TaskMeta = z.object({
   id: z.string().regex(/^T-\d{3,}$/),
   title: z.string().min(3),
   project: z.string().min(1),
-  /** 1–2 Sonnet implements without a planner; 3–4 Opus plans; 5 Fable plans. */
-  complexity: z.number().int().min(1).max(5).default(3),
+  /**
+   * 1–2: the specialist runs on Sonnet and no plan is made (single area);
+   * 3+: Opus, and the Tech-lead plans. Null lets the Tasks sub-agent decide.
+   */
+  complexity: z.number().int().min(1).max(5).nullable().default(null),
+  /** Filled by the Tasks sub-agent: which specialists the task needs. */
+  areas: z.array(z.enum(AREAS)).default([]),
+  /** Filled by the Tasks sub-agent when the brief did not say how to know it is done. */
+  criteria: z.array(z.string()).default([]),
+  /** Set on tasks the Tasks sub-agent split off a larger demand. */
+  parent: z.string().nullable().default(null),
   /** Lower runs first. */
   priority: z.number().int().min(1).max(5).default(3),
   status: TaskStatus.default('backlog'),

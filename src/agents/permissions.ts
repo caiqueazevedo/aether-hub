@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve } from 'node:path';
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
-import type { Role } from './runner.ts';
+import { matchesAny, toRepoPath } from '../pipeline/areas.ts';
 
 export type BashVerdict = { allow: true } | { allow: false; reason: string; kind: 'deny' | 'ask' };
 
@@ -63,17 +63,32 @@ export function judgeBash(command: string, policy: BashPolicy): BashVerdict {
 const READ_TOOLS = ['Read', 'Grep', 'Glob', 'LS'];
 const WRITE_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 const FILE_TOOLS = new Set([...READ_TOOLS, ...WRITE_TOOLS]);
+const WRITES = new Set(WRITE_TOOLS);
 
 /**
- * What each role may use at all. Everything not listed is refused, including
- * the PowerShell tool Claude Code offers on Windows (it would bypass the Bash
- * policy), web access, and tools this code does not know about.
+ * What one run may do: which tools at all, and which paths it may write.
+ * Everything not listed is refused, including the PowerShell tool Claude Code
+ * offers on Windows (it would bypass the Bash policy), web access, and tools
+ * this code does not know about.
  */
-export const ROLE_TOOLS: Record<Role, ReadonlySet<string>> = {
-  planner: new Set(READ_TOOLS),
-  reviewer: new Set(READ_TOOLS),
-  supervisor: new Set(),
-  dev: new Set([...READ_TOOLS, ...WRITE_TOOLS, 'Bash', 'Agent', 'Task', 'TodoWrite']),
+export interface Profile {
+  name: string;
+  tools: ReadonlySet<string>;
+  /** Repo-relative globs a write must match; empty for read-only profiles. */
+  writable: string[];
+}
+
+export const PROFILES = {
+  /** Tasks, Tech-lead and every review: look, never touch. */
+  readOnly: (name: string): Profile => ({ name, tools: new Set(READ_TOOLS), writable: [] }),
+  /** A specialist implementing or fixing: its area and the shared paths. */
+  specialist: (name: string, writable: string[]): Profile => ({
+    name,
+    tools: new Set([...READ_TOOLS, ...WRITE_TOOLS, 'Bash', 'Agent', 'Task', 'TodoWrite']),
+    writable,
+  }),
+  /** Documentation: docs files only, and Bash to commit them. */
+  documentation: (writable: string[]): Profile => ({ name: 'documentation', tools: new Set([...READ_TOOLS, ...WRITE_TOOLS, 'Bash']), writable }),
 };
 
 /** The SDK's own end-turn tool behind `outputFormat`; refusing it would break every structured answer. */
@@ -103,7 +118,7 @@ export function toolPaths(tool: string, input: Record<string, unknown>): string[
 export type ToolVerdict = { allow: true } | { allow: false; kind: 'deny' | 'ask'; reason: string };
 
 export interface ToolRequest {
-  role: Role;
+  profile: Profile;
   root: string;
   tool: string;
   input: Record<string, unknown>;
@@ -114,7 +129,7 @@ export interface ToolRequest {
 /** The single decision point for every tool call the SDK asks about. */
 export function judgeTool(req: ToolRequest, policy: BashPolicy): ToolVerdict {
   if (ALWAYS_ALLOWED.has(req.tool)) return { allow: true };
-  if (!ROLE_TOOLS[req.role].has(req.tool)) return { allow: false, kind: 'deny', reason: `${req.tool} nao faz parte do papel ${req.role}` };
+  if (!req.profile.tools.has(req.tool)) return { allow: false, kind: 'deny', reason: `${req.tool} nao faz parte do papel ${req.profile.name}` };
   if (req.blockedPath && !insideRoot(req.blockedPath, req.root)) {
     return { allow: false, kind: 'deny', reason: `acesso fora da worktree: ${req.blockedPath}` };
   }
@@ -123,6 +138,12 @@ export function judgeTool(req: ToolRequest, policy: BashPolicy): ToolVerdict {
     for (const p of toolPaths(req.tool, req.input)) {
       if (!insideRoot(p, req.root)) return { allow: false, kind: 'deny', reason: `caminho fora da worktree: ${p}` };
       if (/(^|[\\/])\.env/.test(p)) return { allow: false, kind: 'deny', reason: 'arquivos .env sao proibidos' };
+      if (WRITES.has(req.tool)) {
+        const repoPath = toRepoPath(p, req.root);
+        if (!matchesAny(repoPath, req.profile.writable)) {
+          return { allow: false, kind: 'deny', reason: `fora da area ${req.profile.name}: ${repoPath}; diga no resumo final qual arquivo precisa mudar e por que` };
+        }
+      }
     }
   }
   return { allow: true };
@@ -132,9 +153,9 @@ export interface PermissionLog {
   (entry: { tool: string; input: Record<string, unknown>; verdict: ToolVerdict }): void;
 }
 
-export function makeCanUseTool(opts: { role: Role; root: string; policy: BashPolicy; log: PermissionLog }): CanUseTool {
+export function makeCanUseTool(opts: { profile: Profile; root: string; policy: BashPolicy; log: PermissionLog }): CanUseTool {
   return async (tool, input, options) => {
-    const verdict = judgeTool({ role: opts.role, root: opts.root, tool, input, blockedPath: options.blockedPath }, opts.policy);
+    const verdict = judgeTool({ profile: opts.profile, root: opts.root, tool, input, blockedPath: options.blockedPath }, opts.policy);
     opts.log({ tool, input, verdict });
     return verdict.allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: `Negado: ${verdict.reason}` };
   };

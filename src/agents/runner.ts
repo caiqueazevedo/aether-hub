@@ -1,10 +1,15 @@
 import { query, type AgentDefinition, type CanUseTool, type EffortLevel } from '@anthropic-ai/claude-agent-sdk';
 import type { StreamMessage } from './stream-to-events.ts';
 
-export type Role = 'planner' | 'dev' | 'reviewer' | 'supervisor';
+import type { Area } from '../pipeline/areas.ts';
+
+/** The Aetherius team: the Tech-lead, one specialist per area, and two sub-agents. */
+export type Role = 'tech-lead' | Area | 'tasks' | 'documentation';
 
 export interface AgentRequest {
   role: Role;
+  /** What this run is for (implement, review, plan, decide…): shown in the hub and used by tests. */
+  purpose: string;
   model: string;
   effort: EffortLevel;
   /** Role instructions, appended to the Claude Code preset so its tools keep their own guidance. */

@@ -8,7 +8,8 @@ import { Budget, localDay } from './infra/budget.ts';
 import { checkApi } from './infra/api-check.ts';
 import { exec } from './infra/exec.ts';
 import { slugify } from './infra/git.ts';
-import { HttpHub, NullHub, type Hub } from './infra/hub.ts';
+import { hubDirectory, NullHub, type HubDirectory } from './infra/hub.ts';
+import { teamAgents } from './agents/roles.ts';
 import { runTask } from './pipeline/run-task.ts';
 import { StateStore } from './tasks/state-store.ts';
 import { listTasks, nextTask, nextTaskId, TaskMeta, writeTask } from './tasks/task-file.ts';
@@ -20,20 +21,22 @@ const HUB_FILE = join(STATE, 'hub.json');
 
 const log = (msg: string) => console.log(`[${new Date().toLocaleTimeString('pt-BR')}] ${msg}`);
 
-function hubToken(): string | null {
-  if (process.env.AGENT_TEAM_HUB_TOKEN) return process.env.AGENT_TEAM_HUB_TOKEN;
-  if (existsSync(HUB_FILE)) return (JSON.parse(readFileSync(HUB_FILE, 'utf8')) as { token: string }).token;
-  return null;
+/**
+ * One hub token per team agent, by slug. Reads the phase-1 file too, where the
+ * single `{ token }` was the orchestrator's — now the Tech-lead's.
+ */
+function hubTokens(config: TeamConfig): Record<string, string> {
+  if (!existsSync(HUB_FILE)) return {};
+  const raw = JSON.parse(readFileSync(HUB_FILE, 'utf8')) as { token?: string; agents?: Record<string, string> };
+  return raw.agents ?? (raw.token ? { [config.hub.agentSlug]: raw.token } : {});
 }
 
-function makeHub(config: TeamConfig, disabled: boolean): Hub {
-  if (disabled) return new NullHub();
-  const token = hubToken();
-  if (!token) {
-    log('sem token do hub: rode `pnpm run team hub-connect` (ou use --no-hub). Seguindo sem reportar.');
-    return new NullHub();
-  }
-  return new HttpHub(config.hub.url, token, (m) => log(m));
+function makeHubs(config: TeamConfig, disabled: boolean): HubDirectory {
+  if (disabled) return () => new NullHub();
+  const tokens = hubTokens(config);
+  const missing = Object.values(teamAgents(config.hub.agentSlug)).filter((a) => !tokens[a.slug]);
+  if (missing.length) log(`sem token no hub para ${missing.map((a) => a.name).join(', ')}: rode \`pnpm run team hub-connect\`. Esses nao reportam.`);
+  return hubDirectory(config.hub.url, tokens, (m) => log(m));
 }
 
 async function cmdRun(args: string[]) {
@@ -48,11 +51,11 @@ async function cmdRun(args: string[]) {
     log(values.task ? `tarefa ${values.task} nao encontrada` : 'nada no backlog');
     return;
   }
-  log(`${task.meta.id}: ${task.meta.title} (${task.meta.project}, complexidade ${task.meta.complexity})`);
+  log(`${task.meta.id}: ${task.meta.title} (${task.meta.project}, complexidade ${task.meta.complexity ?? 'a definir pelo Tasks'})`);
   const outcome = await runTask(task, {
     config,
     runner: new SdkRunner(apiKey),
-    hub: makeHub(config, values['no-hub']),
+    hubs: makeHubs(config, values['no-hub']),
     store: new StateStore(STATE),
     budget: new Budget(STATE, config.budget),
     tasksDir: TASKS,
@@ -106,13 +109,21 @@ async function cmdDoctor() {
     const api = await checkApi(apiKey, config.models.sonnet);
     checks.push(['API aceita a chave e ha credito', api.ok, api.ok ? '' : `${api.reason} — veja Billing no Console`]);
   }
-  const token = hubToken();
-  checks.push(['token do hub', Boolean(token), 'rode `pnpm run team hub-connect`']);
-  if (token) {
-    const control = await new HttpHub(config.hub.url, token, () => {}).control();
-    const reach = await fetch(`${config.hub.url}/ingest/control`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.ok).catch(() => false);
+  const tokens = hubTokens(config);
+  const team = Object.values(teamAgents(config.hub.agentSlug));
+  const missing = team.filter((a) => !tokens[a.slug]);
+  checks.push(['tokens do hub (6 agentes)', missing.length === 0, `faltam ${missing.map((a) => a.name).join(', ')}: rode \`pnpm run team hub-connect\``]);
+  const techToken = tokens[config.hub.agentSlug];
+  if (techToken) {
+    const reach = await fetch(`${config.hub.url}/ingest/control`, { headers: { Authorization: `Bearer ${techToken}` } }).then((r) => r.ok).catch(() => false);
     checks.push([`hub em ${config.hub.url}`, reach, 'suba o hub (pnpm dev em G:/agent-hub)']);
-    checks.push([`estado do agente ${config.hub.agentSlug}`, control.desiredState === 'online', `esta ${control.desiredState}`]);
+    if (reach) {
+      const hubs = hubDirectory(config.hub.url, tokens, () => {});
+      for (const agent of team.filter((a) => a.controllable && tokens[a.slug])) {
+        const { desiredState } = await hubs(agent.slug).control();
+        checks.push([`${agent.name} ligado`, desiredState === 'online', `esta ${desiredState} no hub`]);
+      }
+    }
   }
   const tool = async (cmd: string) => (await exec(cmd, { cwd: ROOT, timeoutMs: 30_000 })).code === 0;
   checks.push(['graphify', await tool('graphify --help'), 'instale o graphify (pip)']);
@@ -125,26 +136,49 @@ async function cmdDoctor() {
   if (checks.some(([, ok]) => !ok)) process.exitCode = 1;
 }
 
-/** Registers the orchestrator as a controllable runtime agent. Needs the hub's API reachable (local dev skips Access). */
+/**
+ * Puts the six Aetherius agents in the hub. Idempotent: an agent with a token
+ * is only brought up to date (name, description, segment) — which is how the
+ * phase-1 `team` becomes the Tech-lead without losing its history — and the
+ * missing ones are registered. Needs the hub's API reachable (local dev skips Access).
+ */
 async function cmdHubConnect() {
   const config = await loadConfig(join(ROOT, 'team.config.ts'));
-  const res = await fetch(`${config.hub.url}/api/agents`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      slug: config.hub.agentSlug,
-      name: 'Equipe autônoma',
-      kind: 'runtime',
-      project: 'agent-team',
-      description: 'Orquestrador: planner, dev, reviewer e supervisor levando tarefas do backlog até um PR rascunho.',
-      segment: config.hub.segment,
-    }),
-  });
-  if (res.status === 409) throw new Error(`o agente ${config.hub.agentSlug} ja existe e o token so e mostrado uma vez; apague-o no hub ou mude hub.agentSlug`);
-  if (!res.ok) throw new Error(`registro falhou: ${res.status} ${await res.text()}`);
-  const { token } = (await res.json()) as { token: string };
-  writeFileSync(HUB_FILE, JSON.stringify({ token }));
-  log(`agente ${config.hub.agentSlug} registrado; token salvo em ${HUB_FILE} (fora do git)`);
+  const tokens = hubTokens(config);
+  const json = { 'Content-Type': 'application/json; charset=utf-8' };
+  for (const agent of Object.values(teamAgents(config.hub.agentSlug))) {
+    if (tokens[agent.slug]) {
+      const res = await fetch(`${config.hub.url}/api/agents/${agent.slug}`, {
+        method: 'PATCH',
+        headers: json,
+        body: JSON.stringify({ name: agent.name, description: agent.description, segment: config.hub.segment ?? null }),
+      });
+      if (!res.ok) throw new Error(`atualizar ${agent.name} falhou: ${res.status} ${await res.text()}`);
+      log(`${agent.name} (${agent.slug}) atualizado`);
+      continue;
+    }
+    const res = await fetch(`${config.hub.url}/api/agents`, {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({
+        slug: agent.slug,
+        name: agent.name,
+        kind: 'runtime',
+        project: 'agent-team',
+        description: agent.description,
+        segment: config.hub.segment,
+        controllable: agent.controllable,
+      }),
+    });
+    if (res.status === 409) throw new Error(`${agent.slug} ja existe no hub e o token so e mostrado uma vez; apague o agente no hub e rode de novo`);
+    if (!res.ok) throw new Error(`registrar ${agent.name} falhou: ${res.status} ${await res.text()}`);
+    tokens[agent.slug] = ((await res.json()) as { token: string }).token;
+    // Saved after each one: a failure halfway keeps the tokens already issued.
+    writeFileSync(HUB_FILE, JSON.stringify({ agents: tokens }, null, 2));
+    log(`${agent.name} (${agent.slug}) registrado`);
+  }
+  writeFileSync(HUB_FILE, JSON.stringify({ agents: tokens }, null, 2));
+  log(`tokens em ${HUB_FILE} (fora do git)`);
 }
 
 const [command, ...rest] = process.argv.slice(2);
