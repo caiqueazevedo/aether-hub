@@ -137,6 +137,7 @@ async function cmdHubConnect() {
       kind: 'runtime',
       project: 'agent-team',
       description: 'Orquestrador: planner, dev, reviewer e supervisor levando tarefas do backlog até um PR rascunho.',
+      segment: config.hub.segment,
     }),
   });
   if (res.status === 409) throw new Error(`o agente ${config.hub.agentSlug} ja existe e o token so e mostrado uma vez; apague-o no hub ou mude hub.agentSlug`);

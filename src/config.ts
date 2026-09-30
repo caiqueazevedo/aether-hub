@@ -19,6 +19,8 @@ export const TeamConfig = z.object({
     url: z.string().url(),
     /** Slug of the hub agent the orchestrator reports as. */
     agentSlug: z.string().default('team'),
+    /** Hub segment the agent is registered in (hub-connect); moving it later is done in the hub. */
+    segment: z.string().optional(),
   }),
   /** Env var holding the team's own Anthropic API key; passed to the SDK as ANTHROPIC_API_KEY. */
   apiKeyEnv: z.string().default('AGENT_TEAM_ANTHROPIC_API_KEY'),
