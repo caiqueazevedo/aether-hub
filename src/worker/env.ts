@@ -6,6 +6,8 @@ export interface Bindings {
   ENVIRONMENT: string;
   ACCESS_TEAM_DOMAIN: string;
   ACCESS_AUD: string;
+  /** Slug of the segment whose agents may read and write the backlog. */
+  TEAM_SEGMENT: string;
 }
 
 export interface AgentRow {
@@ -69,6 +71,49 @@ export interface EventRow {
   level: string;
   message: string;
   payload: string | null;
+}
+
+export interface RequestRow {
+  id: string;
+  project: string;
+  title: string;
+  brief: string;
+  priority: number;
+  status: 'new' | 'refining' | 'needs_input' | 'refined' | 'failed' | 'cancelled';
+  question: string | null;
+  failure: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface RequestMessageRow {
+  id: number;
+  request_id: string;
+  author: 'owner' | 'tasks' | 'tech-lead' | 'system';
+  kind: 'question' | 'answer' | 'note';
+  text: string;
+  at: number;
+}
+
+export interface TaskRow {
+  id: string;
+  request_id: string | null;
+  project: string;
+  title: string;
+  brief: string;
+  complexity: number | null;
+  areas: string;
+  criteria: string;
+  parent: string | null;
+  source: string | null;
+  priority: number;
+  status: 'backlog' | 'in_progress' | 'done' | 'blocked' | 'split';
+  branch: string | null;
+  pr: string | null;
+  cost_usd: number;
+  blocked_reason: string | null;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface HubEnv {

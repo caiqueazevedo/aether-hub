@@ -2,6 +2,14 @@ import { DurableObject } from 'cloudflare:workers';
 import type { FleetMessage } from '../shared/types';
 import type { Bindings } from './env';
 
+/** Header the Worker sets on the upgrade it forwards; the room never reads it from a client. */
+export const ROOM_TAG_HEADER = 'X-Room-Tag';
+
+/** The team's socket: it only hears about the backlog, not every agent event. */
+export const TEAM_TAG = 'team';
+
+const BACKLOG_KINDS: ReadonlySet<FleetMessage['kind']> = new Set(['request', 'task']);
+
 /**
  * One instance for the whole fleet: it only fans out what the Worker already
  * wrote to D1. Hibernatable sockets, so an idle dashboard costs nothing.
@@ -12,14 +20,17 @@ export class FleetRoom extends DurableObject<Bindings> {
       return new Response('Esperado WebSocket', { status: 426 });
     }
     const { 0: client, 1: server } = new WebSocketPair();
-    this.ctx.acceptWebSocket(server);
+    const tag = request.headers.get(ROOM_TAG_HEADER);
+    this.ctx.acceptWebSocket(server, tag ? [tag] : []);
     return new Response(null, { status: 101, webSocket: client });
   }
 
   broadcast(message: FleetMessage): number {
     const data = JSON.stringify(message);
+    const forTeam = BACKLOG_KINDS.has(message.kind);
     let sent = 0;
     for (const ws of this.ctx.getWebSockets()) {
+      if (!forTeam && this.ctx.getTags(ws).includes(TEAM_TAG)) continue;
       try {
         ws.send(data);
         sent++;

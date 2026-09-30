@@ -4,10 +4,13 @@ import { summarize } from '../db';
 import type { HubEnv } from '../env';
 import { pushToFleet } from '../fleet-room';
 import { IngestBody, ingest } from '../ingest';
+import { teamRoutes } from './team';
 
 export const ingestRoutes = new Hono<HubEnv>();
 
 ingestRoutes.use('*', requireAgent);
+
+ingestRoutes.route('/team', teamRoutes);
 
 /**
  * The control answer rides on every ingest response, so an agent that reports

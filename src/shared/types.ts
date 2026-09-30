@@ -102,8 +102,78 @@ export interface AgentSummary {
   asOf: number;
 }
 
-/** What the FleetRoom pushes to every open dashboard. */
+// --- Backlog ----------------------------------------------------------------
+
+/**
+ * `new`: waiting for the team. `refining`: Tasks and Tech-lead are on it.
+ * `needs_input`: they asked the owner. `refined`: it became board tasks.
+ */
+export const REQUEST_STATUSES = ['new', 'refining', 'needs_input', 'refined', 'failed', 'cancelled'] as const;
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+
+export interface BacklogRequest {
+  id: string;
+  project: string;
+  title: string;
+  brief: string;
+  priority: number;
+  status: RequestStatus;
+  question: string | null;
+  failure: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type MessageAuthor = 'owner' | 'tasks' | 'tech-lead' | 'system';
+export type MessageKind = 'question' | 'answer' | 'note';
+
+export interface RequestMessage {
+  id: number;
+  requestId: string;
+  author: MessageAuthor;
+  kind: MessageKind;
+  text: string;
+  at: number;
+}
+
+/** The team orchestrator's own task states. */
+export const TASK_STATUSES = ['backlog', 'in_progress', 'done', 'blocked', 'split'] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export interface BoardTask {
+  id: string;
+  requestId: string | null;
+  project: string;
+  title: string;
+  brief: string;
+  complexity: number | null;
+  areas: string[];
+  criteria: string[];
+  parent: string | null;
+  source: string | null;
+  priority: number;
+  status: TaskStatus;
+  branch: string | null;
+  pr: string | null;
+  costUsd: number;
+  blockedReason: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RequestDetail {
+  request: BacklogRequest;
+  messages: RequestMessage[];
+  tasks: BoardTask[];
+}
+
+/**
+ * What the FleetRoom pushes. Dashboards get every kind; the team's socket
+ * only `request` and `task`, which is all it acts on.
+ */
 export type FleetMessage =
   | { kind: 'agent'; agent: AgentSummary }
   | { kind: 'events'; agentSlug: string; run: Run; events: AgentEvent[] }
-  | { kind: 'segments'; segments: Segment[] };
+  | { kind: 'segments'; segments: Segment[] }
+  | { kind: 'request'; request: BacklogRequest; message?: RequestMessage }
+  | { kind: 'task'; task: BoardTask };

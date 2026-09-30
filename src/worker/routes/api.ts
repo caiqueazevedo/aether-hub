@@ -4,7 +4,7 @@ import { generateAgentToken, requireAccess, sha256Hex } from '../auth';
 import { agentBySlug, summarize, summarizeAll, toEvent, toRun } from '../db';
 import type { AgentRow, EventRow, HubEnv, RunRow } from '../env';
 import { resolveSegment, SegmentRef } from '../segments';
-import { fleetRoom, pushToFleet } from '../fleet-room';
+import { fleetRoom, pushToFleet, ROOM_TAG_HEADER } from '../fleet-room';
 import { dayRange, localDate, monthRange } from '../time';
 
 export const apiRoutes = new Hono<HubEnv>();
@@ -13,7 +13,10 @@ apiRoutes.use('*', requireAccess);
 
 apiRoutes.get('/ws', async (c) => {
   if (c.req.header('Upgrade') !== 'websocket') return c.json({ error: 'Esperado WebSocket' }, 426);
-  return fleetRoom(c.env).fetch(c.req.raw);
+  // A client cannot pick its own room tag: the dashboard's socket is always untagged.
+  const upgrade = new Request(c.req.raw);
+  upgrade.headers.delete(ROOM_TAG_HEADER);
+  return fleetRoom(c.env).fetch(upgrade);
 });
 
 apiRoutes.get('/agents', async (c) => {

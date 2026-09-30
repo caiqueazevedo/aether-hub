@@ -25,7 +25,9 @@
     // Empty in dev: the Access check is skipped only when ENVIRONMENT is "dev".
     "ENVIRONMENT": "production",
     "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": ""
+    "ACCESS_AUD": "",
+    // Agents of this segment (the autonomous team) read and write the backlog.
+    "TEAM_SEGMENT": "aetherius"
   },
   "observability": { "enabled": true }
 }
