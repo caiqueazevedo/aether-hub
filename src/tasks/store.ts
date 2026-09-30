@@ -69,6 +69,9 @@ export interface BoardTask {
   pr: string | null;
   costUsd: number;
   blockedReason: string | null;
+  /** Absent on a hub before migration 0006. */
+  design?: string[];
+  designViewports?: string[];
 }
 
 export function fromBoard(t: BoardTask): Task {
@@ -89,6 +92,8 @@ export function fromBoard(t: BoardTask): Task {
       pr: t.pr,
       cost_usd: t.costUsd,
       blocked_reason: t.blockedReason,
+      design: t.design ?? [],
+      design_viewports: t.designViewports ?? [],
     }),
     brief: t.brief,
   };
@@ -104,6 +109,8 @@ const PATCH_KEYS: Partial<Record<keyof TaskMeta, string>> = {
   pr: 'pr',
   cost_usd: 'costUsd',
   blocked_reason: 'blockedReason',
+  design: 'design',
+  design_viewports: 'designViewports',
 };
 
 export function toBoardPatch(patch: Partial<TaskMeta>): Record<string, unknown> {
@@ -144,6 +151,8 @@ export class HubTaskStore implements TaskStore {
       pr: m.pr ?? null,
       costUsd: m.cost_usd ?? 0,
       blockedReason: m.blocked_reason ?? null,
+      design: m.design ?? [],
+      designViewports: m.design_viewports ?? [],
     });
     return fromBoard(created);
   }

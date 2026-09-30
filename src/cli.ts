@@ -67,6 +67,38 @@ function apiKeyOf(config: TeamConfig): string {
 
 const sdkRunner = (config: TeamConfig) => new SdkRunner(apiKeyOf(config), SANDBOX);
 
+/**
+ * What a task run needs, the same for `run` and `watch`: the sandbox for the
+ * commands that run the agents' code, and the design kit — which downloads
+ * what the owner uploaded with a request when there is a hub.
+ */
+function runDeps(config: TeamConfig, opts: { noHub: boolean; push: boolean }): { deps: RunDeps; team: TeamHub | null } {
+  const team = opts.noHub ? null : teamHub(config);
+  const deps: RunDeps = {
+    config,
+    runner: sdkRunner(config),
+    hubs: makeHubs(config, opts.noHub),
+    store: new StateStore(STATE),
+    budget: new Budget(STATE, config.budget),
+    tasks: team ? new HubTaskStore(team) : new FileTaskStore(TASKS),
+    tasksDir: TASKS,
+    push: opts.push,
+    log,
+    commandEnv: sandboxEnv(SANDBOX),
+    design: designKit({
+      env: sandboxEnv(SANDBOX),
+      figmaToken: process.env[config.figma.tokenEnv] ?? null,
+      figmaTokenEnv: config.figma.tokenEnv,
+      cacheDir: join(STATE, 'design-cache'),
+      evidenceDir: join(STATE, 'visual'),
+      browser: config.visual.browser,
+      maxMismatch: config.visual.maxMismatch,
+      resolve: team ? (ref) => team.downloadDesign(ref, join(STATE, 'design-uploads')) : undefined,
+    }),
+  };
+  return { deps, team };
+}
+
 async function cmdRun(args: string[]) {
   const { values } = parseArgs({
     args,
@@ -78,27 +110,7 @@ async function cmdRun(args: string[]) {
     },
   });
   const config = await loadConfig(join(ROOT, 'team.config.ts'));
-  const deps: RunDeps = {
-    config,
-    runner: sdkRunner(config),
-    hubs: makeHubs(config, values['no-hub']),
-    store: new StateStore(STATE),
-    budget: new Budget(STATE, config.budget),
-    tasks: makeTasks(config, values['no-hub']),
-    tasksDir: TASKS,
-    push: values.push,
-    log,
-    commandEnv: sandboxEnv(SANDBOX),
-    design: designKit({
-      env: sandboxEnv(SANDBOX),
-      figmaToken: process.env[config.figma.tokenEnv] ?? null,
-      figmaTokenEnv: config.figma.tokenEnv,
-      cacheDir: join(STATE, 'design-cache'),
-      evidenceDir: join(STATE, 'visual'),
-      browser: config.visual.browser,
-      maxMismatch: config.visual.maxMismatch,
-    }),
-  };
+  const { deps } = runDeps(config, { noHub: values['no-hub'], push: values.push });
 
   if (values.all) {
     const { ran, stopped } = await runQueue(deps);
@@ -129,12 +141,10 @@ async function cmdRun(args: string[]) {
 async function cmdWatch(args: string[]) {
   const { values } = parseArgs({ args, options: { push: { type: 'boolean', default: false } } });
   const config = await loadConfig(join(ROOT, 'team.config.ts'));
-  const team = teamHub(config);
-  const runner = sdkRunner(config);
-  const hubs = makeHubs(config, false);
-  const budget = new Budget(STATE, config.budget);
-  const tasks = new HubTaskStore(team);
-  const deps: RunDeps = { config, runner, hubs, store: new StateStore(STATE), budget, tasks, tasksDir: TASKS, push: values.push, log };
+  // The same run dependencies as `run`: a watched task gets the sandbox and the design kit too.
+  const { deps, team: hub } = runDeps(config, { noHub: false, push: values.push });
+  const team = hub!;
+  const { runner, hubs, budget, tasks } = deps;
 
   const stop = new AbortController();
   process.on('SIGINT', () => {

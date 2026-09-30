@@ -2,6 +2,8 @@
 // hub being down must never stop a task that is already paying for tokens.
 // The backlog (TeamHub, at the end) is the exception: it is state, so it throws.
 
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { BoardTask } from '../tasks/store.ts';
 
 export type EventType = 'stage' | 'tool_call' | 'tool_result' | 'model_call' | 'message' | 'log' | 'error' | 'state';
@@ -128,6 +130,9 @@ export interface BacklogRequest {
   status: RequestStatus;
   question: string | null;
   failure: string | null;
+  /** What the owner attached for the front-end (links, local paths, `hub:` uploads); absent on an older hub. */
+  design?: string[];
+  designViewports?: string[];
   createdAt: number;
   updatedAt: number;
 }
@@ -155,6 +160,9 @@ export interface RefinedTask {
   areas: string[];
   criteria: string[];
   priority: number;
+  /** The part of the request's design this task implements. */
+  design: string[];
+  designViewports: string[];
 }
 
 /** What the hub pushes to the team's socket. */
@@ -178,6 +186,12 @@ export interface TeamHub {
   tasks(): Promise<BoardTask[]>;
   createTask(task: Record<string, unknown>): Promise<BoardTask>;
   patchTask(id: string, patch: Record<string, unknown>): Promise<BoardTask>;
+  /**
+   * Brings an uploaded design (`hub:uploads/<id>/<file>`, or `hub:uploads/<id>/`
+   * for a folder) under `dir` and returns its local path. Uploads never change,
+   * so one already there is not fetched again.
+   */
+  downloadDesign(ref: string, dir: string): Promise<string>;
   /** Keeps a socket open, reconnecting; `onOpen` runs on every (re)connect, when missed pushes must be re-read. */
   subscribe(handlers: { onSignal(signal: TeamSignal): void; onOpen(): void; onClose?(): void }): () => void;
 }
@@ -245,6 +259,41 @@ export class HttpTeamHub implements TeamHub {
 
   async patchTask(id: string, patch: Record<string, unknown>) {
     return (await this.call<{ task: BoardTask }>('PATCH', `/tasks/${id}`, patch)).data.task;
+  }
+
+  async downloadDesign(ref: string, dir: string): Promise<string> {
+    const key = /^hub:(uploads\/[a-f0-9-]{36}\/.*)$/.exec(ref)?.[1];
+    if (!key) throw new Error(`referencia de design invalida: ${ref}`);
+    const upload = key.split('/')[1];
+    const root = join(dir, upload);
+    const local = (fileKey: string) => {
+      const rel = fileKey.slice(`uploads/${upload}/`.length);
+      // Keys come from the hub; still, nothing lands outside this upload's folder.
+      if (!rel || rel.split('/').some((p) => !p || p === '..')) throw new Error(`caminho de design invalido no hub: ${fileKey}`);
+      return join(root, ...rel.split('/'));
+    };
+    const fetchFile = async (fileKey: string, dest: string) => {
+      const res = await fetch(`${this.url}/ingest/team/designs/${fileKey.split('/').map(encodeURIComponent).join('/')}`, {
+        headers: { Authorization: `Bearer ${this.token}` },
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (!res.ok) throw new Error(`download do design ${fileKey} falhou: ${res.status}`);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
+    };
+
+    if (!key.endsWith('/')) {
+      const dest = local(key);
+      if (!existsSync(dest)) await fetchFile(key, dest);
+      return dest;
+    }
+    if (existsSync(root) && readdirSync(root).length) return root;
+    const { files } = (await this.call<{ files: { key: string }[] }>('GET', `/designs?prefix=${encodeURIComponent(key)}`)).data;
+    if (!files.length) throw new Error(`o envio de design ${ref} esta vazio no hub`);
+    // Every destination is checked before the first byte is written.
+    const targets = files.map((f) => ({ key: f.key, dest: local(f.key) }));
+    for (const t of targets) await fetchFile(t.key, t.dest);
+    return root;
   }
 
   subscribe(handlers: Parameters<TeamHub['subscribe']>[0]): () => void {

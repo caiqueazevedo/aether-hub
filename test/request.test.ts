@@ -125,6 +125,9 @@ class MemoryTeamHub implements TeamHub {
   subscribe() {
     return () => {};
   }
+  async downloadDesign(ref: string, dir: string) {
+    return join(dir, ref.replace(/[:/]/g, '_'));
+  }
   said(id: string) {
     return this.messages.filter((m) => m.requestId === id).map((m) => `${m.author}/${m.kind}: ${m.text}`);
   }
@@ -156,7 +159,9 @@ class ScriptedRunner implements AgentRunner {
   }
 }
 
-const clear = (tasks = [{ title: 'Mostrar custo de hoje', brief: 'no cabeçalho', areas: ['front-end'], complexity: 2, acceptance_criteria: ['teste cobre'] }]) => ({
+const clear = (
+  tasks: Record<string, unknown>[] = [{ title: 'Mostrar custo de hoje', brief: 'no cabeçalho', areas: ['front-end'], complexity: 2, acceptance_criteria: ['teste cobre'] }],
+) => ({
   structured: { ready: true, questions: [], tasks },
 });
 const asks = (...questions: string[]) => ({ structured: { ready: false, questions, tasks: [] } });
@@ -344,9 +349,9 @@ describe('judging the tasks', () => {
   it('keeps the request priority, drops duplicates by title and lists what is missing', () => {
     const judged = judgeTasks(
       [
-        { title: 'Nova', brief: 'b', areas: ['front-end'], complexity: 2, acceptance_criteria: ['ok'] },
-        { title: 'Velha', brief: 'b', areas: ['back-end'], complexity: 2, acceptance_criteria: ['ok'] },
-        { title: 'Sem área', brief: 'b', areas: [], complexity: 1, acceptance_criteria: ['ok'] },
+        { title: 'Nova', brief: 'b', areas: ['front-end'], complexity: 2, acceptance_criteria: ['ok'], design: [] },
+        { title: 'Velha', brief: 'b', areas: ['back-end'], complexity: 2, acceptance_criteria: ['ok'], design: [] },
+        { title: 'Sem área', brief: 'b', areas: [], complexity: 1, acceptance_criteria: ['ok'], design: [] },
       ],
       [{ id: 'T-004', title: 'velha' }],
       1,
@@ -357,5 +362,50 @@ describe('judging the tasks', () => {
     ]);
     expect(judged.duplicates).toEqual([{ title: 'Velha', id: 'T-004' }]);
     expect(judged.problems).toEqual(['"Sem área" has no area: say which specialist changes files for it.']);
+  });
+
+  describe('with the design the owner attached', () => {
+    const figma = 'https://www.figma.com/design/AbC/Hub?node-id=1-2';
+    const zip = 'hub:uploads/0f0f0f0f-0000-4000-8000-000000000000/home.zip';
+    const design = { refs: [figma, zip], viewports: ['1440x900'] };
+    const item = (title: string, areas: string[], refs: string[] = []) => ({ title, brief: 'b', areas, complexity: 3, acceptance_criteria: ['ok'], design: refs });
+
+    it('keeps what the model placed, and gives the task the widths and the Front-end', () => {
+      const judged = judgeTasks([item('Rota', ['back-end']), item('Tela', ['back-end'], [figma, zip])], [], 2, design);
+      expect(judged.problems).toEqual([]);
+      expect(judged.accepted.map((t) => [t.title, t.areas, t.design, t.designViewports])).toEqual([
+        ['Rota', ['back-end'], [], []],
+        ['Tela', ['back-end', 'front-end'], [figma, zip], ['1440x900']],
+      ]);
+    });
+
+    it('refuses a reference the request does not have', () => {
+      const judged = judgeTasks([item('Tela', ['front-end'], [figma, 'https://www.figma.com/design/Outro/X?node-id=9-9'])], [], 2, design);
+      expect(judged.problems).toEqual([expect.stringContaining('not in the request: https://www.figma.com/design/Outro/X?node-id=9-9')]);
+      expect(judged.accepted[0].design).toEqual([figma, zip]); // the made-up one out, the missing one placed
+    });
+
+    it('places what the model left out when one task is the obvious owner, and asks when none is', () => {
+      const one = judgeTasks([item('Rota', ['back-end']), item('Tela', ['front-end'])], [], 2, design);
+      expect(one.accepted.find((t) => t.title === 'Tela')!.design).toEqual([figma, zip]);
+
+      const two = judgeTasks([item('Tela A', ['front-end']), item('Tela B', ['front-end'])], [], 2, design);
+      expect(two.problems).toEqual([expect.stringContaining('not placed')]);
+    });
+  });
+});
+
+describe('a request with a design', () => {
+  it('shows the design to the Tasks sub-agent and puts it on the board with the task that implements it', async () => {
+    const figma = 'https://www.figma.com/design/AbC/Hub?node-id=1-2';
+    const runner = new ScriptedRunner({
+      tasks: [clear([{ title: 'Nova home', brief: 'tela', areas: ['front-end'], complexity: 3, acceptance_criteria: ['igual ao design'], design: [figma] }])],
+    });
+    const { team, deps } = setup(runner);
+    const req = team.add({ design: [figma], designViewports: ['1440x900'] });
+    expect(await refineRequest(req, deps)).toEqual({ kind: 'refined', tasks: ['T-001'] });
+    expect(runner.calls[0].prompt).toContain(`## Design the owner attached`);
+    expect(runner.calls[0].prompt).toContain(`- ${figma}`);
+    expect(team.board[0]).toMatchObject({ design: [figma], designViewports: ['1440x900'], areas: ['front-end'] });
   });
 });

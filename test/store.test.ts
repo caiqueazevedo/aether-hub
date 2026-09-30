@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -37,6 +37,16 @@ describe('the hub board as a task store', () => {
 
   it('sends only the fields the hub may change, under its names', () => {
     expect(toBoardPatch({ status: 'blocked', blocked_reason: 'x', cost_usd: 1.2, title: 'ignorado' })).toEqual({ status: 'blocked', blockedReason: 'x', costUsd: 1.2 });
+    expect(toBoardPatch({ design: ['G:/d/home.zip'], design_viewports: ['1440x900'] })).toEqual({ design: ['G:/d/home.zip'], designViewports: ['1440x900'] });
+  });
+
+  it('carries the design both ways, and reads a hub without it as no design', async () => {
+    const design = ['hub:uploads/0f0f0f0f-0000-4000-8000-000000000000/home.zip'];
+    expect(fromBoard(board({ design, designViewports: ['1440x900'] })).meta).toMatchObject({ design, design_viewports: ['1440x900'] });
+    expect(fromBoard(board()).meta).toMatchObject({ design: [], design_viewports: [] });
+    const createTask = vi.fn(async (t: Record<string, unknown>) => board({ ...(t as Partial<BoardTask>), id: 'T-011' }));
+    await new HubTaskStore({ createTask } as never).create({ title: 'Tela', project: 'agent-hub', brief: 'b', design, design_viewports: ['1440x900'] });
+    expect(createTask.mock.calls[0][0]).toMatchObject({ design, designViewports: ['1440x900'] });
   });
 
   it('patches through the hub and returns what it answered', async () => {
@@ -79,6 +89,41 @@ describe('the team hub client', () => {
     expect(await hub().claim('P-001')).toBeNull();
     reply(409, { error: 'Pedido cancelled' });
     await expect(hub().say('P-001', { author: 'tasks', kind: 'note', text: 'x' })).rejects.toBeInstanceOf(RequestClosed);
+  });
+
+  describe('downloading an uploaded design', () => {
+    const id = '0f0f0f0f-0000-4000-8000-000000000000';
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'team-dl-'));
+    });
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+    it('brings a file once: uploads never change', async () => {
+      fetchMock.mockResolvedValueOnce(new Response('PK-zip'));
+      const path = await hub().downloadDesign(`hub:uploads/${id}/home.zip`, dir);
+      expect(path).toBe(join(dir, id, 'home.zip'));
+      expect(readFileSync(path, 'utf8')).toBe('PK-zip');
+      expect(fetchMock.mock.calls[0][0]).toBe(`http://hub.test/ingest/team/designs/uploads/${id}/home.zip`);
+      expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer ah_tok');
+      await hub().downloadDesign(`hub:uploads/${id}/home.zip`, dir);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('brings a folder file by file, keeping its paths', async () => {
+      reply(200, { files: [{ key: `uploads/${id}/index.html` }, { key: `uploads/${id}/css/a.css` }] });
+      fetchMock.mockResolvedValueOnce(new Response('<html>')).mockResolvedValueOnce(new Response('a{}'));
+      const path = await hub().downloadDesign(`hub:uploads/${id}/`, dir);
+      expect(path).toBe(join(dir, id));
+      expect(readFileSync(join(path, 'css', 'a.css'), 'utf8')).toBe('a{}');
+      expect(fetchMock.mock.calls[0][0]).toBe(`http://hub.test/ingest/team/designs?prefix=${encodeURIComponent(`uploads/${id}/`)}`);
+    });
+
+    it('writes nothing outside the upload, and refuses what is not an upload', async () => {
+      reply(200, { files: [{ key: `uploads/${id}/../../evil.js` }] });
+      await expect(hub().downloadDesign(`hub:uploads/${id}/`, dir)).rejects.toThrow('caminho de design invalido');
+      await expect(hub().downloadDesign('hub:secrets/x', dir)).rejects.toThrow('referencia de design invalida');
+    });
   });
 });
 

@@ -92,6 +92,14 @@ Uma tarefa pode trazer o design que o Front-end implementa fielmente (campo
   chamada: assento View ou Collab tem 20 por mês.
 - **O link de handoff do Claude Design ainda não é aceito:** o formato não é
   documentado. Use o *Export*.
+- **Pedido do hub:** o formulário de `/backlog` aceita link, caminho no PC,
+  arquivos (`.zip`, `.html`, imagens) e uma pasta do sistema.
+  - Quando o Tasks detalha o pedido, entrega cada referência à tarefa que a
+    implementa, e o código confere: nada inventado, nada perdido. Com uma
+    tarefa só de Front-end, o que ele deixou de fora vai para ela.
+  - O que foi enviado ao hub (`hub:uploads/…`) é baixado para
+    `state/design-uploads/`, uma vez só, e daí segue como qualquer design
+    local.
 
 **Como funciona:**
 1. `designing` monta `.design/` na worktree. Um `.gitignore` de `*` dentro dela

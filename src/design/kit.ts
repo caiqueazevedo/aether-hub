@@ -45,6 +45,8 @@ export interface KitOptions {
   browser: string;
   maxMismatch: Record<DesignSource, number>;
   fetch?: typeof fetch;
+  /** Turns a `hub:` reference (a file the owner uploaded) into a local path; without a hub there are none. */
+  resolve?: (ref: string) => Promise<string>;
 }
 
 function keepEvidence(worktree: string, result: VisualResult, bundle: DesignBundle, dir: string): void {
@@ -56,7 +58,15 @@ function keepEvidence(worktree: string, result: VisualResult, bundle: DesignBund
 
 export function designKit(opts: KitOptions): DesignKit {
   return {
-    async prepare({ refs, viewports, worktree }) {
+    async prepare({ refs: given, viewports, worktree }) {
+      // An uploaded design is fetched first; from then on it is a local .zip, .html or folder like any other.
+      const refs = await Promise.all(
+        given.map((ref) => {
+          if (!ref.startsWith('hub:')) return ref;
+          if (!opts.resolve) throw new Error(`o design ${ref} foi enviado ao hub, e esta execucao nao tem hub`);
+          return opts.resolve(ref);
+        }),
+      );
       const sources = [...new Set(refs.map(sourceOf))];
       if (sources.length > 1) throw new Error('um design por tarefa: nao misture Figma, Claude Design e pasta de imagens');
       if (sources[0] === 'figma') {

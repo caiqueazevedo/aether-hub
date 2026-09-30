@@ -217,6 +217,29 @@ describe('Figma', () => {
   });
 });
 
+describe('a design the owner uploaded to the hub', () => {
+  const ref = 'hub:uploads/0f0f0f0f-0000-4000-8000-000000000000/';
+  const kit = (resolve?: (ref: string) => Promise<string>) =>
+    designKit({ env: process.env, figmaToken: null, figmaTokenEnv: 'X', cacheDir: dir, evidenceDir: dir, browser: 'msedge', maxMismatch: { figma: 0.02, 'claude-design': 0.005, images: 0.02 }, resolve });
+
+  it('is fetched first, then read like any local design', async () => {
+    const src = join(dir, 'baixado');
+    mkdirSync(src);
+    writeFileSync(join(src, 'desktop.png'), PNG.sync.write(png(40, 30, [1, 2, 3])));
+    const asked: string[] = [];
+    const bundle = await kit(async (r) => {
+      asked.push(r);
+      return src;
+    }).prepare({ refs: [ref], viewports: [], worktree: join(dir, 'wt') });
+    expect(asked).toEqual([ref]);
+    expect(bundle).toMatchObject({ source: 'images', frames: [{ name: 'desktop', width: 40, height: 30 }] });
+  });
+
+  it('cannot be read by a run without the hub', async () => {
+    await expect(kit().prepare({ refs: [ref], viewports: [], worktree: join(dir, 'wt') })).rejects.toThrow('nao tem hub');
+  });
+});
+
 describe('a folder of images', () => {
   it('takes each PNG as a screen, with its scale from @2x, and the assets folder as assets', () => {
     const src = join(dir, 'export');

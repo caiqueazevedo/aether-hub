@@ -11,8 +11,8 @@ import { slugify } from '../infra/git.ts';
 import type { BacklogRequest, HubDirectory, RefinedTask, RequestMessage, TeamHub } from '../infra/hub.ts';
 import { RequestClosed } from '../infra/hub.ts';
 import type { TaskStore } from '../tasks/store.ts';
-import { AREAS, type AreaMap } from './areas.ts';
-import { describeAreas } from './refine.ts';
+import { AREAS, type Area, type AreaMap } from './areas.ts';
+import { describeAreas, withDesign } from './refine.ts';
 
 // A request becomes board tasks through a conversation: the Tasks sub-agent
 // reads it and asks, the Tech-lead answers, and only what neither can decide
@@ -27,6 +27,7 @@ const ClarifiedTask = z.object({
   areas: z.array(z.string()).transform((list) => [...new Set(list)].filter((a) => (AREAS as readonly string[]).includes(a))),
   complexity: z.number().transform(oneToFive),
   acceptance_criteria: z.array(z.string().trim()).transform((list) => list.filter(Boolean)),
+  design: z.array(z.string().trim()).default([]),
 });
 
 export const TasksTurn = z.object({
@@ -50,13 +51,18 @@ export const TASKS_TURN_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['title', 'brief', 'areas', 'complexity', 'acceptance_criteria'],
+        required: ['title', 'brief', 'areas', 'complexity', 'acceptance_criteria', 'design'],
         properties: {
           title: { type: 'string', description: 'Portuguese (pt-BR), imperative, at most 80 characters.' },
           brief: { type: 'string' },
           areas: { type: 'array', items: { type: 'string', enum: [...AREAS] } },
           complexity: { type: 'integer', minimum: 1, maximum: 5 },
           acceptance_criteria: { type: 'array', items: { type: 'string' } },
+          design: {
+            type: 'array',
+            items: { type: 'string' },
+            description: "References from the owner's design this task implements, copied exactly; empty when it implements none.",
+          },
         },
       },
     },
@@ -116,15 +122,28 @@ ${input.areaMap}
 
 ## Already on the board (do not repeat)
 ${input.board.length ? input.board.map((t) => `- ${t}`).join('\n') : '- (empty)'}
-${input.feedback ? `\n## Fix this from your last answer\n${input.feedback}\n` : ''}
+${designSection(request)}${input.feedback ? `\n## Fix this from your last answer\n${input.feedback}\n` : ''}
 Read what you need, then answer in the required format: the tasks, or your questions for the tech lead.`;
+}
+
+/** The owner's design, for the prompts: references to hand to the task that implements them. */
+function designSection(request: BacklogRequest): string {
+  const refs = request.design ?? [];
+  if (!refs.length) return '';
+  const widths = request.designViewports?.length ? `\nWidths to render an HTML design at: ${request.designViewports.join(', ')}.` : '';
+  return `
+## Design the owner attached (the front-end specialist implements it pixel perfect)
+${refs.map((r) => `- ${r}`).join('\n')}${widths}
+Put each reference, exactly as written, in the design list of the task that implements
+it (the one with the front-end area). Every reference goes to some task; never invent one.
+`;
 }
 
 export function leadPrompt(input: { request: BacklogRequest; messages: RequestMessage[]; questions: string[] }): string {
   return `# Request ${input.request.id}: ${input.request.title}
 
 ${input.request.brief.trim() || '(the owner wrote no details)'}
-
+${designSection(input.request)}
 ## Conversation so far
 ${conversationText(input.messages)}
 
@@ -139,20 +158,50 @@ only when the owner must decide, and then ask him in owner_question.`;
  * What the code accepts as board tasks. A task without area or criteria goes
  * back to Tasks as feedback; one already on the board is dropped.
  */
-export function judgeTasks(tasks: TasksTurn['tasks'], board: { id: string; title: string }[], priority: number) {
+export function judgeTasks(
+  tasks: TasksTurn['tasks'],
+  board: { id: string; title: string }[],
+  priority: number,
+  design: { refs: string[]; viewports: string[] } = { refs: [], viewports: [] },
+) {
   const onBoard = new Map(board.map((t) => [slugify(t.title, 120), t.id]));
+  const known = new Set(design.refs);
   const problems: string[] = [];
   const duplicates: { title: string; id: string }[] = [];
   const accepted: RefinedTask[] = [];
   for (const t of tasks) {
     if (!t.areas.length) problems.push(`"${t.title}" has no area: say which specialist changes files for it.`);
     if (!t.acceptance_criteria.length) problems.push(`"${t.title}" has no acceptance criteria.`);
+    const invented = t.design.filter((r) => !known.has(r));
+    if (invented.length) problems.push(`"${t.title}" lists design that is not in the request: ${invented.join(', ')}. Copy the references exactly as listed.`);
     const dup = onBoard.get(slugify(t.title, 120));
     if (dup) {
       duplicates.push({ title: t.title, id: dup });
       continue;
     }
-    accepted.push({ title: t.title, brief: t.brief, areas: t.areas, criteria: t.acceptance_criteria, complexity: t.complexity, priority });
+    accepted.push({
+      title: t.title,
+      brief: t.brief,
+      areas: t.areas,
+      criteria: t.acceptance_criteria,
+      complexity: t.complexity,
+      priority,
+      design: [...new Set(t.design.filter((r) => known.has(r)))],
+      designViewports: [],
+    });
+  }
+  // Nothing the owner attached is lost: code places what the model left out when there is one obvious task for it.
+  const placed = new Set(accepted.flatMap((t) => t.design));
+  const left = design.refs.filter((r) => !placed.has(r));
+  if (left.length && accepted.length) {
+    const front = accepted.filter((t) => t.areas.includes('front-end'));
+    const target = front.length === 1 ? front[0] : accepted.length === 1 ? accepted[0] : null;
+    if (target) target.design.push(...left);
+    else problems.push(`The owner's design must go to the task that implements it; not placed: ${left.join(', ')}.`);
+  }
+  for (const t of accepted.filter((a) => a.design.length)) {
+    t.areas = withDesign(t.areas as Area[], true);
+    t.designViewports = design.viewports;
   }
   if (!tasks.length) problems.push('ready=true needs at least one task.');
   return { problems, duplicates, accepted };
@@ -309,7 +358,10 @@ export async function refineRequest(request: BacklogRequest, deps: RequestDeps):
       });
 
       if (turn.ready || !turn.questions.length) {
-        const judged = judgeTasks(turn.tasks, board.map((t) => ({ id: t.meta.id, title: t.meta.title })), request.priority);
+        const judged = judgeTasks(turn.tasks, board.map((t) => ({ id: t.meta.id, title: t.meta.title })), request.priority, {
+          refs: request.design ?? [],
+          viewports: request.designViewports ?? [],
+        });
         if (!judged.problems.length && judged.accepted.length) {
           const created = await team.createTasks(request.id, judged.accepted);
           const ids = created.map((t) => t.id);
