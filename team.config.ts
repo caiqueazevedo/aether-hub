@@ -68,9 +68,11 @@ export default defineConfig({
       '\\b(pnpm|npm|yarn)\\s+(run\\s+)?deploy\\b',
       // find reads; with these it writes, deletes or runs anything. Judged per command, so across quoted `;` too.
       '\\bfind\\b[\\s\\S]*\\s-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)\\b',
-      // Allowed readers that run another program.
+      // Allowed readers that run another program; sort takes any unique prefix of --compress-program.
       '\\brg\\b[\\s\\S]*\\s--pre\\b',
-      '--compress-program',
+      '\\bsort\\b[\\s\\S]*\\s--com',
+      // Skipping the commit hook in its other spellings: -n, in a cluster (-nm), or a prefix git accepts (--no-veri).
+      '\\bgit\\s+commit\\b[\\s\\S]*\\s(-[A-Za-z]*n[A-Za-z]*|--no-veri[a-z]*)(\\s|=|$)',
       '\\b(sudo|chmod|chown)\\b',
     ],
   },

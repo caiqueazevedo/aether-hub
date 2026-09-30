@@ -86,19 +86,18 @@ describe('judgeBash', () => {
   });
 
   it.each([
-    ['ls & node -e "fetch(1)"', 'ask'],
-    ['git status & powershell -c x', 'ask'],
+    ['ls & node -e "fetch(1)"', 'deny'],
+    ['git status & powershell -c x', 'deny'],
     [`echo '-m "' ; find . -delete ; echo '"'`, 'deny'],
     [`echo '-m "' ; cat .env ; echo '"'`, 'deny'],
     [`git commit -F 'x -m "' --no-verify '"'`, 'deny'],
     ['cat .e""nv', 'deny'],
     ['git commit --no-veri""fy -m x', 'deny'],
-    ['ls nada 2>../T-002/x', 'deny'],
-    ['cat <../T-002/notas.txt', 'deny'],
+    ['ls nada 2>../T-002/x', 'ask'],
+    ['cat <../T-002/notas.txt', 'ask'],
     ['ls 1>src/x.ts', 'ask'],
     ['ls &>src/x.ts', 'ask'],
-    // The quote-aware split keeps a quoted `;` inside find's command: the rule must still see -exec.
-    ['find . -name "a;b" -exec node -e 1 {} +', 'deny'],
+    ['find . -name "a;b" -exec node -e 1 +', 'deny'],
     ['rg --pre ./x.sh foo', 'deny'],
     ['sort -S 1 --compress-program=./x.sh a.txt', 'deny'],
   ])('closes what the first rehearsal found open: %s (%s)', (cmd, kind) => {
@@ -106,19 +105,39 @@ describe('judgeBash', () => {
   });
 
   it.each([
-    // An escaped quote opens nothing: the `;` after it separates.
+    // A line continuation joins `$` and `(` after a check on the text has looked.
+    'echo $\\\n(node -e 1)',
+    'echo $\\\nANTHROPIC_API_KEY',
+    // Expansions that build a denied word or path after the check: braces, positional parameters, ANSI-C quoting.
+    'cat .e{,}nv',
+    'cat .e$1nv',
+    'cat $1/etc/passwd',
+    'cat ..{,}/x',
+    'cat {/etc/passwd,x}',
+    'git commit --no-veri{,}fy -m x',
+    "cat $'\\x2eenv'",
+    // A glob that reaches a hidden file.
+    'cat .e?v',
+    'cat ".e"?v',
+    'ls .*',
+    // A function named like an allowed program, then called.
+    'echo () ( node -e 1 ); echo',
+    // Skipping the hook in its other spellings.
+    'git commit -n -m x',
+    'git commit -nm x',
+    'git commit --no-verif -m x',
+    'sort -S 1 --compress-pro=./x a.txt',
+    // Redirections that only look harmless.
+    'ls >/dev/null2',
+    'ls >&2x',
+    // Escapes, comments, heredocs: outside the subset.
     'echo \\" ; node -e 1 ; echo \\"',
-    // A comment's quote means nothing to bash; the next line runs.
     'echo a # "\nnode -e 1\n"',
-    // A heredoc's body is data; the line after its end runs.
     "cat <<EOF\nls '\nEOF\nnode -e 1\necho '",
-    // ANSI-C quoting escapes its own quote.
-    "echo $'\\'' ; node -e 1 ; echo '",
-    // Single quotes escape nothing: the pipe is real.
     "grep 'a\\' | node -e 1",
-    // An escaped `>` is text: the `&` after it sends `ls` to the background.
     'ls \\>& node -e 1',
-  ])('reads the line as bash does, and refuses what it would run: %s', (cmd) => {
+    'echo "a\\" | node -e 1 \\"b"',
+  ])('refuses what it cannot read exactly: %s', (cmd) => {
     expect(judgeBash(cmd, policy)).toMatchObject({ allow: false });
   });
 
@@ -128,16 +147,16 @@ describe('judgeBash', () => {
     'git commit -am "docs: explain the deploy with wrangler"',
     'grep -n "=> {" src',
     'pnpm typecheck 2>/dev/null',
-    // One double-quoted string: echo prints it, nothing else runs.
-    'echo "a\\" | node -e 1 \\"b"',
+    "grep -c '^$' src/a.ts 2>&1",
+    'git log -n 5 --oneline',
+    'git show HEAD~1 --stat',
+    'ls src/*.ts .claude/*',
   ])('lets quoted text be text: %s', (cmd) => {
     expect(judgeBash(cmd, policy)).toEqual({ allow: true });
   });
 
-  it('splits on a background & but not on a redirection or inside quotes', () => {
-    expect(splitCommand('ls & node x')).toEqual(['ls', 'node x']);
+  it('splits on separators, never inside quotes', () => {
     expect(splitCommand('pnpm test 2>&1 | tail')).toEqual(['pnpm test 2>&1', 'tail']);
-    expect(splitCommand('ls &>out')).toEqual(['ls &>out']);
     expect(splitCommand('grep "a|b;c" src')).toEqual(['grep "a|b;c" src']);
   });
 
@@ -148,6 +167,7 @@ describe('judgeBash', () => {
       ['pnpm install', { postinstall: 'wrangler d1 migrations apply db --remote' }],
       ['pnpm test', { test: 'pnpm run ship', ship: 'wrangler deploy' }],
       ['pnpm lint', { lint: 'echo $ANTHROPIC_API_KEY' }],
+      ['pnpm test', { test: 'vitest run; wr""angler deploy' }],
     ])('judges what %s really runs', (cmd, scripts) => {
       expect(judgeBash(cmd, policy, scripts)).toMatchObject({ allow: false, kind: 'deny', reason: expect.stringContaining('script') });
     });
@@ -307,9 +327,11 @@ describe('state machine', () => {
     expect(canTransition('done', 'backlog')).toBe(false);
   });
 
-  it('lets any live phase block, and only a blocked task return to the backlog', () => {
+  it('lets any live phase block, and only a blocked task return to the backlog, or to the check once a screen is accepted', () => {
     for (const p of PHASES) expect(canTransition(p, 'blocked')).toBe(!['done', 'blocked', 'split'].includes(p));
     expect(canTransition('blocked', 'backlog')).toBe(true);
+    expect(canTransition('blocked', 'verifying')).toBe(true);
+    expect(canTransition('blocked', 'implementing')).toBe(false);
     expect(canTransition('split', 'backlog')).toBe(false);
   });
 });
