@@ -1,0 +1,125 @@
+import { query, type AgentDefinition, type CanUseTool, type EffortLevel } from '@anthropic-ai/claude-agent-sdk';
+import type { StreamMessage } from './stream-to-events.ts';
+
+export type Role = 'planner' | 'dev' | 'reviewer' | 'supervisor';
+
+export interface AgentRequest {
+  role: Role;
+  model: string;
+  effort: EffortLevel;
+  /** Role instructions, appended to the Claude Code preset so its tools keep their own guidance. */
+  systemAppend: string;
+  prompt: string;
+  cwd: string;
+  allowedTools: string[];
+  disallowedTools?: string[];
+  agents?: Record<string, AgentDefinition>;
+  /** JSON schema for a structured final answer (planner, reviewer, supervisor). */
+  outputSchema?: Record<string, unknown>;
+  resume?: string;
+  maxBudgetUsd: number;
+  maxTurns: number;
+  signal: AbortSignal;
+  canUseTool: CanUseTool;
+  onMessage(message: StreamMessage): void;
+}
+
+export interface AgentResult {
+  sessionId: string;
+  subtype: string;
+  text: string;
+  structured: unknown;
+  /** The SDK's cumulative figure for the session — on a resume it includes earlier runs. */
+  sessionCostUsd: number;
+  turns: number;
+}
+
+/** The seam the pipeline depends on; tests replace it with a scripted fake. */
+export interface AgentRunner {
+  run(request: AgentRequest): Promise<AgentResult>;
+}
+
+/**
+ * Only these reach the agent process. The orchestrator's environment can hold
+ * any key the Caique has exported; the agents get the system basics, the API
+ * key and the subagent limits, nothing else.
+ */
+const ENV_PASSTHROUGH = [
+  'PATH', 'Path', 'PATHEXT', 'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'COMSPEC', 'windir', 'WINDIR',
+  'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP',
+  'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
+  'OS', 'LANG', 'TERM', 'PNPM_HOME', 'NODE_OPTIONS',
+];
+
+export function agentEnv(apiKey: string, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const k of ENV_PASSTHROUGH) {
+    const v = source[k];
+    if (v !== undefined) env[k] = v;
+  }
+  return {
+    ...env,
+    ANTHROPIC_API_KEY: apiKey,
+    // Subagents may not spawn their own, and at most four run at once.
+    CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1',
+    CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '4',
+  };
+}
+
+export class SdkRunner implements AgentRunner {
+  constructor(private readonly apiKey: string) {}
+
+  async run(req: AgentRequest): Promise<AgentResult> {
+    const abortController = new AbortController();
+    const onAbort = () => abortController.abort();
+    req.signal.addEventListener('abort', onAbort, { once: true });
+
+    const q = query({
+      prompt: req.prompt,
+      options: {
+        model: req.model,
+        effort: req.effort,
+        cwd: req.cwd,
+        systemPrompt: { type: 'preset', preset: 'claude_code', append: req.systemAppend },
+        // Project settings only: the repo's CLAUDE.md and hook kit apply; the
+        // user's global hooks (workspace auto-sync and push) must not fire per agent.
+        settingSources: ['project'],
+        permissionMode: 'default',
+        allowedTools: req.allowedTools,
+        disallowedTools: req.disallowedTools,
+        canUseTool: req.canUseTool,
+        agents: req.agents,
+        outputFormat: req.outputSchema ? { type: 'json_schema', schema: req.outputSchema } : undefined,
+        resume: req.resume,
+        maxBudgetUsd: req.maxBudgetUsd,
+        maxTurns: req.maxTurns,
+        env: agentEnv(this.apiKey),
+        abortController,
+      },
+    });
+
+    let result: AgentResult | null = null;
+    try {
+      for await (const message of q) {
+        req.onMessage(message as unknown as StreamMessage);
+        if (message.type === 'result') {
+          result = {
+            sessionId: message.session_id,
+            subtype: message.subtype,
+            text: message.subtype === 'success' ? message.result : '',
+            structured: message.subtype === 'success' ? message.structured_output : undefined,
+            sessionCostUsd: message.total_cost_usd,
+            turns: message.num_turns,
+          };
+        }
+      }
+    } catch (err) {
+      // The SDK throws after yielding an error result; the result already holds what we need.
+      if (!result) throw err;
+    } finally {
+      req.signal.removeEventListener('abort', onAbort);
+    }
+    if (!result) throw new Error(`${req.role}: a sessao terminou sem resultado`);
+    return result;
+  }
+}

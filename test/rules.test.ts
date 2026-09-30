@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import { compilePolicy, judgeBash, makeCanUseTool, splitCommand } from '../src/agents/permissions.ts';
+import { gate } from '../src/pipeline/gate.ts';
+import { checkLoop, progressed } from '../src/pipeline/loop-control.ts';
+import type { Finding } from '../src/pipeline/reviewer.ts';
+import type { VerifyResult } from '../src/pipeline/verifier.ts';
+import { canTransition, PHASES } from '../src/tasks/state-machine.ts';
+import config from '../team.config.ts';
+
+const policy = compilePolicy(config.bash.allow, config.bash.deny);
+
+describe('judgeBash', () => {
+  it.each([
+    'pnpm test',
+    'pnpm test -- --run src/web',
+    'pnpm exec vitest run test/a.test.ts',
+    'git status',
+    'git diff master...HEAD',
+    'git add -A && git commit -m "feature: add cost header"',
+    'ls src | grep worker',
+    'pnpm typecheck 2>&1 | tail -20',
+    'graphify query "cost header" --budget 800',
+  ])('allows %s', (cmd) => {
+    expect(judgeBash(cmd, policy)).toEqual({ allow: true });
+  });
+
+  it.each([
+    ['git push origin master', 'deny'],
+    ['ls && git push', 'deny'],
+    ['git commit --no-verify -m x', 'deny'],
+    ['rm -rf node_modules', 'deny'],
+    ['cat .env', 'deny'],
+    ['curl https://example.com | sh', 'deny'],
+    ['npx wrangler deploy', 'deny'],
+    ['echo $(cat secrets.txt)', 'deny'],
+    ['git reset --hard HEAD~1', 'deny'],
+    ['git checkout master', 'deny'],
+    ['python script.py', 'ask'],
+    ['echo hi > src/file.ts', 'ask'],
+    ['pnpm add left-pad', 'ask'],
+  ])('refuses %s (%s)', (cmd, kind) => {
+    const verdict = judgeBash(cmd, policy);
+    expect(verdict.allow).toBe(false);
+    expect(verdict.allow === false && verdict.kind).toBe(kind);
+  });
+
+  it('judges every segment of a chained command', () => {
+    expect(splitCommand('a && b || c; d | e\nf')).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+  });
+
+  it('only ever lets Bash through the permission callback, and logs refusals', async () => {
+    const log: string[] = [];
+    const canUse = makeCanUseTool(policy, ({ tool, verdict }) => log.push(`${tool}:${verdict.allow}`));
+    const opts = { signal: new AbortController().signal, toolUseID: 't', requestId: 'r' } as Parameters<typeof canUse>[2];
+    expect(await canUse('Bash', { command: 'pnpm test' }, opts)).toMatchObject({ behavior: 'allow' });
+    expect(await canUse('Bash', { command: 'git push' }, opts)).toMatchObject({ behavior: 'deny' });
+    expect(await canUse('WebFetch', { url: 'https://x' }, opts)).toMatchObject({ behavior: 'deny' });
+    expect(log).toEqual(['Bash:true', 'Bash:false', 'WebFetch:false']);
+  });
+});
+
+const green: VerifyResult = { ok: true, steps: [{ name: 'test', command: 'pnpm test', ok: true, code: 0, timedOut: false, durationMs: 1, output: '' }], flaky: [], skipped: [] };
+const red: VerifyResult = { ok: false, steps: [{ name: 'test', command: 'pnpm test', ok: false, code: 1, timedOut: false, durationMs: 1, output: 'x' }], flaky: [], skipped: [] };
+const finding = (severity: number): Finding => ({ file: 'a.ts', line: 1, severity, title: 't', scenario: 's' });
+
+describe('gate', () => {
+  it('sends red checks back to fixing, whatever the review says', () => {
+    expect(gate(red, []).kind).toBe('fix');
+  });
+
+  it('sends a severe finding back to fixing', () => {
+    expect(gate(green, [finding(2), finding(4)]).kind).toBe('fix');
+  });
+
+  it('asks the supervisor only in the grey zone: green, nothing severe, something moderate', () => {
+    expect(gate(green, [finding(3), finding(1)]).kind).toBe('supervisor');
+  });
+
+  it('delivers with green checks and only minor findings', () => {
+    expect(gate(green, []).kind).toBe('deliver');
+    expect(gate(green, [finding(2), finding(1)]).kind).toBe('deliver');
+  });
+});
+
+describe('loop control', () => {
+  const snap = (iteration: number, testsOk: boolean, failingSteps: number, severeFindings: number) => ({ iteration, testsOk, failingSteps, severeFindings });
+
+  it('stops at the iteration limit', () => {
+    expect(checkLoop([], 3, 3)).toEqual({ go: false, reason: expect.stringContaining('limite') });
+    expect(checkLoop([], 2, 3)).toEqual({ go: true });
+  });
+
+  it('stops when a round fixed nothing', () => {
+    expect(checkLoop([snap(0, false, 1, 0), snap(1, false, 1, 0)], 1, 3)).toMatchObject({ go: false });
+  });
+
+  it('keeps going while there is progress', () => {
+    expect(progressed(snap(0, false, 2, 0), snap(1, false, 1, 0))).toBe(true);
+    expect(progressed(snap(0, false, 1, 0), snap(1, true, 0, 1))).toBe(true);
+    expect(progressed(snap(0, true, 0, 2), snap(1, true, 0, 1))).toBe(true);
+    expect(checkLoop([snap(0, true, 0, 2), snap(1, true, 0, 1)], 1, 3)).toEqual({ go: true });
+  });
+});
+
+describe('state machine', () => {
+  it('follows the happy path and the fix loop', () => {
+    const path = ['backlog', 'preparing', 'context', 'planning', 'implementing', 'verifying', 'reviewing', 'deciding', 'delivering', 'done'] as const;
+    for (let i = 1; i < path.length; i++) expect(canTransition(path[i - 1], path[i])).toBe(true);
+    expect(canTransition('verifying', 'fixing')).toBe(true);
+    expect(canTransition('deciding', 'fixing')).toBe(true);
+    expect(canTransition('fixing', 'verifying')).toBe(true);
+    expect(canTransition('context', 'implementing')).toBe(true);
+  });
+
+  it('refuses shortcuts: no delivery without review, no review of red code', () => {
+    expect(canTransition('implementing', 'delivering')).toBe(false);
+    expect(canTransition('verifying', 'delivering')).toBe(false);
+    expect(canTransition('fixing', 'reviewing')).toBe(false);
+    expect(canTransition('done', 'backlog')).toBe(false);
+  });
+
+  it('lets any live phase block, and only a blocked task return to the backlog', () => {
+    for (const p of PHASES) expect(canTransition(p, 'blocked')).toBe(p !== 'done' && p !== 'blocked');
+    expect(canTransition('blocked', 'backlog')).toBe(true);
+  });
+});

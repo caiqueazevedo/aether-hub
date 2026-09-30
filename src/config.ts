@@ -1,0 +1,66 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { z } from 'zod';
+
+const Project = z.object({
+  /** Absolute path of the repository the team works on. */
+  repo: z.string().min(1),
+  /** Branch every task starts from. The team never writes to it. */
+  base: z.string().min(1),
+  /** Commands run once in a fresh worktree, in order (install dependencies…). */
+  setup: z.array(z.string()).default([]),
+  /** Which quality.json steps gate a task. Build is usually too slow to run on every loop. */
+  verify: z.array(z.enum(['lint', 'typecheck', 'test', 'e2e', 'build'])).default(['lint', 'typecheck', 'test']),
+});
+
+export const TeamConfig = z.object({
+  hub: z.object({
+    url: z.string().url(),
+    /** Slug of the hub agent the orchestrator reports as. */
+    agentSlug: z.string().default('team'),
+  }),
+  /** Env var holding the team's own Anthropic API key; passed to the SDK as ANTHROPIC_API_KEY. */
+  apiKeyEnv: z.string().default('AGENT_TEAM_ANTHROPIC_API_KEY'),
+  budget: z.object({
+    perTaskUsd: z.number().positive(),
+    perDayUsd: z.number().positive(),
+  }),
+  maxIterations: z.number().int().min(1).max(10).default(3),
+  maxTurns: z.object({
+    planner: z.number().int().positive(),
+    dev: z.number().int().positive(),
+    reviewer: z.number().int().positive(),
+    supervisor: z.number().int().positive(),
+  }),
+  models: z.object({
+    fable: z.string(),
+    opus: z.string(),
+    sonnet: z.string(),
+  }),
+  projects: z.record(z.string(), Project),
+  bash: z.object({
+    /** A command segment must match one of these to run (regex source, anchored by the author). */
+    allow: z.array(z.string()),
+    /** Anything matching one of these is refused, wherever it appears. */
+    deny: z.array(z.string()),
+  }),
+  timeouts: z.object({
+    setupMs: z.number().int().positive(),
+    commandMs: z.number().int().positive(),
+    graphMs: z.number().int().positive(),
+  }),
+});
+
+export type TeamConfig = z.infer<typeof TeamConfig>;
+export type ProjectConfig = z.infer<typeof Project>;
+
+export function defineConfig(config: z.input<typeof TeamConfig>) {
+  return config;
+}
+
+export async function loadConfig(path = resolve('team.config.ts')): Promise<TeamConfig> {
+  if (!existsSync(path)) throw new Error(`Configuracao nao encontrada: ${path}`);
+  const mod = (await import(pathToFileURL(path).href)) as { default: unknown };
+  return TeamConfig.parse(mod.default);
+}

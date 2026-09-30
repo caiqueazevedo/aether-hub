@@ -1,0 +1,65 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { exec } from './exec.ts';
+
+const GIT_TIMEOUT = 120_000;
+
+async function git(cwd: string, args: string): Promise<string> {
+  const r = await exec(`git ${args}`, { cwd, timeoutMs: GIT_TIMEOUT });
+  if (r.code !== 0) throw new Error(`git ${args} falhou (${r.code}): ${(r.stderr || r.stdout).trim()}`);
+  return r.stdout.trim();
+}
+
+export function worktreePath(repo: string, taskId: string): string {
+  return join(repo, '.worktrees', taskId);
+}
+
+/**
+ * A fresh worktree on its own branch, cut from `base`. Reuses an existing one
+ * for the same task: a task resumed after a crash continues where it stopped.
+ */
+export async function createWorktree(repo: string, taskId: string, branch: string, base: string): Promise<string> {
+  const path = worktreePath(repo, taskId);
+  if (existsSync(path)) return path;
+  const exists = (await exec(`git rev-parse --verify --quiet refs/heads/${branch}`, { cwd: repo, timeoutMs: GIT_TIMEOUT })).code === 0;
+  await git(repo, exists ? `worktree add "${path}" ${branch}` : `worktree add "${path}" -b ${branch} ${base}`);
+  return path;
+}
+
+/**
+ * Removes the worktree directory. The branch and its commits stay: that is the
+ * delivery. --force because the worktree holds untracked node_modules.
+ */
+export async function removeWorktree(repo: string, path: string): Promise<void> {
+  if (!existsSync(path)) return;
+  await git(repo, `worktree remove --force "${path}"`);
+}
+
+export async function isClean(cwd: string): Promise<boolean> {
+  return (await git(cwd, 'status --porcelain')) === '';
+}
+
+export async function commitsAhead(cwd: string, base: string): Promise<number> {
+  return Number(await git(cwd, `rev-list --count ${base}..HEAD`));
+}
+
+export async function diffAgainst(cwd: string, base: string, maxChars = 60_000): Promise<string> {
+  const diff = await git(cwd, `diff ${base}...HEAD`);
+  return diff.length > maxChars ? `${diff.slice(0, maxChars)}\n… (diff truncado em ${maxChars} caracteres)` : diff;
+}
+
+export async function commitAll(cwd: string, message: string): Promise<void> {
+  await git(cwd, 'add -A');
+  await git(cwd, `commit -m "${message.replace(/"/g, "'")}"`);
+}
+
+export function slugify(text: string, max = 40): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, max)
+    .replace(/-$/, '');
+}
