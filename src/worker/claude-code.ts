@@ -175,7 +175,7 @@ export function agentSlug(agentType: string, project: string): string {
     s
       .toLowerCase()
       .normalize('NFD')
-      .replace(/[̀-ͯ]/g, '')
+      .replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '');
   return `${clean(agentType)}-${clean(project)}`.slice(0, 80);
