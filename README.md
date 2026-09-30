@@ -69,14 +69,28 @@ atualiza, e um brief que o Caique escreve. Um bom brief diz o que fazer e
 
 - **Isolamento:** worktree por tarefa. A equipe nunca toca a branch base, nunca
   faz merge e só faz push com `--push`.
-- **Bash** passa pelo `canUseTool` (`src/agents/permissions.ts`):
+- **Uma decisão só por chamada de ferramenta** (`judgeTool` em
+  `src/agents/permissions.ts`). Nenhuma ferramenta é pré-aprovada; tudo que o
+  modo padrão do SDK não libera sozinho passa por ela, com o papel de quem pede:
+  - planner e reviewer só leem;
+  - o supervisor não usa ferramenta;
+  - só o dev edita, usa Bash e aciona o subagente `explorer`;
+  - PowerShell (que no Windows contornaria a política de Bash), web e
+    ferramentas desconhecidas são negadas;
+  - a exceção é a ferramenta de resposta estruturada do SDK.
+- **Tudo dentro da worktree:**
+  - Read, Edit, Write, Grep e Glob têm o caminho checado;
+  - no Bash, caminho absoluto, `~`, `../` e expansão de variável (`$VAR`,
+    `%VAR%`) são recusados.
+  - Um `cat` permitido não lê o histórico do PowerShell, o `~/.ssh` nem o
+    token do hub.
+- **Bash:**
   - a denylist vale sobre o comando inteiro;
   - cada trecho de `&&`, `|` e `;` precisa estar na allowlist;
   - substituição de comando e redirecionamento para arquivo são recusados.
-  - Tudo está em `team.config.ts`.
-- **Segredos:** `.env*` bloqueado para Read, Edit e Write. O ambiente dos
-  agentes recebe só o básico do sistema e a chave, nenhuma outra variável do
-  host.
+  - Listas em `team.config.ts`.
+- **Segredos:** `.env*` bloqueado. O ambiente dos agentes recebe só o básico do
+  sistema e a chave, nenhuma outra variável do host.
 - **Configuração carregada:** só `settingSources: ['project']`. Os hooks e o
   `CLAUDE.md` do repo alvo valem; os hooks globais do usuário (auto-sync do
   workspace com push) não disparam por agente.

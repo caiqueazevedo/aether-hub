@@ -67,10 +67,3 @@ export const EXPLORER: AgentDefinition = {
   model: 'sonnet',
   effort: 'low',
 };
-
-export const TOOLS = {
-  planner: ['Read', 'Grep', 'Glob'],
-  dev: ['Read', 'Edit', 'Write', 'Grep', 'Glob', 'Agent', 'TodoWrite'],
-  reviewer: ['Read', 'Grep', 'Glob'],
-  supervisor: [] as string[],
-};

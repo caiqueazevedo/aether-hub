@@ -248,6 +248,23 @@ describe('runTask', () => {
     expect(outcome).toEqual({ phase: 'blocked', reason: expect.stringContaining('teto da tarefa') });
   });
 
+  it('treats a "success" without the structured answer as a failure, with a clear reason', async () => {
+    const runner = new FakeRunner({ planner: () => ({ structured: undefined }) });
+    const outcome = await runTask(task(), deps(runner, new FakeHub()));
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'planner terminou sem a resposta estruturada' });
+  });
+
+  it('gives every role the permission check for its own role and worktree', async () => {
+    const runner = new FakeRunner({ planner: () => ({ structured: plan }), dev: devCommits, reviewer: () => ({ structured: noFindings }) });
+    await runTask(task(), deps(runner, new FakeHub()));
+    const opts = { signal: new AbortController().signal, toolUseID: 't', requestId: 'r' } as Parameters<AgentRequest['canUseTool']>[2];
+    const [planner, dev] = runner.calls;
+    expect(planner.allowedTools).toEqual([]);
+    expect(await planner.canUseTool('Bash', { command: 'git status' }, opts)).toMatchObject({ behavior: 'deny' });
+    expect(await dev.canUseTool('Bash', { command: 'git status' }, opts)).toMatchObject({ behavior: 'allow' });
+    expect(await dev.canUseTool('Read', { file_path: join(root, 'state', 'hub.json') }, opts)).toMatchObject({ behavior: 'deny' });
+  });
+
   it('refuses a plan without acceptance criteria', async () => {
     const runner = new FakeRunner({ planner: () => ({ structured: { ...plan, acceptance_criteria: [] } }) });
     const outcome = await runTask(task(), deps(runner, new FakeHub()));

@@ -1,4 +1,6 @@
+import { isAbsolute, relative, resolve } from 'node:path';
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
+import type { Role } from './runner.ts';
 
 export type BashVerdict = { allow: true } | { allow: false; reason: string; kind: 'deny' | 'ask' };
 
@@ -13,6 +15,13 @@ export function compilePolicy(allow: string[], deny: string[]): BashPolicy {
 
 /** Constructs that hide a second command inside the first; never allowed. */
 const SMUGGLING = /\$\(|`|<\(|>\(/;
+/**
+ * Variable expansion: `echo $ANTHROPIC_API_KEY` would print the team's key into
+ * the transcript, and `cat $HOME/...` reaches outside the worktree.
+ */
+const ENV_EXPANSION = /\$\{?[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%/;
+/** A path that starts outside the worktree: absolute (POSIX, UNC, drive), home, or climbing out. */
+const OUTSIDE_PATH = /(^|[\s'"=(])(\/|\\\\|~|[A-Za-z]:[\\/])|(^|[\s'"=(\\/])\.\.([\\/]|$|\s)/;
 
 /** Splits on the shell's command separators so each segment is judged alone. */
 export function splitCommand(command: string): string[] {
@@ -28,9 +37,17 @@ export function splitCommand(command: string): string[] {
  * even though `ls` alone is fine. Every segment must then match the allow
  * list. Anything else is `ask`: in phase 1 that is a refusal the agent sees,
  * recorded so it can become a question for the Caique in phase 3.
+ *
+ * The allow list says which programs may run, not where they may look; paths
+ * are held to the worktree separately, so an allowed `cat` cannot read the
+ * shell history or ~/.ssh.
  */
 export function judgeBash(command: string, policy: BashPolicy): BashVerdict {
   if (SMUGGLING.test(command)) return { allow: false, kind: 'deny', reason: 'substituicao de comando nao e permitida' };
+  if (ENV_EXPANSION.test(command)) return { allow: false, kind: 'deny', reason: 'expansao de variavel de ambiente nao e permitida' };
+  // A commit message is prose ("docs: describe /ingest route"), not a path; the rest of the command still counts.
+  const withoutMessages = command.replace(/(-m|--message)\s+("[^"]*"|'[^']*')/g, '$1 MSG');
+  if (OUTSIDE_PATH.test(withoutMessages)) return { allow: false, kind: 'deny', reason: 'caminho fora da worktree (absoluto, ~ ou ..)' };
   const denied = policy.deny.find((re) => re.test(command));
   if (denied) return { allow: false, kind: 'deny', reason: `bloqueado pela regra ${denied.source}` };
   // Redirecting output is how a harmless command overwrites a file outside the plan.
@@ -43,25 +60,82 @@ export function judgeBash(command: string, policy: BashPolicy): BashVerdict {
   return { allow: true };
 }
 
-export interface PermissionLog {
-  (entry: { tool: string; input: Record<string, unknown>; verdict: BashVerdict }): void;
-}
+const READ_TOOLS = ['Read', 'Grep', 'Glob', 'LS'];
+const WRITE_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+const FILE_TOOLS = new Set([...READ_TOOLS, ...WRITE_TOOLS]);
 
 /**
- * The SDK consults this for every tool call not already in `allowedTools`.
- * Only Bash is ever let through here; any other tool reaching it was left out
- * of the role on purpose.
+ * What each role may use at all. Everything not listed is refused, including
+ * the PowerShell tool Claude Code offers on Windows (it would bypass the Bash
+ * policy), web access, and tools this code does not know about.
  */
-export function makeCanUseTool(policy: BashPolicy, log: PermissionLog): CanUseTool {
-  return async (toolName, input) => {
-    if (toolName !== 'Bash') {
-      const verdict: BashVerdict = { allow: false, kind: 'deny', reason: `${toolName} nao faz parte deste papel` };
-      log({ tool: toolName, input, verdict });
-      return { behavior: 'deny', message: verdict.reason };
+export const ROLE_TOOLS: Record<Role, ReadonlySet<string>> = {
+  planner: new Set(READ_TOOLS),
+  reviewer: new Set(READ_TOOLS),
+  supervisor: new Set(),
+  dev: new Set([...READ_TOOLS, ...WRITE_TOOLS, 'Bash', 'Agent', 'Task', 'TodoWrite']),
+};
+
+/** The SDK's own end-turn tool behind `outputFormat`; refusing it would break every structured answer. */
+const ALWAYS_ALLOWED = new Set(['StructuredOutput']);
+
+/** Whether `path` (relative to `root` or absolute) stays inside `root`. */
+export function insideRoot(path: string, root: string): boolean {
+  if (/^~/.test(path)) return false;
+  const rel = relative(resolve(root), resolve(root, path));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/** The paths a file tool call would touch, from its documented input fields. */
+export function toolPaths(tool: string, input: Record<string, unknown>): string[] {
+  const paths: string[] = [];
+  for (const key of ['file_path', 'notebook_path', 'path']) {
+    if (typeof input[key] === 'string' && input[key]) paths.push(input[key] as string);
+  }
+  // A Glob pattern can itself be absolute ("C:/Users/**/*.txt"); judge the part before the first wildcard.
+  if (tool === 'Glob' && typeof input.pattern === 'string') {
+    const fixed = input.pattern.split(/[*?[{]/)[0];
+    if (fixed && (isAbsolute(fixed) || fixed.startsWith('~') || fixed.includes('..'))) paths.push(fixed);
+  }
+  return paths;
+}
+
+export type ToolVerdict = { allow: true } | { allow: false; kind: 'deny' | 'ask'; reason: string };
+
+export interface ToolRequest {
+  role: Role;
+  root: string;
+  tool: string;
+  input: Record<string, unknown>;
+  /** Set by Claude Code when a call reaches outside the working directories. */
+  blockedPath?: string;
+}
+
+/** The single decision point for every tool call the SDK asks about. */
+export function judgeTool(req: ToolRequest, policy: BashPolicy): ToolVerdict {
+  if (ALWAYS_ALLOWED.has(req.tool)) return { allow: true };
+  if (!ROLE_TOOLS[req.role].has(req.tool)) return { allow: false, kind: 'deny', reason: `${req.tool} nao faz parte do papel ${req.role}` };
+  if (req.blockedPath && !insideRoot(req.blockedPath, req.root)) {
+    return { allow: false, kind: 'deny', reason: `acesso fora da worktree: ${req.blockedPath}` };
+  }
+  if (req.tool === 'Bash') return judgeBash(typeof req.input.command === 'string' ? req.input.command : '', policy);
+  if (FILE_TOOLS.has(req.tool)) {
+    for (const p of toolPaths(req.tool, req.input)) {
+      if (!insideRoot(p, req.root)) return { allow: false, kind: 'deny', reason: `caminho fora da worktree: ${p}` };
+      if (/(^|[\\/])\.env/.test(p)) return { allow: false, kind: 'deny', reason: 'arquivos .env sao proibidos' };
     }
-    const command = typeof input.command === 'string' ? input.command : '';
-    const verdict = judgeBash(command, policy);
-    log({ tool: toolName, input, verdict });
+  }
+  return { allow: true };
+}
+
+export interface PermissionLog {
+  (entry: { tool: string; input: Record<string, unknown>; verdict: ToolVerdict }): void;
+}
+
+export function makeCanUseTool(opts: { role: Role; root: string; policy: BashPolicy; log: PermissionLog }): CanUseTool {
+  return async (tool, input, options) => {
+    const verdict = judgeTool({ role: opts.role, root: opts.root, tool, input, blockedPath: options.blockedPath }, opts.policy);
+    opts.log({ tool, input, verdict });
     return verdict.allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: `Negado: ${verdict.reason}` };
   };
 }

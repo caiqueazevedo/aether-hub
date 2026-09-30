@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compilePolicy, judgeBash, makeCanUseTool, splitCommand } from '../src/agents/permissions.ts';
+import { compilePolicy, insideRoot, judgeBash, judgeTool, makeCanUseTool, splitCommand } from '../src/agents/permissions.ts';
 import { gate } from '../src/pipeline/gate.ts';
 import { checkLoop, progressed } from '../src/pipeline/loop-control.ts';
 import type { Finding } from '../src/pipeline/reviewer.ts';
@@ -48,14 +48,82 @@ describe('judgeBash', () => {
     expect(splitCommand('a && b || c; d | e\nf')).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
   });
 
-  it('only ever lets Bash through the permission callback, and logs refusals', async () => {
+  it.each([
+    'cat ~/.ssh/id_ed25519',
+    'cat C:/Users/Caique/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt',
+    'head -n 5 /etc/passwd',
+    'grep -r key /c/Users',
+    'cat ../../agent-team/state/hub.json',
+    'find .. -name "*.json"',
+    'ls src && cat \\\\server\\share\\x',
+    'echo $ANTHROPIC_API_KEY',
+    'echo ${HOME}',
+    'cat %APPDATA%\\x',
+  ])('keeps allowed programs inside the worktree: refuses %s', (cmd) => {
+    expect(judgeBash(cmd, policy)).toMatchObject({ allow: false, kind: 'deny' });
+  });
+
+  it('does not mistake prose in a commit message for a path, but still checks the rest', () => {
+    expect(judgeBash('git commit -m "docs: describe /ingest route and ../ usage"', policy)).toEqual({ allow: true });
+    expect(judgeBash('git commit -m "x" && cat /etc/passwd', policy)).toMatchObject({ allow: false });
+    expect(judgeBash('git diff master..HEAD', policy)).toEqual({ allow: true });
+  });
+});
+
+describe('tool permissions', () => {
+  const root = 'G:/agent-hub/.worktrees/T-001';
+  const judge = (role: Parameters<typeof judgeTool>[0]['role'], tool: string, input: Record<string, unknown>, blockedPath?: string) =>
+    judgeTool({ role, root, tool, input, blockedPath }, policy);
+
+  it('keeps file tools inside the worktree', () => {
+    expect(judge('dev', 'Edit', { file_path: `${root}/src/web/App.tsx` })).toEqual({ allow: true });
+    expect(judge('dev', 'Write', { file_path: 'src/new.ts' })).toEqual({ allow: true });
+    expect(judge('dev', 'Read', { file_path: 'C:/Users/Caique/.claude/.credentials.json' })).toMatchObject({ allow: false });
+    expect(judge('planner', 'Grep', { pattern: 'key', path: 'G:/agent-team/state' })).toMatchObject({ allow: false });
+    expect(judge('planner', 'Glob', { pattern: 'C:/Users/**/*.txt' })).toMatchObject({ allow: false });
+    expect(judge('planner', 'Glob', { pattern: 'src/**/*.ts' })).toEqual({ allow: true });
+    expect(judge('dev', 'Read', { file_path: `${root}/.env.local` })).toMatchObject({ allow: false });
+  });
+
+  it('refuses whatever Claude Code itself flags as outside the working directories', () => {
+    expect(judge('dev', 'Read', { file_path: 'src/a.ts' }, 'C:/Users/Caique/secrets.txt')).toMatchObject({ allow: false });
+  });
+
+  it('gives each role only its tools', () => {
+    expect(judge('planner', 'Read', { file_path: 'src/a.ts' })).toEqual({ allow: true });
+    expect(judge('planner', 'Edit', { file_path: 'src/a.ts' })).toMatchObject({ allow: false });
+    expect(judge('reviewer', 'Bash', { command: 'git status' })).toMatchObject({ allow: false });
+    expect(judge('supervisor', 'Read', { file_path: 'src/a.ts' })).toMatchObject({ allow: false });
+    expect(judge('dev', 'Bash', { command: 'pnpm test' })).toEqual({ allow: true });
+    expect(judge('dev', 'Agent', { subagent_type: 'explorer' })).toEqual({ allow: true });
+  });
+
+  it('refuses tools that would bypass the policy, and unknown ones', () => {
+    expect(judge('dev', 'PowerShell', { command: 'Get-Content $env:USERPROFILE\\.ssh\\id_rsa' })).toMatchObject({ allow: false });
+    expect(judge('dev', 'WebFetch', { url: 'https://x' })).toMatchObject({ allow: false });
+    expect(judge('dev', 'SomethingNew', {})).toMatchObject({ allow: false });
+  });
+
+  it('always lets the structured answer through, for every role', () => {
+    for (const role of ['planner', 'dev', 'reviewer', 'supervisor'] as const) expect(judge(role, 'StructuredOutput', {})).toEqual({ allow: true });
+  });
+
+  it('answers the SDK and logs every decision', async () => {
     const log: string[] = [];
-    const canUse = makeCanUseTool(policy, ({ tool, verdict }) => log.push(`${tool}:${verdict.allow}`));
+    const canUse = makeCanUseTool({ role: 'dev', root, policy, log: ({ tool, verdict }) => log.push(`${tool}:${verdict.allow}`) });
     const opts = { signal: new AbortController().signal, toolUseID: 't', requestId: 'r' } as Parameters<typeof canUse>[2];
     expect(await canUse('Bash', { command: 'pnpm test' }, opts)).toMatchObject({ behavior: 'allow' });
-    expect(await canUse('Bash', { command: 'git push' }, opts)).toMatchObject({ behavior: 'deny' });
-    expect(await canUse('WebFetch', { url: 'https://x' }, opts)).toMatchObject({ behavior: 'deny' });
-    expect(log).toEqual(['Bash:true', 'Bash:false', 'WebFetch:false']);
+    expect(await canUse('Bash', { command: 'git push' }, opts)).toMatchObject({ behavior: 'deny', message: expect.stringContaining('Negado') });
+    expect(await canUse('Read', { file_path: 'src/a.ts' }, { ...opts, blockedPath: '/etc/passwd' })).toMatchObject({ behavior: 'deny' });
+    expect(log).toEqual(['Bash:true', 'Bash:false', 'Read:false']);
+  });
+
+  it('tells inside from outside, including climbing out and home', () => {
+    expect(insideRoot('src/a.ts', root)).toBe(true);
+    expect(insideRoot('.', root)).toBe(true);
+    expect(insideRoot('../other/a.ts', root)).toBe(false);
+    expect(insideRoot('~/.ssh/id_rsa', root)).toBe(false);
+    expect(insideRoot('G:/agent-hub/.worktrees/T-0010/x', root)).toBe(false); // a sibling that shares the prefix
   });
 });
 

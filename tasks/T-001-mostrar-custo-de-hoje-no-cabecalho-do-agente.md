@@ -4,11 +4,19 @@ title: Mostrar custo de hoje no cabeçalho do agente
 project: agent-hub
 complexity: 2
 priority: 1
-status: backlog
+status: blocked
 branch: null
 pr: null
 cost_usd: 0
-blocked_reason: null
+blocked_reason: |-
+  erro: [
+    {
+      "expected": "object",
+      "code": "invalid_type",
+      "path": [],
+      "message": "Invalid input: expected object, received undefined"
+    }
+  ]
 ---
 
 Na página de um agente (`AgentView`), o cabeçalho mostra nome, status e

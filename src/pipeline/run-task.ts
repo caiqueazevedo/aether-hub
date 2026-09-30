@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TeamConfig } from '../config.ts';
 import { compilePolicy, makeCanUseTool } from '../agents/permissions.ts';
-import { DEV_PROMPT, EXPLORER, PLANNER_PROMPT, REVIEWER_PROMPT, SECRET_RULES, SUPERVISOR_PROMPT, TOOLS } from '../agents/roles.ts';
+import { DEV_PROMPT, EXPLORER, PLANNER_PROMPT, REVIEWER_PROMPT, SECRET_RULES, SUPERVISOR_PROMPT } from '../agents/roles.ts';
 import type { AgentRequest, AgentResult, AgentRunner, Role } from '../agents/runner.ts';
 import { EventBuffer, toEvents } from '../agents/stream-to-events.ts';
 import type { Budget } from '../infra/budget.ts';
@@ -131,8 +131,15 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
         cwd,
         maxBudgetUsd: available,
         signal: abort.signal,
-        canUseTool: makeCanUseTool(policy, ({ tool, input, verdict }) => {
-          if (!verdict.allow) buffer.push({ type: 'log', level: 'warn', message: `Negado (${verdict.kind}): ${tool} ${String(input.command ?? '')}`.slice(0, 300), payload: verdict });
+        canUseTool: makeCanUseTool({
+          role,
+          root: cwd,
+          policy,
+          log: ({ tool, input, verdict }) => {
+            if (verdict.allow) return;
+            const target = String(input.command ?? input.file_path ?? input.path ?? input.pattern ?? '');
+            buffer.push({ type: 'log', level: 'warn', message: `Negado (${verdict.kind}): ${tool} ${target}`.slice(0, 300), payload: verdict });
+          },
         }),
         onMessage: (m) => buffer.push(...toEvents(m, cwd)),
       });
@@ -149,6 +156,13 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
     if (switchedOff) throw new Stop('blocked', 'desligado pelo hub durante a execucao');
     if (result.subtype === 'error_max_budget_usd') throw new Stop('blocked', budget.exhausted(state.spentUsd) ?? 'teto de gasto atingido');
     return result;
+  };
+
+  /** A role that answers in a schema must have answered; "success" without the object is a failure too. */
+  const structured = (role: Role, result: AgentResult): unknown => {
+    if (result.subtype !== 'success') throw new Stop('blocked', `${role} encerrou com ${result.subtype}`);
+    if (result.structured === undefined || result.structured === null) throw new Stop('blocked', `${role} terminou sem a resposta estruturada`);
+    return result.structured;
   };
 
   const lessons = () => {
@@ -206,13 +220,12 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
             effort: fable ? 'high' : 'medium',
             systemAppend: PLANNER_PROMPT,
             prompt: planPrompt({ title: task.meta.title, brief: task.brief, context: state.context }),
-            allowedTools: TOOLS.planner,
+            allowedTools: [],
             disallowedTools: SECRET_RULES,
             outputSchema: PLAN_SCHEMA,
             maxTurns: config.maxTurns.planner,
           });
-          if (result.subtype !== 'success') throw new Stop('blocked', `planner encerrou com ${result.subtype}`);
-          const plan = validatePlan(result.structured);
+          const plan = validatePlan(structured('planner', result));
           save({ plan });
           await move('implementing', `plano com ${plan.steps.length} passos e ${plan.acceptance_criteria.length} criterios`, { plan });
           break;
@@ -225,7 +238,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
             effort: opus ? 'high' : 'medium',
             systemAppend: DEV_PROMPT,
             prompt: devPrompt({ taskId: id, title: task.meta.title, brief: task.brief, planText: planText(state.plan), context: state.context, lessons: lessons() }),
-            allowedTools: TOOLS.dev,
+            allowedTools: [],
             disallowedTools: SECRET_RULES,
             agents: { explorer: { ...EXPLORER, model: config.models.sonnet } },
             maxTurns: config.maxTurns.dev,
@@ -257,13 +270,12 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
               diff,
               verifyText: state.lastVerify?.steps.map((s) => `- ${s.name}: ${s.ok ? 'passed' : 'failed'}`).join('\n') ?? '',
             }),
-            allowedTools: TOOLS.reviewer,
+            allowedTools: [],
             disallowedTools: SECRET_RULES,
             outputSchema: REVIEW_SCHEMA,
             maxTurns: config.maxTurns.reviewer,
           });
-          if (result.subtype !== 'success') throw new Stop('blocked', `reviewer encerrou com ${result.subtype}`);
-          const review = Review.parse(result.structured);
+          const review = Review.parse(structured('reviewer', result));
           save({ lastFindings: review.findings, reviewSummary: review.summary });
           await move('deciding', `${review.findings.length} achado(s)`, review);
           break;
@@ -291,12 +303,11 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
               findings: state.lastFindings,
               reviewSummary: state.reviewSummary ?? '',
             }),
-            allowedTools: TOOLS.supervisor,
+            allowedTools: [],
             outputSchema: SUPERVISOR_SCHEMA,
             maxTurns: config.maxTurns.supervisor,
           });
-          if (result.subtype !== 'success') throw new Stop('blocked', `supervisor encerrou com ${result.subtype}`);
-          const verdict = SupervisorVerdict.parse(result.structured);
+          const verdict = SupervisorVerdict.parse(structured('supervisor', result));
           if (verdict.decision === 'deliver') {
             await move('delivering', `supervisor: ${verdict.reason}`, { decision: verdict, engine: 'fable' });
           } else {
@@ -320,7 +331,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
               supervisorNote: state.supervisorNote,
             }),
             resume: state.devSession?.id,
-            allowedTools: TOOLS.dev,
+            allowedTools: [],
             disallowedTools: SECRET_RULES,
             agents: { explorer: { ...EXPLORER, model: config.models.sonnet } },
             maxTurns: config.maxTurns.dev,
