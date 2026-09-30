@@ -76,11 +76,22 @@ export const TeamConfig = z.object({
     sonnet: z.string(),
   }),
   /** USD per million tokens by model id: prices a run the SDK could not report, such as one aborted from the hub. */
-  prices: z.record(z.string(), z.object({ input: z.number(), output: z.number() })).default({
-    'claude-fable-5-1': { input: 10, output: 50 },
-    'claude-opus-5-5': { input: 4, output: 20 },
-    'claude-sonnet-5-5': { input: 2, output: 10 },
-  }),
+  prices: z
+    .record(
+      z.string(),
+      z.object({
+        input: z.number(),
+        output: z.number(),
+        /** Cache read and write as multiples of input; omitted, the model's documented rate applies. */
+        cacheRead: z.number().optional(),
+        cacheWrite: z.number().optional(),
+      }),
+    )
+    .default({
+      'claude-fable-5-1': { input: 10, output: 50, cacheRead: 0.025, cacheWrite: 1.25 },
+      'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.05, cacheWrite: 1.25 },
+      'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 1.25 },
+    }),
   projects: z.record(z.string(), Project),
   /**
    * Fidelity to a design. The share of differing pixels a screen may keep, by

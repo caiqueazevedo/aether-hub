@@ -477,6 +477,20 @@ describe('what the files say, not the tools', () => {
     expect(hubs.get('team-front-end').sends.at(-1)!.run).toMatchObject({ status: 'failed', addUsage: { costUsd: expect.closeTo(0.3) } });
   });
 
+  it("records the cache hit rate in the specialist's run", async () => {
+    const hubs = new FakeHubs();
+    const runner = new FakeRunner({
+      'front-end:implement': (req) => {
+        req.onMessage({ type: 'assistant', message: { id: 'm1', model: 'claude-sonnet-5-5', usage: { input_tokens: 100, cache_creation_input_tokens: 100, cache_read_input_tokens: 800 } } });
+        writeFileSync(join(req.cwd, 'src/web/Cost.tsx'), 'export const Cost = 1;\n');
+        return { sessionId: 'front-end-session', sessionCostUsd: 1 };
+      },
+    });
+    expect((await runTask(task(), deps(runner, hubs))).phase).toBe('done');
+    const messages = hubs.get('team-front-end').sends.flatMap((s) => s.events.map((e) => e.message));
+    expect(messages).toContain('Cache: 80.0% de acerto (800 lidos, 100 criados)');
+  });
+
   it('hands a change refused in another area to its owner, whose own session resumes with the request', async () => {
     const runner = new FakeRunner({
       'tasks:refine': twoAreas,

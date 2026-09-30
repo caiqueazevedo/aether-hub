@@ -319,7 +319,12 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
     const cost = Math.max(0, result.sessionCostUsd - (resumeFrom?.costUsd ?? 0));
     charge(cost);
     const ok = result.subtype === 'success' && !result.isError;
-    await hub.send({ ...agentRun, status: ok ? 'done' : 'failed', addUsage: { costUsd: cost }, summary: result.text.slice(0, 300) || result.subtype }, []);
+    const cache = meter.cacheStats();
+    const cacheLine = `Cache: ${(cache.hitRate * 100).toFixed(1)}% de acerto (${cache.readTokens} lidos, ${cache.createdTokens} criados)`;
+    await hub.send(
+      { ...agentRun, status: ok ? 'done' : 'failed', addUsage: { costUsd: cost }, summary: result.text.slice(0, 300) || result.subtype },
+      [{ type: 'log', level: 'info', message: cacheLine, payload: cache }],
+    );
     if (switchedOff) throw new Stop('blocked', `${agents[watchedRole].name} desligado durante a execucao`);
     if (result.subtype === 'error_max_budget_usd') throw budgetStop('teto de gasto atingido');
     // First API error ends the task: an agent that never worked must not be "verified" and reviewed.
