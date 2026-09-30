@@ -72,10 +72,15 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
     store.save(state);
   }
   const branch = state.branch ?? `agent/${id}-${slugify(task.meta.title)}`;
-  const taskRun: HubRun = { externalId: id, title: `${id} · ${task.meta.title}` };
+  // Computed on use: the attempt number changes when the task leaves the backlog.
+  const runId = () => `${id}#${state.attempt ?? 1}`;
+  const taskRun = (): HubRun => ({
+    externalId: runId(),
+    title: `${id} · ${task.meta.title}${(state.attempt ?? 1) > 1 ? ` (tentativa ${state.attempt})` : ''}`,
+  });
   const policy = compilePolicy(config.bash.allow, config.bash.deny);
 
-  const report = (events: HubEvent[], extra: Partial<HubRun> = {}) => hub.send({ ...taskRun, ...extra }, events);
+  const report = (events: HubEvent[], extra: Partial<HubRun> = {}) => hub.send({ ...taskRun(), ...extra }, events);
 
   const move = async (to: Phase, reason: string, payload?: unknown) => {
     const from = state.phase;
@@ -107,7 +112,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
     const cwd = state.worktree!;
     const available = budget.available(state.spentUsd);
     if (available <= 0) throw new Stop('blocked', budget.exhausted(state.spentUsd) ?? 'sem orcamento');
-    const agentRun: HubRun = { externalId: `${id}:${role}:${state.iteration}`, title: `[${role}] ${id} · ${task.meta.title}` };
+    const agentRun: HubRun = { externalId: `${runId()}:${role}:${state.iteration}`, title: `[${role}] ${id} · ${task.meta.title}` };
     const buffer = new EventBuffer((events) => hub.send(agentRun, events));
     await hub.send({ ...agentRun, status: 'running', reopen: true }, [
       { type: 'stage', message: `${role} iniciado · ${request.model} · até US$ ${available.toFixed(2)}` },
@@ -194,7 +199,8 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
       await checkpoint();
       switch (state.phase) {
         case 'backlog':
-          await move('preparing', 'tarefa escolhida');
+          save({ attempt: (state.attempt ?? 0) + 1 });
+          await move('preparing', state.attempt > 1 ? `tentativa ${state.attempt}` : 'tarefa escolhida');
           break;
 
         case 'preparing': {

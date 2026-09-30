@@ -27,6 +27,12 @@ export interface IterationSnapshot {
 export interface TaskState {
   taskId: string;
   phase: Phase;
+  /**
+   * How many times the task has left the backlog. Every attempt reports under
+   * its own hub runs: a blocked attempt stays failed and a later one is not
+   * glued onto it (which is what made a 30-second run look 21 minutes long).
+   */
+  attempt: number;
   iteration: number;
   spentUsd: number;
   worktree: string | null;
@@ -49,6 +55,7 @@ export function freshState(taskId: string): TaskState {
   return {
     taskId,
     phase: 'backlog',
+    attempt: 0,
     iteration: 0,
     spentUsd: 0,
     worktree: null,

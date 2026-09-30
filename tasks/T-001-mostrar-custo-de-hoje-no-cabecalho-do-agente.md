@@ -4,10 +4,10 @@ title: Mostrar custo de hoje no cabeçalho do agente
 project: agent-hub
 complexity: 2
 priority: 1
-status: backlog
-branch: null
+status: done
+branch: agent/T-001-mostrar-custo-de-hoje-no-cabecalho-do-ag
 pr: null
-cost_usd: 0
+cost_usd: 0.3143
 blocked_reason: null
 ---
 

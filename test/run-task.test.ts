@@ -153,7 +153,7 @@ describe('runTask', () => {
 
     const state = JSON.parse(readFileSync(join(root, 'state', 'T-001.json'), 'utf8'));
     expect(state.history.map((h: { to: string }) => h.to)).toEqual(['preparing', 'context', 'planning', 'implementing', 'verifying', 'reviewing', 'deciding', 'delivering', 'done']);
-    expect(hub.runs()).toEqual(['T-001', 'T-001:planner:0', 'T-001:dev:0', 'T-001:reviewer:0']);
+    expect(hub.runs()).toEqual(['T-001#1', 'T-001#1:planner:0', 'T-001#1:dev:0', 'T-001#1:reviewer:0']);
   });
 
   it('sends red checks back to the developer, resuming the same session, and counts only new spend', async () => {
@@ -169,7 +169,7 @@ describe('runTask', () => {
     expect(devCalls[1].prompt).toContain('FAIL cost.test.ts');
     // dev: 1.0 then cumulative 2.0 → 1.0 new; + planner 0.5 + reviewer 0.5
     expect(readTask(join(root, 'tasks', 'T-001-custo.md')).meta.cost_usd).toBeCloseTo(3.0);
-    expect(hub.runs()).toContain('T-001:dev:1');
+    expect(hub.runs()).toContain('T-001#1:dev:1');
   });
 
   it('sends a severe finding back for a fix and delivers once the review is clean', async () => {
@@ -275,8 +275,8 @@ describe('runTask', () => {
     expect(outcome).toEqual({ phase: 'blocked', reason: expect.stringContaining('falta de credito') });
     expect(outcome).toMatchObject({ reason: expect.stringContaining('Credit balance is too low') });
     expect(runner.calls.map((c) => c.role)).toEqual(['dev']);
-    expect(hub.sends.find((s) => s.run.externalId === 'T-001:dev:0' && s.run.status)?.run.status).toBe('running');
-    expect(hub.sends.filter((s) => s.run.externalId === 'T-001:dev:0').at(-1)?.run.status).toBe('failed');
+    expect(hub.sends.find((s) => s.run.externalId === 'T-001#1:dev:0' && s.run.status)?.run.status).toBe('running');
+    expect(hub.sends.filter((s) => s.run.externalId === 'T-001#1:dev:0').at(-1)?.run.status).toBe('failed');
   });
 
   it('stops when the developer changed nothing, before paying for a review', async () => {
@@ -299,7 +299,11 @@ describe('runTask', () => {
     writeTask({ ...readTask(t.path), meta: { ...readTask(t.path).meta, status: 'backlog' } });
 
     const runner = new FakeRunner({ planner: () => ({ structured: plan }), dev: devCommits, reviewer: () => ({ structured: noFindings }) });
-    const again = await runTask(readTask(t.path), deps(runner, new FakeHub()));
+    const hub = new FakeHub();
+    const again = await runTask(readTask(t.path), deps(runner, hub));
     expect(again).toMatchObject({ phase: 'done' });
+    // The second attempt reports under its own runs, so the failed first one is not reopened or stretched.
+    expect(hub.runs()).toEqual(['T-001#2', 'T-001#2:planner:0', 'T-001#2:dev:0', 'T-001#2:reviewer:0']);
+    expect(hub.sends.filter((x) => x.run.externalId === 'T-001#2').at(-1)?.run.status).toBe('done');
   });
 });
