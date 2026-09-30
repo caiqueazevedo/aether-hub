@@ -10,6 +10,8 @@ import { exec } from './infra/exec.ts';
 import { hubDirectory, HttpTeamHub, NullHub, type HubDirectory, type TeamHub } from './infra/hub.ts';
 import { teamAgents } from './agents/roles.ts';
 import { runIntake } from './pipeline/intake.ts';
+import { refineRequest } from './pipeline/request.ts';
+import { watch } from './pipeline/watch.ts';
 import { runQueue } from './pipeline/queue.ts';
 import { runTask, type RunDeps, type RunOutcome } from './pipeline/run-task.ts';
 import { StateStore } from './tasks/state-store.ts';
@@ -102,6 +104,40 @@ async function cmdRun(args: string[]) {
   const outcome = await runTask(task, deps);
   log(`resultado: ${describeOutcome(outcome)}`);
   if (outcome.phase === 'blocked') process.exitCode = 2;
+}
+
+/**
+ * The team as a service: it hears about new requests over the hub's socket,
+ * details them with the Tech-lead, and works the board on its own. Ctrl+C once
+ * stops taking new work (what is running finishes); twice exits now, and the
+ * next watch resumes from the saved state.
+ */
+async function cmdWatch(args: string[]) {
+  const { values } = parseArgs({ args, options: { push: { type: 'boolean', default: false } } });
+  const config = await loadConfig(join(ROOT, 'team.config.ts'));
+  const team = teamHub(config);
+  const runner = sdkRunner(config);
+  const hubs = makeHubs(config, false);
+  const budget = new Budget(STATE, config.budget);
+  const tasks = new HubTaskStore(team);
+  const deps: RunDeps = { config, runner, hubs, store: new StateStore(STATE), budget, tasks, tasksDir: TASKS, push: values.push, log };
+
+  const stop = new AbortController();
+  process.on('SIGINT', () => {
+    if (stop.signal.aborted) process.exit(130);
+    log('parando: termino o que esta rodando e saio (Ctrl+C de novo sai agora)');
+    stop.abort();
+  });
+
+  log(`equipe de plantao em ${config.hub.url} · teto do dia US$ ${config.budget.perDayUsd} · por pedido US$ ${config.budget.perRequestUsd}`);
+  await watch({
+    team,
+    refine: (request) => refineRequest(request, { config, runner, hubs, team, tasks, budget, stateDir: STATE, log }),
+    queue: () => runQueue(deps),
+    log,
+    signal: stop.signal,
+  });
+  log('equipe fora de plantao');
 }
 
 function describeOutcome(outcome: RunOutcome): string {
@@ -207,6 +243,8 @@ async function cmdDoctor() {
     const reach = await fetch(`${config.hub.url}/ingest/control`, { headers: { Authorization: `Bearer ${techToken}` } }).then((r) => r.ok).catch(() => false);
     checks.push([`hub em ${config.hub.url}`, reach, 'suba o hub (pnpm dev em G:/agent-hub)']);
     if (reach) {
+      const backlog = await fetch(`${config.hub.url}/ingest/team/requests?status=new`, { headers: { Authorization: `Bearer ${techToken}` } }).then((r) => r.status).catch(() => 0);
+      checks.push(['backlog do hub', backlog === 200, backlog === 403 ? `o Tech-lead precisa estar no segmento "${config.hub.segment}" do hub` : `respondeu ${backlog}; o hub tem a migracao 0005?`]);
       const hubs = hubDirectory(config.hub.url, tokens, () => {});
       for (const agent of team.filter((a) => a.controllable && tokens[a.slug])) {
         const { desiredState } = await hubs(agent.slug).control();
@@ -273,6 +311,7 @@ async function cmdHubConnect() {
 const [command, ...rest] = process.argv.slice(2);
 const commands: Record<string, (a: string[]) => Promise<void>> = {
   run: cmdRun,
+  watch: cmdWatch,
   'task': async (a) => {
     if (a[0] !== 'add') throw new Error('uso: task add …');
     await cmdTaskAdd(a.slice(1));
@@ -289,7 +328,7 @@ const commands: Record<string, (a: string[]) => Promise<void>> = {
 
 const handler = command ? commands[command] : undefined;
 if (!handler) {
-  console.log('uso: team <run [--all] [--push] [--task T-001] [--no-hub] | intake <lista.md> --project <p> | task add … | status | backlog import | doctor | hub-connect>');
+  console.log('uso: team <watch [--push] | run [--all] [--push] [--task T-001] [--no-hub] | intake <lista.md> --project <p> | task add … | status | backlog import | doctor | hub-connect>');
   process.exitCode = 1;
 } else {
   handler(rest).catch((err: Error) => {
