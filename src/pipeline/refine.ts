@@ -79,6 +79,9 @@ export function alreadyRefined(meta: TaskMeta): boolean {
 
 /** Writes the child tasks of a split demand, after the current last id, keeping the parent's priority. */
 export function writeChildren(parent: TaskFile, items: z.infer<typeof SplitItem>[], tasksDir: string): TaskFile[] {
+  // A retry after a crash between writing the children and closing the parent must not write them twice.
+  const existing = listTasks(tasksDir).filter((t) => t.meta.parent === parent.meta.id);
+  if (existing.length) return existing;
   const children: TaskFile[] = [];
   for (const item of items) {
     const id = nextTaskId([...listTasks(tasksDir), ...children]);

@@ -2,14 +2,18 @@ import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { stringify } from 'yaml';
 import { z } from 'zod';
+import { slugify } from '../infra/git.ts';
 import type { Transition } from '../tasks/state-store.ts';
+
+/** The types the workspace site accepts; anything else fails its build (platform/src/content/config.ts). */
+export const DOC_TYPES = ['feature', 'bugfix', 'hotfix', 'refactor', 'enhancement', 'task', 'release', 'audit'] as const;
 
 export const DocRecord = z.object({
   /** English kebab-case, the task folder name. */
-  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,60}$/),
+  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,59}$/),
   /** One of the project's existing feature folders in the workspace, or `geral`. */
-  funcionalidade: z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/),
-  type: z.enum(['feature', 'bugfix', 'refactor', 'enhancement', 'task', 'docs', 'test', 'chore']),
+  funcionalidade: z.string().min(1),
+  type: z.enum(DOC_TYPES),
   problem: z.string().min(1),
   solution: z.string().min(1),
   technical: z.string().min(1),
@@ -18,20 +22,41 @@ export const DocRecord = z.object({
 
 export type DocRecord = z.infer<typeof DocRecord>;
 
-export const DOC_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['slug', 'funcionalidade', 'type', 'problem', 'solution', 'technical', 'pr_body'],
-  properties: {
-    slug: { type: 'string', description: 'English kebab-case, e.g. show-today-cost-in-agent-header.' },
-    funcionalidade: { type: 'string', description: 'One of the existing feature folders listed in the prompt, or "geral".' },
-    type: { type: 'string', enum: ['feature', 'bugfix', 'refactor', 'enhancement', 'task', 'docs', 'test', 'chore'] },
-    problem: { type: 'string', description: 'Portuguese (pt-BR): what had to be solved and why.' },
-    solution: { type: 'string', description: 'Portuguese (pt-BR): the approach, at a high level.' },
-    technical: { type: 'string', description: 'Portuguese (pt-BR): decisions, files touched, gotchas, trade-offs.' },
-    pr_body: { type: 'string', description: 'Portuguese (pt-BR) markdown for the pull request.' },
-  },
-} as const;
+const RawDoc = DocRecord.extend({ slug: z.string(), funcionalidade: z.string(), type: z.string() });
+
+/**
+ * The sub-agent's record, made safe by code rather than rejected after the
+ * whole task was paid for: a slug the site can route, a feature folder that
+ * already exists (a new one would show up in the published workspace), and a
+ * type the site's schema accepts.
+ */
+export function normalizeDoc(raw: unknown, input: { folders: string[]; title: string }): DocRecord {
+  const r = RawDoc.parse(raw);
+  const funcionalidade = r.funcionalidade.trim();
+  return DocRecord.parse({
+    ...r,
+    slug: slugify(r.slug, 60) || slugify(input.title, 60) || 'task',
+    funcionalidade: input.folders.includes(funcionalidade) ? funcionalidade : 'geral',
+    type: (DOC_TYPES as readonly string[]).includes(r.type) ? r.type : 'task',
+  });
+}
+
+export function docSchema(folders: string[]) {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['slug', 'funcionalidade', 'type', 'problem', 'solution', 'technical', 'pr_body'],
+    properties: {
+      slug: { type: 'string', description: 'English kebab-case, at most 60 characters, e.g. show-today-cost-in-agent-header.' },
+      funcionalidade: { type: 'string', enum: folders },
+      type: { type: 'string', enum: [...DOC_TYPES] },
+      problem: { type: 'string', description: 'Portuguese (pt-BR): what had to be solved and why.' },
+      solution: { type: 'string', description: 'Portuguese (pt-BR): the approach, at a high level.' },
+      technical: { type: 'string', description: 'Portuguese (pt-BR): decisions, files touched, gotchas, trade-offs.' },
+      pr_body: { type: 'string', description: 'Portuguese (pt-BR) markdown for the pull request.' },
+    },
+  };
+}
 
 /** The project's existing feature folders in the workspace: what the sub-agent may pick from. */
 export function featureFolders(workspace: string): string[] {
@@ -72,7 +97,8 @@ export function renderTaskDoc(doc: DocRecord, facts: TaskDocFacts): string {
     end_date: day(facts.now),
     project: facts.project,
     funcionalidade: doc.funcionalidade,
-    stack: facts.stack,
+    // The site takes a string or no key at all; null fails its build.
+    ...(facts.stack ? { stack: facts.stack } : {}),
     coverage: null,
     refs: { task: facts.taskId, commits: facts.commits, pr: facts.pr },
   }).trimEnd();

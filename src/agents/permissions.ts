@@ -1,4 +1,5 @@
-import { isAbsolute, relative, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
 import { matchesAny, toRepoPath } from '../pipeline/areas.ts';
 
@@ -31,6 +32,33 @@ export function splitCommand(command: string): string[] {
     .filter(Boolean);
 }
 
+/** The worktree's package.json scripts, read on every call: package.json is shared, so a specialist may edit it. */
+export function readScripts(root: string): Record<string, string> {
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts?: Record<string, string> };
+    return pkg.scripts ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** Hooks pnpm runs on install: a `postinstall` is as much a command as the one typed. */
+const INSTALL_HOOKS = ['preinstall', 'install', 'postinstall', 'preprepare', 'prepare', 'postprepare'];
+
+/**
+ * What a pnpm segment really runs: the bodies of the scripts it names (with
+ * their pre/post hooks), the install hooks, and whatever those call in turn.
+ * `pnpm run deploy` reads as harmless; its body is `wrangler deploy`.
+ */
+export function scriptBodies(segment: string, scripts: Record<string, string>, depth = 0): string[] {
+  if (depth > 3) return [];
+  const m = /^pnpm\s+(?:run\s+)?([\w:.-]+)/.exec(segment.trim());
+  if (!m) return [];
+  const names = ['install', 'i', 'add'].includes(m[1]) ? INSTALL_HOOKS : [`pre${m[1]}`, m[1], `post${m[1]}`];
+  const bodies = names.map((n) => scripts[n]).filter((b): b is string => typeof b === 'string');
+  return bodies.flatMap((b) => [b, ...splitCommand(b).flatMap((s) => scriptBodies(s, scripts, depth + 1))]);
+}
+
 /**
  * Decides whether a Bash command may run. The deny list wins over everything
  * and is checked against the whole command, so `ls && git push` is refused
@@ -42,14 +70,20 @@ export function splitCommand(command: string): string[] {
  * are held to the worktree separately, so an allowed `cat` cannot read the
  * shell history or ~/.ssh.
  */
-export function judgeBash(command: string, policy: BashPolicy): BashVerdict {
+export function judgeBash(command: string, policy: BashPolicy, scripts: Record<string, string> = {}): BashVerdict {
   if (SMUGGLING.test(command)) return { allow: false, kind: 'deny', reason: 'substituicao de comando nao e permitida' };
   if (ENV_EXPANSION.test(command)) return { allow: false, kind: 'deny', reason: 'expansao de variavel de ambiente nao e permitida' };
-  // A commit message is prose ("docs: describe /ingest route"), not a path; the rest of the command still counts.
+  // A commit message is prose ("docs: explain the deploy"), not a path or a command; the rest of the line still counts.
   const withoutMessages = command.replace(/(-m|--message)\s+("[^"]*"|'[^']*')/g, '$1 MSG');
   if (OUTSIDE_PATH.test(withoutMessages)) return { allow: false, kind: 'deny', reason: 'caminho fora da worktree (absoluto, ~ ou ..)' };
-  const denied = policy.deny.find((re) => re.test(command));
+  const denied = policy.deny.find((re) => re.test(withoutMessages));
   if (denied) return { allow: false, kind: 'deny', reason: `bloqueado pela regra ${denied.source}` };
+  for (const body of splitCommand(withoutMessages).flatMap((s) => scriptBodies(s, scripts))) {
+    const hit = policy.deny.find((re) => re.test(body));
+    if (hit || SMUGGLING.test(body) || ENV_EXPANSION.test(body)) {
+      return { allow: false, kind: 'deny', reason: `o script do package.json roda algo proibido: ${body.slice(0, 120)}` };
+    }
+  }
   // Redirecting output is how a harmless command overwrites a file outside the plan.
   if (/(^|[^0-9&])>>?(?!&)/.test(command.replace(/2>&1/g, ''))) {
     return { allow: false, kind: 'ask', reason: 'redirecionamento para arquivo; use Write/Edit' };
@@ -133,7 +167,7 @@ export function judgeTool(req: ToolRequest, policy: BashPolicy): ToolVerdict {
   if (req.blockedPath && !insideRoot(req.blockedPath, req.root)) {
     return { allow: false, kind: 'deny', reason: `acesso fora da worktree: ${req.blockedPath}` };
   }
-  if (req.tool === 'Bash') return judgeBash(typeof req.input.command === 'string' ? req.input.command : '', policy);
+  if (req.tool === 'Bash') return judgeBash(typeof req.input.command === 'string' ? req.input.command : '', policy, readScripts(req.root));
   if (FILE_TOOLS.has(req.tool)) {
     for (const p of toolPaths(req.tool, req.input)) {
       if (!insideRoot(p, req.root)) return { allow: false, kind: 'deny', reason: `caminho fora da worktree: ${p}` };

@@ -54,7 +54,7 @@ async function cmdRun(args: string[]) {
   log(`${task.meta.id}: ${task.meta.title} (${task.meta.project}, complexidade ${task.meta.complexity ?? 'a definir pelo Tasks'})`);
   const outcome = await runTask(task, {
     config,
-    runner: new SdkRunner(apiKey),
+    runner: new SdkRunner(apiKey, join(STATE, 'agent-sandbox')),
     hubs: makeHubs(config, values['no-hub']),
     store: new StateStore(STATE),
     budget: new Budget(STATE, config.budget),
@@ -72,7 +72,8 @@ async function cmdTaskAdd(args: string[]) {
     options: {
       project: { type: 'string' },
       title: { type: 'string' },
-      complexity: { type: 'string', default: '3' },
+      // No default: an unset complexity is the Tasks sub-agent's call, a set one is the Caique's.
+      complexity: { type: 'string' },
       priority: { type: 'string', default: '3' },
       brief: { type: 'string' },
       'brief-file': { type: 'string' },
@@ -81,7 +82,13 @@ async function cmdTaskAdd(args: string[]) {
   if (!values.project || !values.title) throw new Error('uso: task add --project <p> --title "<titulo>" [--brief "..." | --brief-file f] [--complexity 1-5] [--priority 1-5]');
   const brief = values['brief-file'] ? readFileSync(values['brief-file'], 'utf8') : (values.brief ?? '');
   const id = nextTaskId(listTasks(TASKS));
-  const meta = TaskMeta.parse({ id, title: values.title, project: values.project, complexity: Number(values.complexity), priority: Number(values.priority) });
+  const meta = TaskMeta.parse({
+    id,
+    title: values.title,
+    project: values.project,
+    complexity: values.complexity ? Number(values.complexity) : null,
+    priority: Number(values.priority),
+  });
   const path = join(TASKS, `${id}-${slugify(values.title)}.md`);
   writeTask({ path, meta, brief: brief.trim() || '_Escreva aqui o que precisa ser feito e como saber que ficou pronto._' });
   log(`criada ${path}`);

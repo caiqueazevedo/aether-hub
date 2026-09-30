@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { query, type AgentDefinition, type CanUseTool, type EffortLevel } from '@anthropic-ai/claude-agent-sdk';
 import type { StreamMessage } from './stream-to-events.ts';
 
@@ -64,7 +66,7 @@ const ENV_PASSTHROUGH = [
   'OS', 'LANG', 'TERM', 'PNPM_HOME', 'NODE_OPTIONS',
 ];
 
-export function agentEnv(apiKey: string, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function agentEnv(apiKey: string, sandbox: string, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
   for (const k of ENV_PASSTHROUGH) {
     const v = source[k];
@@ -73,6 +75,15 @@ export function agentEnv(apiKey: string, source: NodeJS.ProcessEnv = process.env
   return {
     ...env,
     ANTHROPIC_API_KEY: apiKey,
+    // Anything an agent runs — a script, a test it wrote — must not find the
+    // Caique's logins. wrangler and gh read their config from here and find
+    // none, and git gets no credential helper: it commits, it never authenticates.
+    XDG_CONFIG_HOME: join(sandbox, 'config'),
+    GH_CONFIG_DIR: join(sandbox, 'gh'),
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'credential.helper',
+    GIT_CONFIG_VALUE_0: '',
     // Subagents may not spawn their own, and at most four run at once.
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1',
     CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '4',
@@ -80,7 +91,14 @@ export function agentEnv(apiKey: string, source: NodeJS.ProcessEnv = process.env
 }
 
 export class SdkRunner implements AgentRunner {
-  constructor(private readonly apiKey: string) {}
+  /** `sandbox`: an empty directory standing in for the user's config dirs (see agentEnv). */
+  constructor(
+    private readonly apiKey: string,
+    private readonly sandbox: string,
+  ) {
+    mkdirSync(join(sandbox, 'config'), { recursive: true });
+    mkdirSync(join(sandbox, 'gh'), { recursive: true });
+  }
 
   async run(req: AgentRequest): Promise<AgentResult> {
     const abortController = new AbortController();
@@ -106,7 +124,7 @@ export class SdkRunner implements AgentRunner {
         resume: req.resume,
         maxBudgetUsd: req.maxBudgetUsd,
         maxTurns: req.maxTurns,
-        env: agentEnv(this.apiKey),
+        env: agentEnv(this.apiKey, this.sandbox),
         abortController,
       },
     });

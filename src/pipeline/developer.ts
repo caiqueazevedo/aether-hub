@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AreaRequest } from './areas.ts';
 import { formatFindings, type Finding } from './reviewer.ts';
 
 export function devPrompt(input: {
@@ -9,7 +10,10 @@ export function devPrompt(input: {
   planText: string;
   context: string | null;
   lessons: string | null;
+  /** What other areas asked this one to change in its own files. */
+  requests?: AreaRequest[];
 }): string {
+  const requests = input.requests?.length ? `\n## Requests from other areas\n${formatRequests(input.requests)}\n` : '';
   return `# Task ${input.taskId}: ${input.title}
 
 ## Brief
@@ -23,7 +27,7 @@ ${input.planText}
 
 ## Dossier: what the code graph says about this task
 ${input.context ?? '_No graph available; use the explorer subagent to find your way._'}
-${input.lessons ? `\n## Lessons from earlier tasks in this project\n${input.lessons}\n` : ''}
+${input.lessons ? `\n## Lessons from earlier tasks in this project\n${input.lessons}\n` : ''}${requests}
 ## How to finish
 1. Implement your part with tests for the behaviour you add or change.
 2. Run the project's checks (see .claude/quality.json) and make them pass.
@@ -40,6 +44,23 @@ ${input.failures ? `\n## Failing checks\n${input.failures}\n` : ''}${
     input.findings.length ? `\n## Review findings to address\n${formatFindings(input.findings)}\n` : ''
   }${input.supervisorNote ? `\n## Supervisor's note\n${input.supervisorNote}\n` : ''}
 If a finding is wrong, do not change the code for it; explain why in your final message.`;
+}
+
+function formatRequests(requests: AreaRequest[]): string {
+  return requests
+    .map((r) => `The ${r.from} specialist could not change ${r.paths.map((p) => `\`${p}\``).join(', ')} (your area). Its summary:\n> ${r.note.trim().replace(/\n/g, '\n> ')}`)
+    .join('\n\n');
+}
+
+/** A specialist asked to change its own files for another area that was refused them. */
+export function requestPrompt(requests: AreaRequest[]): string {
+  return `# Requests from other areas
+
+${formatRequests(requests)}
+
+Make the change these requests need, in your area, with tests for the behaviour.
+Run the checks and commit. If a request is wrong, change nothing for it and say
+why in your final message.`;
 }
 
 export const SupervisorVerdict = z.object({

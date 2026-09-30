@@ -42,7 +42,14 @@ export async function deliver(input: DeliverInput): Promise<DeliverResult> {
       cwd: input.worktree,
       timeoutMs: 120_000,
     });
-    if (pr.code !== 0) return { ok: false, reason: `branch enviada, mas o PR falhou: ${(pr.stderr || pr.stdout).trim().slice(0, 300)}` };
+    if (pr.code !== 0) {
+      // A retry after the PR was opened: that PR is the delivery.
+      const existing = /already exists/i.test(pr.stderr + pr.stdout)
+        ? await exec(`gh pr view ${input.branch} --json url --jq .url`, { cwd: input.worktree, timeoutMs: 60_000 })
+        : null;
+      if (existing?.code === 0 && existing.stdout.trim()) return { ok: true, pr: existing.stdout.trim(), commits };
+      return { ok: false, reason: `branch enviada, mas o PR falhou: ${(pr.stderr || pr.stdout).trim().slice(0, 300)}` };
+    }
     return { ok: true, pr: pr.stdout.trim().split('\n').pop() ?? null, commits };
   } finally {
     rmSync(dir, { recursive: true, force: true });

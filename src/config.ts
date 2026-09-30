@@ -60,6 +60,12 @@ export const TeamConfig = z.object({
     opus: z.string(),
     sonnet: z.string(),
   }),
+  /** USD per million tokens by model id: prices a run the SDK could not report, such as one aborted from the hub. */
+  prices: z.record(z.string(), z.object({ input: z.number(), output: z.number() })).default({
+    'claude-fable-5-1': { input: 10, output: 50 },
+    'claude-opus-5-5': { input: 4, output: 20 },
+    'claude-sonnet-5-5': { input: 2, output: 10 },
+  }),
   projects: z.record(z.string(), Project),
   bash: z.object({
     /** A command segment must match one of these to run (regex source, anchored by the author). */

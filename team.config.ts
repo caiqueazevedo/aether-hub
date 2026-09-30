@@ -30,7 +30,8 @@ export default defineConfig({
   bash: {
     allow: [
       '^pnpm (install|test|lint|typecheck|build)( |$)',
-      '^pnpm (run [\\w:-]+|exec (vitest|tsc|eslint))( |$)',
+      // Scripts by name only; their bodies are judged against the deny list too.
+      '^pnpm (run (test|lint|typecheck|build|format)|exec (vitest|tsc|eslint))( |$)',
       '^pnpm vitest( |$)',
       '^npx (vitest|tsc|eslint)( |$)',
       '^git (status|diff|log|show|add|commit|branch --show-current|rev-parse|ls-files)( |$)',
@@ -45,6 +46,9 @@ export default defineConfig({
       '\\b(curl|wget|Invoke-WebRequest|iwr)\\b',
       '\\.env',
       '\\b(wrangler|supabase|gh|vercel|firebase|eas|npm publish|pnpm publish)\\b',
+      '\\b(pnpm|npm|yarn)\\s+(run\\s+)?deploy\\b',
+      // find reads; with these it writes, deletes or runs anything.
+      '\\bfind\\b[^|;&]*\\s-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)\\b',
       '\\b(sudo|chmod|chown)\\b',
     ],
   },

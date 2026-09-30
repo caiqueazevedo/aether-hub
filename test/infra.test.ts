@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventBuffer, describeTool, toEvents } from '../src/agents/stream-to-events.ts';
 import { agentEnv } from '../src/agents/runner.ts';
 import { Budget, localDay } from '../src/infra/budget.ts';
-import { tail } from '../src/infra/exec.ts';
+import { exec, tail } from '../src/infra/exec.ts';
 import { slugify } from '../src/infra/git.ts';
 import { HttpHub, MAX_BATCH } from '../src/infra/hub.ts';
 import { symbolsIn, gatherContext } from '../src/pipeline/context.ts';
@@ -136,10 +136,25 @@ describe('slugify', () => {
 
 describe('agent environment', () => {
   it('passes the system basics and the key, and nothing else from the host', () => {
-    const env = agentEnv('sk-test', { PATH: '/bin', USERPROFILE: 'C:/u', SUPABASE_SERVICE_ROLE_KEY: 'secret', GEMINI_API_KEY: 'g' });
+    const env = agentEnv('sk-test', 'S:/sandbox', { PATH: '/bin', USERPROFILE: 'C:/u', SUPABASE_SERVICE_ROLE_KEY: 'secret', GEMINI_API_KEY: 'g' });
     expect(env).toMatchObject({ PATH: '/bin', USERPROFILE: 'C:/u', ANTHROPIC_API_KEY: 'sk-test', CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1' });
     expect(env).not.toHaveProperty('SUPABASE_SERVICE_ROLE_KEY');
     expect(env).not.toHaveProperty('GEMINI_API_KEY');
+  });
+
+  it('hides the logins of wrangler, gh and git from anything an agent runs', () => {
+    const env = agentEnv('sk-test', 'S:/sandbox', { APPDATA: 'C:/u/AppData/Roaming', XDG_CONFIG_HOME: 'C:/u/.config' });
+    expect(env.XDG_CONFIG_HOME).toBe(join('S:/sandbox', 'config'));
+    expect(env.GH_CONFIG_DIR).toBe(join('S:/sandbox', 'gh'));
+    expect(env).toMatchObject({ GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '' });
+  });
+
+  it('really leaves git with no credential helper', async () => {
+    const env = { ...process.env, ...agentEnv('sk-test', dir, process.env) };
+    const r = await exec('git config --get-all credential.helper', { cwd: dir, timeoutMs: 30_000, env });
+    // An empty value resets every helper configured before it (system, global), and the env's comes last.
+    const values = r.stdout.replace(/\r/g, '').split('\n').slice(0, -1);
+    expect(values.at(-1)).toBe('');
   });
 });
 

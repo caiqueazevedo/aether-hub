@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compilePolicy, insideRoot, judgeBash, judgeTool, makeCanUseTool, PROFILES, splitCommand, type Profile } from '../src/agents/permissions.ts';
 import { gate } from '../src/pipeline/gate.ts';
@@ -63,10 +66,53 @@ describe('judgeBash', () => {
     expect(judgeBash(cmd, policy)).toMatchObject({ allow: false, kind: 'deny' });
   });
 
-  it('does not mistake prose in a commit message for a path, but still checks the rest', () => {
+  it('does not mistake prose in a commit message for a path or a command, but still checks the rest', () => {
     expect(judgeBash('git commit -m "docs: describe /ingest route and ../ usage"', policy)).toEqual({ allow: true });
+    expect(judgeBash('git commit -m "docs: explain the deploy with wrangler"', policy)).toEqual({ allow: true });
     expect(judgeBash('git commit -m "x" && cat /etc/passwd', policy)).toMatchObject({ allow: false });
+    expect(judgeBash('git commit -m "x" && wrangler deploy', policy)).toMatchObject({ allow: false, kind: 'deny' });
     expect(judgeBash('git diff master..HEAD', policy)).toEqual({ allow: true });
+  });
+
+  it.each([
+    ['pnpm run deploy', 'deny'],
+    ['pnpm deploy', 'deny'],
+    ['pnpm run db:migrate:remote', 'ask'],
+    ['pnpm run seed:fake', 'ask'],
+    ['find src/worker -delete', 'deny'],
+    ['find . -maxdepth 0 -exec node -e "x" {} +', 'deny'],
+  ])('closes the doors a script name or find would open: %s (%s)', (cmd, kind) => {
+    expect(judgeBash(cmd, policy)).toMatchObject({ allow: false, kind });
+  });
+
+  describe('scripts from package.json', () => {
+    it.each([
+      ['pnpm test', { test: 'wrangler deploy && vitest run' }],
+      ['pnpm run build', { prebuild: 'gh pr merge 1', build: 'vite build' }],
+      ['pnpm install', { postinstall: 'wrangler d1 migrations apply db --remote' }],
+      ['pnpm test', { test: 'pnpm run ship', ship: 'wrangler deploy' }],
+      ['pnpm lint', { lint: 'echo $ANTHROPIC_API_KEY' }],
+    ])('judges what %s really runs', (cmd, scripts) => {
+      expect(judgeBash(cmd, policy, scripts)).toMatchObject({ allow: false, kind: 'deny', reason: expect.stringContaining('script') });
+    });
+
+    it('lets ordinary scripts through', () => {
+      expect(judgeBash('pnpm test', policy, { test: 'vitest run', typecheck: 'tsc -b' })).toEqual({ allow: true });
+      expect(judgeBash('pnpm install', policy, { test: 'vitest run' })).toEqual({ allow: true });
+    });
+
+    it('reads them from the worktree on every call, since a specialist may edit package.json', () => {
+      const root = mkdtempSync(join(tmpdir(), 'team-scripts-'));
+      try {
+        writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run' } }));
+        const judge = () => judgeTool({ profile: PROFILES.specialist('front-end', ['src/**']), root, tool: 'Bash', input: { command: 'pnpm test' } }, policy);
+        expect(judge()).toEqual({ allow: true });
+        writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'wrangler deploy' } }));
+        expect(judge()).toMatchObject({ allow: false, kind: 'deny' });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
   });
 });
 

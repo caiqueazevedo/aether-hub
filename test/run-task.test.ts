@@ -425,6 +425,129 @@ describe('switches', () => {
   });
 });
 
+describe('what the files say, not the tools', () => {
+  const twoAreas = () => ({ structured: refinement({ areas: ['front-end', 'back-end'], complexity: 3 }), sessionCostUsd: 0.05 });
+  const opts = { signal: new AbortController().signal, toolUseID: 't', requestId: 'r' } as Parameters<AgentRequest['canUseTool']>[2];
+
+  it('blocks a specialist that changed another area by any means, keeping the worktree to inspect', async () => {
+    const runner = new FakeRunner({
+      'front-end:implement': async (req, n) => {
+        // What a script or a test could do behind the tools' backs.
+        writeFileSync(join(req.cwd, 'src/worker/index.ts'), 'export const api = 2;\n');
+        return commitInArea(req, n);
+      },
+    });
+    const outcome = await runTask(task(), deps(runner, new FakeHubs()));
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'Front-end alterou arquivos fora do permitido: src/worker/index.ts' });
+    expect(runner.keys()).toEqual(['tasks:refine', 'front-end:implement']);
+    expect(existsSync(join(repo, '.worktrees', 'T-001'))).toBe(true);
+  });
+
+  it('commits what a specialist left uncommitted in its name, so the next agent starts clean', async () => {
+    const runner = new FakeRunner({
+      'front-end:implement': (req) => {
+        writeFileSync(join(req.cwd, 'src/web/Cost.tsx'), 'export const Cost = 1;\n');
+        return { sessionId: 'front-end-session', sessionCostUsd: 1 };
+      },
+    });
+    expect((await runTask(task(), deps(runner, new FakeHubs()))).phase).toBe('done');
+    expect(await sh('git log --format=%s master..agent/T-001-mostrar-custo', repo)).toContain('chore: include uncommitted changes from front-end');
+  });
+
+  it('charges what streamed when the SDK dies on an abort without a result', async () => {
+    const hubs = new FakeHubs();
+    const runner = new FakeRunner({
+      'front-end:implement': (req) =>
+        new Promise<Partial<AgentResult>>((_resolve, reject) => {
+          req.onMessage({ type: 'assistant', message: { id: 'm1', model: 'claude-sonnet-5-5', usage: { input_tokens: 100_000, output_tokens: 10_000 } } });
+          hubs.get('team-front-end').state = 'off';
+          req.signal.addEventListener('abort', () => reject(new Error('Operation aborted')));
+        }),
+    });
+    const outcome = await runTask(task(), deps(runner, hubs));
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'Front-end desligado durante a execucao' });
+    // sonnet: 100k × 2 + 10k × 10 = US$ 0.30, after the Tasks refinement's 0.05
+    expect(readTask(join(root, 'tasks', 'T-001-custo.md')).meta.cost_usd).toBeCloseTo(0.35);
+    expect(hubs.get('team-front-end').sends.at(-1)!.run).toMatchObject({ status: 'failed', addUsage: { costUsd: expect.closeTo(0.3) } });
+  });
+
+  it('hands a change refused in another area to its owner, whose own session resumes with the request', async () => {
+    const runner = new FakeRunner({
+      'tasks:refine': twoAreas,
+      'front-end:implement': async (req, n) => {
+        expect(await req.canUseTool('Edit', { file_path: join(req.cwd, 'src/worker/index.ts') }, opts)).toMatchObject({ behavior: 'deny' });
+        return { ...(await commitInArea(req, n)), text: 'Preciso que src/worker/index.ts exporte o custo do dia.' };
+      },
+      'back-end:request': commitInArea,
+    });
+    expect((await runTask(task(), deps(runner, new FakeHubs()))).phase).toBe('done');
+    expect(runner.keys()).toEqual([
+      'tasks:refine',
+      'tech-lead:plan',
+      'back-end:implement',
+      'front-end:implement',
+      'back-end:request',
+      'back-end:review',
+      'front-end:review',
+      'documentation:document',
+    ]);
+    const request = runner.find('back-end:request')[0];
+    expect(request.resume).toBe('back-end-session');
+    expect(request.prompt).toContain('`src/worker/index.ts`');
+    expect(request.prompt).toContain('exporte o custo do dia');
+  });
+
+  it("sends a finding in another area's file to that file's owner", async () => {
+    const crossArea = { summary: 'quebra', findings: [{ file: 'src/worker/index.ts', line: 1, severity: 4, title: 'rota nao devolve o custo', scenario: 'x' }] };
+    const runner = new FakeRunner({
+      'tasks:refine': twoAreas,
+      'front-end:review': (_r, n) => ({ structured: n <= 2 ? crossArea : noFindings }),
+    });
+    expect((await runTask(task(), deps(runner, new FakeHubs()))).phase).toBe('done');
+    const fixes = runner.calls.filter((c) => c.purpose === 'fix');
+    expect(fixes.map((c) => c.role)).toEqual(['back-end']);
+    expect(fixes[0].resume).toBe('back-end-session');
+    expect(fixes[0].prompt).toContain('rota nao devolve o custo');
+  });
+
+  it('keeps the reviews already paid for when a reviewer is paused, and asks only the missing one', async () => {
+    const hubs = new FakeHubs();
+    const t = task();
+    const first = new FakeRunner({
+      'tasks:refine': twoAreas,
+      'front-end:implement': async (req, n) => {
+        const r = await commitInArea(req, n);
+        hubs.get('team-front-end').state = 'paused'; // switched off right after it implemented
+        return r;
+      },
+    });
+    expect(await runTask(t, deps(first, hubs))).toEqual({ phase: 'reviewing', paused: true, reason: 'Front-end pausado' });
+    expect(first.keys().at(-1)).toBe('back-end:review');
+
+    hubs.get('team-front-end').state = 'online';
+    const second = new FakeRunner();
+    expect((await runTask(readTask(t.path), deps(second, hubs))).phase).toBe('done');
+    expect(second.keys()).toEqual(['front-end:review', 'documentation:document']);
+  });
+
+  it('leaves a finished task alone when asked to run it again', async () => {
+    const t = task({ status: 'done', pr: 'https://github.com/x/y/pull/1' });
+    const runner = new FakeRunner();
+    expect(await runTask(t, deps(runner, new FakeHubs()))).toEqual({ phase: 'done', pr: 'https://github.com/x/y/pull/1', doc: null });
+    expect(runner.calls).toHaveLength(0);
+    expect(readTask(t.path).meta.status).toBe('done');
+  });
+
+  it('files the task doc under an existing feature folder even when the sub-agent invents one', async () => {
+    const runner = new FakeRunner({
+      'documentation:document': () => ({ structured: { ...docRecord, slug: 'Show Today Cost', funcionalidade: 'Nova', type: 'docs' } }),
+    });
+    const outcome = await runTask(task(), deps(runner, new FakeHubs()));
+    expect('doc' in outcome && outcome.doc).toBe(join(root, 'ws', 'geral', 'show-today-cost', 'index.md'));
+    expect(existsSync(join(root, 'ws', 'Nova'))).toBe(false);
+  });
+});
+
 describe('failures', () => {
   it('stops at the first API refusal with the real reason', async () => {
     const runner = new FakeRunner({

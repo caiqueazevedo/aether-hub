@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Area } from '../pipeline/areas.ts';
+import type { Area, AreaRequest } from '../pipeline/areas.ts';
 import type { DocRecord } from '../pipeline/document.ts';
 import type { Plan } from '../pipeline/planner.ts';
-import type { AreaFinding } from '../pipeline/reviewer.ts';
+import type { AreaFinding, Finding } from '../pipeline/reviewer.ts';
 import type { VerifyResult } from '../pipeline/verifier.ts';
 import { assertTransition, type Phase } from './state-machine.ts';
 
@@ -54,6 +54,11 @@ export interface TaskState {
   lastFindings: AreaFinding[];
   /** Specialists that must fix something in the next round, decided by code. */
   pendingFix: Area[];
+  /** Changes a specialist was refused in another area's files, waiting for that area. */
+  requests: AreaRequest[];
+  requestRounds: number;
+  /** The reviews already paid for in this round, so a pause or a crash does not buy them again. */
+  reviewRound: { iteration: number; done: Partial<Record<Area, { summary: string; findings: Finding[] }>> } | null;
   docs: DocRecord | null;
   reviewSummary: string | null;
   /** What the supervisor asked for when it sent the task back; read by the next fix round. */
@@ -83,6 +88,9 @@ export function freshState(taskId: string): TaskState {
     lastVerify: null,
     lastFindings: [],
     pendingFix: [],
+    requests: [],
+    requestRounds: 0,
+    reviewRound: null,
     docs: null,
     reviewSummary: null,
     supervisorNote: null,

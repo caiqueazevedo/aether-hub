@@ -15,18 +15,19 @@ import {
 } from '../agents/roles.ts';
 import type { AgentRequest, AgentResult, AgentRunner, Role } from '../agents/runner.ts';
 import { EventBuffer, toEvents } from '../agents/stream-to-events.ts';
+import { UsageMeter } from '../agents/usage.ts';
 import type { Budget } from '../infra/budget.ts';
 import { exec } from '../infra/exec.ts';
-import { commitsAhead, createWorktree, diffAgainst, isClean, removeWorktree, slugify } from '../infra/git.ts';
+import { commitAll, commitsAhead, createWorktree, diffAgainst, headOf, isClean, removeWorktree, slugify, touchedSince } from '../infra/git.ts';
 import type { HubDirectory, HubEvent, HubRun } from '../infra/hub.ts';
 import { isTerminal, type Phase } from '../tasks/state-machine.ts';
 import type { StateStore, TaskState } from '../tasks/state-store.ts';
 import { updateTask, type TaskFile } from '../tasks/task-file.ts';
-import { routeFailure, writableFor, type Area, type AreaMap } from './areas.ts';
+import { AREAS, fixerOf, matchesAny, requestsFrom, routeFailure, toRepoPath, writableFor, type Area, type AreaMap } from './areas.ts';
 import { gatherContext } from './context.ts';
 import { deliver } from './deliver.ts';
-import { devPrompt, fixPrompt, SUPERVISOR_SCHEMA, SupervisorVerdict, supervisorPrompt } from './developer.ts';
-import { DOC_SCHEMA, DocRecord, docPrompt, featureFolders, renderTaskDoc, writeTaskDoc } from './document.ts';
+import { devPrompt, fixPrompt, requestPrompt, SUPERVISOR_SCHEMA, SupervisorVerdict, supervisorPrompt } from './developer.ts';
+import { docPrompt, docSchema, featureFolders, normalizeDoc, renderTaskDoc, writeTaskDoc } from './document.ts';
 import { gate, MODERATE, SEVERE, severeCount } from './gate.ts';
 import { checkLoop } from './loop-control.ts';
 import { PLAN_SCHEMA, planPrompt, planText, validatePlan } from './planner.ts';
@@ -87,16 +88,29 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
   const hubOf = (role: Role) => deps.hubs(agents[role].slug);
   const techHub = hubOf('tech-lead');
 
+  const id = initial.meta.id;
+  let state = store.load(id);
+  // Finished work is left alone: marking it in progress would make it the next task forever.
+  if (state.phase === 'done' || initial.meta.status === 'done') return { phase: 'done', pr: initial.meta.pr, doc: null };
+  if (state.phase === 'split' || initial.meta.status === 'split') return { phase: 'split', children: [] };
   let task = initial.meta.status === 'in_progress' ? initial : updateTask(initial, { status: 'in_progress', blocked_reason: null });
-  let state = store.load(task.meta.id);
-  const id = task.meta.id;
-  if (state.phase === 'done') return { phase: 'done', pr: task.meta.pr, doc: null };
-  if (state.phase === 'split') return { phase: 'split', children: [] };
   if (state.phase === 'blocked') {
     // The Caique put the task back in the backlog: start over in the same
     // worktree, with a fresh loop count — the old one is what blocked it.
     state = store.move(state, 'backlog', 'desbloqueada');
-    state = { ...state, iteration: 0, snapshots: [], blockedReason: null, supervisorNote: null, implemented: [], pendingFix: [], sessions: {} };
+    state = {
+      ...state,
+      iteration: 0,
+      snapshots: [],
+      blockedReason: null,
+      supervisorNote: null,
+      implemented: [],
+      pendingFix: [],
+      sessions: {},
+      requests: [],
+      requestRounds: 0,
+      reviewRound: null,
+    };
     store.save(state);
   }
   const branch = state.branch ?? `agent/${id}-${slugify(task.meta.title)}`;
@@ -144,16 +158,30 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
   const specialistModel = () =>
     complexity() >= 3 ? ({ model: config.models.opus, effort: 'high' } as const) : ({ model: config.models.sonnet, effort: 'medium' } as const);
 
+  const charge = (usd: number) => {
+    budget.record(usd);
+    save({ spentUsd: state.spentUsd + usd });
+  };
+
+  /**
+   * One agent run, reported on its own hub agent. Afterwards the worktree is
+   * audited: whatever the tools, the files are the truth, and a script or a
+   * test can write where Edit may not. Returns the writes the agent was
+   * refused in other areas' files, which become requests to their owners.
+   */
   const runAgent = async (
     role: Role,
     purpose: string,
     request: Run,
     profile: Profile,
     resumeFrom?: { id: string; costUsd: number },
-  ): Promise<AgentResult> => {
+  ): Promise<AgentResult & { deniedWrites: string[] }> => {
     const cwd = state.worktree!;
     const available = budget.available(state.spentUsd);
     if (available <= 0) throw new Stop('blocked', budget.exhausted(state.spentUsd) ?? 'sem orcamento');
+    // Every agent starts from a clean tree, so the audit sees only what this one did.
+    if (!(await isClean(cwd))) await commitAll(cwd, 'chore: include uncommitted changes');
+    const before = await headOf(cwd);
     const hub = hubOf(role);
     const agentRun: HubRun = { externalId: `${runId()}:${purpose}:${state.iteration}`, title: `[${purpose}] ${id} · ${task.meta.title}` };
     const buffer = new EventBuffer((events) => hub.send(agentRun, events));
@@ -173,7 +201,10 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
       }
     }, deps.controlPollMs ?? 15_000);
 
-    let result: AgentResult;
+    const meter = new UsageMeter(config.prices);
+    const deniedWrites: string[] = [];
+    let result: AgentResult | null = null;
+    let failure: unknown = null;
     try {
       result = await deps.runner.run({
         ...request,
@@ -189,28 +220,105 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
           policy,
           log: ({ tool, input, verdict }) => {
             if (verdict.allow) return;
+            const file = input.file_path ?? input.notebook_path;
+            if (verdict.reason.startsWith('fora da area') && typeof file === 'string') deniedWrites.push(toRepoPath(file, cwd));
             const target = String(input.command ?? input.file_path ?? input.path ?? input.pattern ?? '');
             buffer.push({ type: 'log', level: 'warn', message: `Negado (${verdict.kind}): ${tool} ${target}`.slice(0, 300), payload: verdict });
           },
         }),
-        onMessage: (m) => buffer.push(...toEvents(m, cwd)),
+        onMessage: (m) => {
+          meter.push(m);
+          buffer.push(...toEvents(m, cwd));
+        },
       });
+    } catch (err) {
+      failure = err;
     } finally {
       clearInterval(poll);
       await buffer.close();
     }
 
+    if (!result) {
+      // Aborted from the hub (the SDK process dies without a result) or crashed:
+      // no cost was reported, so what streamed is what the budget is charged.
+      const cost = meter.estimateUsd();
+      charge(cost);
+      const why = switchedOff ? 'desligado no hub' : String((failure as Error)?.message ?? failure);
+      await hub.send({ ...agentRun, status: 'failed', addUsage: { costUsd: cost }, summary: why.slice(0, 300) }, []);
+      if (switchedOff) throw new Stop('blocked', `${agents[watchedRole].name} desligado durante a execucao`);
+      throw failure;
+    }
+
     // A resumed session reports its cumulative cost; only the difference is new spend.
     const cost = Math.max(0, result.sessionCostUsd - (resumeFrom?.costUsd ?? 0));
-    budget.record(cost);
-    save({ spentUsd: state.spentUsd + cost });
+    charge(cost);
     const ok = result.subtype === 'success' && !result.isError;
     await hub.send({ ...agentRun, status: ok ? 'done' : 'failed', addUsage: { costUsd: cost }, summary: result.text.slice(0, 300) || result.subtype }, []);
     if (switchedOff) throw new Stop('blocked', `${agents[watchedRole].name} desligado durante a execucao`);
     if (result.subtype === 'error_max_budget_usd') throw new Stop('blocked', budget.exhausted(state.spentUsd) ?? 'teto de gasto atingido');
     // First API error ends the task: an agent that never worked must not be "verified" and reviewed.
     if (result.isError) throw new Stop('blocked', apiErrorReason(agents[role].name, result));
-    return result;
+
+    const touched = await touchedSince(cwd, before);
+    const outside = touched.filter((p) => !matchesAny(p, profile.writable));
+    if (outside.length) {
+      const more = outside.length > 5 ? ` (+${outside.length - 5})` : '';
+      throw new Stop('blocked', `${agents[role].name} alterou arquivos fora do permitido: ${outside.slice(0, 5).join(', ')}${more}`);
+    }
+    if (touched.length && !(await isClean(cwd))) await commitAll(cwd, `chore: include uncommitted changes from ${role}`);
+    return { ...result, deniedWrites };
+  };
+
+  /** The worktree goes when a task ends; failing to remove it must not undo a finished task. */
+  const dropWorktree = async () => {
+    try {
+      await removeWorktree(project.repo, state.worktree!);
+      save({ worktree: null });
+    } catch (err) {
+      log(`${id}: a worktree ${state.worktree} ficou: ${(err as Error).message}`);
+    }
+  };
+
+  /** Refused writes become requests to the owning area; paths nobody owns are only reported. */
+  const collectRequests = async (from: Area, result: { deniedWrites: string[]; text: string }) => {
+    const { requests, unowned } = requestsFrom(from, result.deniedWrites, result.text.slice(0, 1500), map);
+    if (unowned.length) await report([{ type: 'log', level: 'warn', message: `${agents[from].name} quis mudar ${unowned.join(', ')}, que nenhuma area possui` }]);
+    return requests;
+  };
+
+  /**
+   * Hands an area the changes other specialists were refused in its files. Its
+   * own session resumes when it has one. Capped: two areas asking each other
+   * back and forth is a plan problem, not something another round fixes.
+   */
+  const serveRequests = async (area: Area) => {
+    if (state.requestRounds >= MAX_REQUEST_ROUNDS) throw new Stop('blocked', `pedidos entre areas nao convergiram em ${MAX_REQUEST_ROUNDS} rodadas`);
+    const mine = state.requests.filter((r) => r.to === area);
+    await ensureAvailable(area);
+    const writable = writableFor(area, map);
+    const result = await runAgent(
+      area,
+      'request',
+      {
+        ...specialistModel(),
+        systemAppend: specialistPrompt(area, writable),
+        prompt: requestPrompt(mine),
+        allowedTools: [],
+        disallowedTools: SECRET_RULES,
+        agents: { explorer: { ...EXPLORER, model: config.models.sonnet } },
+        maxTurns: config.maxTurns.implement,
+      },
+      PROFILES.specialist(area, writable),
+      state.sessions[area],
+    );
+    const follow = await collectRequests(area, result);
+    save({
+      sessions: { ...state.sessions, [area]: { id: result.sessionId, costUsd: result.sessionCostUsd } },
+      implemented: state.implemented.includes(area) ? state.implemented : [...state.implemented, area],
+      requests: [...state.requests.filter((r) => r.to !== area), ...follow],
+      requestRounds: state.requestRounds + 1,
+    });
+    await report([{ type: 'stage', message: `${agents[area].name} atendeu ${[...new Set(mine.map((r) => agents[r.from].name))].join(', ')}` }]);
   };
 
   /** A role that answers in a schema must have answered; "success" without the object is a failure too. */
@@ -244,8 +352,11 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
     await move('fixing', `${reason} → ${targets.map((a) => agents[a].name).join(', ')}`);
   };
 
-  const areasOf = (findings: AreaFinding[], minSeverity: number) =>
-    state.implemented.filter((a) => findings.some((f) => f.area === a && f.severity >= minSeverity));
+  /** Who fixes findings of at least `minSeverity`: the owner of each finding's file, in the team's working order. */
+  const fixersOf = (findings: AreaFinding[], minSeverity: number): Area[] => {
+    const targets = new Set(findings.filter((f) => f.severity >= minSeverity).map((f) => fixerOf(f, map, state.worktree!)));
+    return [...new Set([...state.implemented, ...AREAS])].filter((a) => targets.has(a));
+  };
 
   try {
     while (!isTerminal(state.phase)) {
@@ -294,9 +405,8 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
             const children = writeChildren(task, verdict.items, deps.tasksDir);
             const ids = children.map((c) => c.meta.id);
             task = updateTask(task, { status: 'split', cost_usd: round(state.spentUsd) });
-            await removeWorktree(project.repo, state.worktree!);
-            save({ worktree: null });
             await move('split', `dividida em ${ids.join(', ')}`, { children: ids });
+            await dropWorktree();
             return { phase: 'split', children: ids };
           }
           task = updateTask(task, { areas: verdict.areas, criteria: verdict.criteria, complexity: verdict.complexity });
@@ -366,6 +476,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
                   planText: planText(state.plan, next),
                   context: state.context,
                   lessons: lessons(),
+                  requests: state.requests.filter((r) => r.to === next),
                 }),
                 allowedTools: [],
                 disallowedTools: SECRET_RULES,
@@ -374,11 +485,18 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
               },
               PROFILES.specialist(next, writable),
             );
+            const requests = await collectRequests(next, result);
             save({
               sessions: { ...state.sessions, [next]: { id: result.sessionId, costUsd: result.sessionCostUsd } },
               implemented: [...state.implemented, next],
+              // Requests to this area went into its prompt; what it could not do itself goes to the owners.
+              requests: [...state.requests.filter((r) => r.to !== next), ...requests],
             });
             await report([{ type: 'stage', message: `${agents[next].name} terminou (${result.subtype}, ${result.turns} turnos)` }]);
+            break;
+          }
+          if (state.requests.length) {
+            await serveRequests(state.requests[0].to);
             break;
           }
           // Green checks on untouched code prove nothing; stop before paying reviewers for an empty diff.
@@ -400,9 +518,9 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
 
         case 'reviewing': {
           const diff = await diffAgainst(state.worktree!, project.base);
-          const findings: AreaFinding[] = [];
-          const summaries: string[] = [];
+          const reviews = state.reviewRound?.iteration === state.iteration ? state.reviewRound : { iteration: state.iteration, done: {} };
           for (const area of state.implemented) {
+            if (reviews.done[area]) continue;
             await ensureAvailable(area);
             // A fresh session on purpose: the reviewer never saw the implementer's reasoning.
             const result = await runAgent(
@@ -428,10 +546,13 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
               PROFILES.readOnly(`${area} (revisao)`),
             );
             const review = Review.parse(structured(area, result));
-            findings.push(...review.findings.map((f) => ({ ...f, area })));
-            summaries.push(`**${agents[area].name}:** ${review.summary}`);
+            // Saved per area: a pause or a crash before the last review does not buy the earlier ones again.
+            reviews.done[area] = { summary: review.summary, findings: review.findings };
+            save({ reviewRound: { iteration: reviews.iteration, done: { ...reviews.done } } });
           }
-          save({ lastFindings: findings, reviewSummary: summaries.join('\n\n') });
+          const findings: AreaFinding[] = state.implemented.flatMap((a) => (reviews.done[a]?.findings ?? []).map((f) => ({ ...f, area: a })));
+          const summaries = state.implemented.map((a) => `**${agents[a].name}:** ${reviews.done[a]?.summary ?? ''}`);
+          save({ lastFindings: findings, reviewSummary: summaries.join('\n\n'), reviewRound: null });
           await move('deciding', `${findings.length} achado(s)`, { findings });
           break;
         }
@@ -444,7 +565,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
           }
           if (decision.kind === 'fix') {
             save({ supervisorNote: null });
-            await loopOrBlock(state.lastVerify!, areasOf(state.lastFindings, SEVERE), decision.reason);
+            await loopOrBlock(state.lastVerify!, fixersOf(state.lastFindings, SEVERE), decision.reason);
             break;
           }
           const result = await runAgent(
@@ -472,7 +593,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
             await move('documenting', `Tech-lead: ${verdict.reason}`, { decision: verdict, engine: 'fable' });
           } else {
             save({ supervisorNote: verdict.reason });
-            await loopOrBlock(state.lastVerify!, areasOf(state.lastFindings, MODERATE), `Tech-lead pediu correcao: ${verdict.reason}`);
+            await loopOrBlock(state.lastVerify!, fixersOf(state.lastFindings, MODERATE), `Tech-lead pediu correcao: ${verdict.reason}`);
           }
           break;
         }
@@ -480,6 +601,10 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
         case 'fixing': {
           const area = state.pendingFix[0];
           if (!area) {
+            if (state.requests.length) {
+              await serveRequests(state.requests[0].to);
+              break;
+            }
             await move('verifying', `rodada ${state.iteration} de correcoes feita`);
             break;
           }
@@ -494,7 +619,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
               prompt: fixPrompt({
                 iteration: state.iteration,
                 failures: state.lastVerify && !state.lastVerify.ok ? failureReport(state.lastVerify) : null,
-                findings: state.lastFindings.filter((f) => f.area === area),
+                findings: state.lastFindings.filter((f) => fixerOf(f, map, state.worktree!) === area),
                 supervisorNote: state.supervisorNote,
               }),
               allowedTools: [],
@@ -505,9 +630,13 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
             PROFILES.specialist(area, writable),
             state.sessions[area],
           );
+          const requests = await collectRequests(area, result);
           save({
             sessions: { ...state.sessions, [area]: { id: result.sessionId, costUsd: result.sessionCostUsd } },
             pendingFix: state.pendingFix.slice(1),
+            // A finding in its file can bring in an area that had not worked on the task; it is reviewed from now on.
+            implemented: state.implemented.includes(area) ? state.implemented : [...state.implemented, area],
+            requests: [...state.requests, ...requests],
           });
           await report([{ type: 'stage', message: `${agents[area].name} corrigiu (rodada ${state.iteration}, ${result.subtype})` }]);
           break;
@@ -515,6 +644,7 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
 
         case 'documenting': {
           const stat = await run(`git diff --stat ${project.base}...HEAD`, state.worktree!, 60_000);
+          const folders = project.workspace ? featureFolders(project.workspace) : ['geral'];
           const result = await runAgent(
             'documentation',
             'document',
@@ -531,17 +661,17 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
                 diffStat: stat.stdout.trim().slice(0, 4000),
                 verifyText: state.lastVerify?.steps.map((s) => `- \`${s.command}\`: ${s.ok ? 'ok' : 'falhou'}`).join('\n') ?? '',
                 reviewSummary: state.reviewSummary ?? '',
-                folders: project.workspace ? featureFolders(project.workspace) : ['geral'],
+                folders,
                 docsGlobs: project.docs,
               }),
               allowedTools: [],
               disallowedTools: SECRET_RULES,
-              outputSchema: DOC_SCHEMA,
+              outputSchema: docSchema(folders),
               maxTurns: config.maxTurns.documentation,
             },
             PROFILES.documentation(project.docs),
           );
-          const docs = DocRecord.parse(structured('documentation', result));
+          const docs = normalizeDoc(structured('documentation', result), { folders, title: task.meta.title });
           save({ docs });
           await move('delivering', `registro pronto: ${docs.funcionalidade}/${docs.slug}`);
           break;
@@ -561,28 +691,33 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
           const gitLog = await run(`git log --format=%h ${project.base}..HEAD`, state.worktree!, 60_000);
           const commits = gitLog.stdout.trim().split(/\s+/).filter(Boolean).reverse();
 
+          // The delivery exists from here on (maybe a PR): nothing after it may turn the task back into a retry.
           let docPath: string | null = null;
           if (project.workspace && state.docs) {
-            const content = renderTaskDoc(state.docs, {
-              taskId: id,
-              title: task.meta.title,
-              project: initial.meta.project,
-              stack: project.stack,
-              commits,
-              pr: result.pr,
-              costUsd: state.spentUsd,
-              iterations: state.iteration,
-              history: state.history,
-              now: now(),
-            });
-            docPath = writeTaskDoc(project.workspace, state.docs, content);
+            try {
+              const content = renderTaskDoc(state.docs, {
+                taskId: id,
+                title: task.meta.title,
+                project: initial.meta.project,
+                stack: project.stack,
+                commits,
+                pr: result.pr,
+                costUsd: state.spentUsd,
+                iterations: state.iteration,
+                history: state.history,
+                now: now(),
+              });
+              docPath = writeTaskDoc(project.workspace, state.docs, content);
+            } catch (err) {
+              log(`${id}: task doc nao gravada: ${(err as Error).message}`);
+              await report([{ type: 'log', level: 'warn', message: `task doc nao gravada: ${(err as Error).message}`.slice(0, 300) }]);
+            }
           }
 
           task = updateTask(task, { status: 'done', branch, pr: result.pr, cost_usd: round(state.spentUsd) });
-          await removeWorktree(project.repo, state.worktree!);
-          save({ worktree: null });
           const where = result.pr ? `PR rascunho: ${result.pr}` : `branch ${branch} com ${result.commits} commit(s)`;
           await move('done', `${where}${docPath ? ' · task doc gravada' : ''}`, { doc: docPath });
+          await dropWorktree();
           return { phase: 'done', pr: result.pr, doc: docPath };
         }
 
@@ -605,6 +740,9 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
 }
 
 const round = (usd: number) => Math.round(usd * 10_000) / 10_000;
+
+/** Rounds of cross-area requests one attempt may take before it is a plan problem. */
+const MAX_REQUEST_ROUNDS = 4;
 
 const API_ERRORS: Record<string, string> = {
   billing_error: 'a API recusou por falta de credito: adicione creditos no Console da Anthropic',

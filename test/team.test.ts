@@ -5,8 +5,9 @@ import { parse } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { compilePolicy, judgeTool, PROFILES } from '../src/agents/permissions.ts';
 import { teamAgents } from '../src/agents/roles.ts';
-import { globToRegExp, matchesAny, ownerOf, routeFailure, writableFor, type AreaMap } from '../src/pipeline/areas.ts';
-import { featureFolders, renderTaskDoc, writeTaskDoc, type DocRecord } from '../src/pipeline/document.ts';
+import { UsageMeter } from '../src/agents/usage.ts';
+import { fixerOf, globToRegExp, matchesAny, ownerOf, requestsFrom, routeFailure, writableFor, type AreaMap } from '../src/pipeline/areas.ts';
+import { DOC_TYPES, docSchema, featureFolders, normalizeDoc, renderTaskDoc, writeTaskDoc, type DocRecord } from '../src/pipeline/document.ts';
 import { planText, validatePlan } from '../src/pipeline/planner.ts';
 import { alreadyRefined, judgeRefinement, writeChildren } from '../src/pipeline/refine.ts';
 import { listTasks, TaskMeta, writeTask } from '../src/tasks/task-file.ts';
@@ -209,5 +210,71 @@ describe('task doc', () => {
     expect(featureFolders(dir)).toEqual(['geral', 'equipe']);
     expect(featureFolders(join(dir, 'nao-existe'))).toEqual(['geral']);
     expect(existsSync(join(dir, 'geral'))).toBe(false);
+  });
+
+  it('writes only what the workspace site accepts: no null stack, a type from its list', () => {
+    const front = parse(renderTaskDoc(doc, { ...facts, stack: null }).split('---')[1]);
+    expect(front).not.toHaveProperty('stack');
+    expect(DOC_TYPES).toEqual(['feature', 'bugfix', 'hotfix', 'refactor', 'enhancement', 'task', 'release', 'audit']);
+  });
+
+  it('fixes the record in code instead of blocking a task that was already paid for', () => {
+    const raw = { ...doc, slug: 'Show Today Cost!! In The Agent Header, Right Next To The Status Badge Please', funcionalidade: 'Nova', type: 'docs' };
+    const fixed = normalizeDoc(raw, { folders: ['geral', 'hub'], title: 'Mostrar custo' });
+    expect(fixed.slug).toMatch(/^show-today-cost-in-the-agent-header/);
+    expect(fixed.slug.length).toBeLessThanOrEqual(60);
+    expect(fixed).toMatchObject({ funcionalidade: 'geral', type: 'task' });
+    expect(normalizeDoc({ ...doc, slug: '!!!' }, { folders: ['hub'], title: 'Mostrar custo' }).slug).toBe('mostrar-custo');
+    expect(normalizeDoc(doc, { folders: ['geral', 'hub'], title: 'x' }).funcionalidade).toBe('hub');
+    expect(docSchema(['geral', 'hub']).properties.funcionalidade).toEqual({ type: 'string', enum: ['geral', 'hub'] });
+  });
+});
+
+describe('who does the work', () => {
+  const root = 'G:/agent-hub/.worktrees/T-001';
+  const finding = (file: string, area: 'front-end' | 'back-end') => ({ file, area });
+
+  it('sends a finding to the owner of its file, not to the reviewer who raised it', () => {
+    expect(fixerOf(finding('src/worker/routes/api.ts', 'front-end'), map, root)).toBe('back-end');
+    expect(fixerOf(finding(`${root}/src/web/App.tsx`, 'back-end'), map, root)).toBe('front-end');
+    expect(fixerOf(finding('package.json', 'front-end'), map, root)).toBe('front-end'); // shared: the reviewer may edit it
+    expect(fixerOf(finding('', 'back-end'), map, root)).toBe('back-end');
+  });
+
+  it('turns refused writes into requests to the owning areas', () => {
+    const { requests, unowned } = requestsFrom('front-end', ['src/shared/types.ts', 'migrations/0005.sql', 'src/shared/types.ts', 'README.md'], 'preciso do campo cost', map);
+    expect(requests).toEqual([{ from: 'front-end', to: 'back-end', paths: ['src/shared/types.ts', 'migrations/0005.sql'], note: 'preciso do campo cost' }]);
+    expect(unowned).toEqual(['README.md']);
+  });
+
+  it('does not write the children of a split twice after a crash', () => {
+    writeTask({ path: join(dir, 'T-007-x.md'), meta: TaskMeta.parse({ id: 'T-007', title: 'Demanda grande', project: 'agent-hub' }), brief: 'x' });
+    const parent = listTasks(dir)[0];
+    const items = ['Um item', 'Outro item'].map((title) => ({ title, brief: title, areas: ['back-end' as const], complexity: 2, acceptance_criteria: ['ok'] }));
+    const first = writeChildren(parent, items, dir);
+    const again = writeChildren(parent, items, dir);
+    expect(again.map((c) => c.meta.id)).toEqual(first.map((c) => c.meta.id));
+    expect(listTasks(dir)).toHaveLength(3);
+  });
+});
+
+describe('usage meter', () => {
+  const prices = { 'claude-opus-5-5': { input: 4, output: 20 }, 'claude-sonnet-5-5': { input: 2, output: 10 } };
+  const msg = (id: string, model: string, usage: object) => ({ type: 'assistant', message: { id, model, usage } });
+
+  it('prices what streamed, once per response, with cache writes and reads at their rates', () => {
+    const meter = new UsageMeter(prices);
+    meter.push(msg('m1', 'claude-opus-5-5', { input_tokens: 1000, output_tokens: 10 }));
+    meter.push(msg('m1', 'claude-opus-5-5', { input_tokens: 100_000, output_tokens: 10_000 })); // same response, final counts
+    meter.push(msg('m2', 'claude-sonnet-5-5', { input_tokens: 0, cache_creation_input_tokens: 80_000, cache_read_input_tokens: 1_000_000, output_tokens: 0 }));
+    meter.push({ type: 'user', message: { id: 'u1' } });
+    // opus: 100k×4 + 10k×20 = 0.6; sonnet: (1.25×80k + 0.1×1M)×2 = 0.4
+    expect(meter.estimateUsd()).toBeCloseTo(1.0);
+  });
+
+  it('charges an unknown model at the dearest known price, never at zero', () => {
+    const meter = new UsageMeter(prices);
+    meter.push(msg('m1', 'claude-new-9', { input_tokens: 1_000_000, output_tokens: 0 }));
+    expect(meter.estimateUsd()).toBeCloseTo(4);
   });
 });

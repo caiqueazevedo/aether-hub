@@ -12,11 +12,19 @@ interface ContentBlock {
   content?: unknown;
 }
 
+/** Token counts of one API response, as the Messages API reports them. */
+export interface Usage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_creation_input_tokens?: number;
+  cache_read_input_tokens?: number;
+}
+
 export interface StreamMessage {
   type: string;
   subtype?: string;
   parent_tool_use_id?: string | null;
-  message?: { content?: ContentBlock[] | string };
+  message?: { id?: string; model?: string; usage?: Usage; content?: ContentBlock[] | string };
   total_cost_usd?: number;
   /** Set on an assistant message the API refused (billing_error, authentication_failed…). */
   error?: string;

@@ -35,6 +35,27 @@ export async function removeWorktree(repo: string, path: string): Promise<void> 
   await git(repo, `worktree remove --force "${path}"`);
 }
 
+export async function headOf(cwd: string): Promise<string> {
+  return git(cwd, 'rev-parse HEAD');
+}
+
+/**
+ * Every path that differs from commit `since` — committed after it or still
+ * in the working tree, deletions included — plus untracked files. Ignored
+ * files never count. Run from a clean tree at `since`, this is exactly what
+ * one agent touched, however it did it (an editor tool, a script, a test).
+ */
+export async function touchedSince(cwd: string, since: string): Promise<string[]> {
+  const raw = async (args: string) => {
+    const r = await exec(`git ${args}`, { cwd, timeoutMs: GIT_TIMEOUT });
+    if (r.code !== 0) throw new Error(`git ${args} falhou (${r.code}): ${(r.stderr || r.stdout).trim()}`);
+    return r.stdout.split('\0').filter(Boolean);
+  };
+  const changed = await raw(`diff --name-only --no-renames -z ${since}`);
+  const untracked = await raw('ls-files --others --exclude-standard -z');
+  return [...new Set([...changed, ...untracked])].sort();
+}
+
 export async function isClean(cwd: string): Promise<boolean> {
   return (await git(cwd, 'status --porcelain')) === '';
 }
