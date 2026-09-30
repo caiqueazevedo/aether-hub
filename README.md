@@ -144,6 +144,38 @@ hooks do hub e preserva os outros.
   - Tokens e custo do subagente ainda não entram: estão no transcript local,
     que o hub não lê.
 
+## Backlog da equipe
+
+O backlog da equipe autônoma ([agent-team](../agent-team)) mora aqui, no D1.
+O Caique registra **pedidos** e a equipe os transforma em **tarefas** no quadro.
+
+| Tela | O que faz |
+|---|---|
+| `/backlog` | registrar um pedido (título; detalhes, projeto e prioridade opcionais) e ver todos, com os que esperam resposta primeiro |
+| `/backlog/:id` | a conversa entre Tasks e Tech-lead ao vivo, a caixa de resposta quando eles perguntam algo, e as tarefas que o pedido gerou |
+| `/board` | o quadro: Backlog · Em andamento · Bloqueadas · Concluídas. Uma tarefa bloqueada volta ao backlog pelo botão |
+
+Ciclo de um pedido: `new` → `refining` → (`needs_input` → resposta → `new`) → `refined`.
+Pode terminar também em `failed` ou `cancelled`.
+
+- **Ids sequenciais** (`P-001`, `T-001`), calculados dentro do próprio `INSERT`.
+- **A equipe é avisada pelo WebSocket** do `FleetRoom`:
+  - ela conecta em `/ingest/team/ws` com o token de agente;
+  - o socket dela recebe só as mensagens `request` e `task`, não os eventos
+    da frota;
+  - quem define a tag é o Worker, então um painel não entra no canal da
+    equipe.
+- **Rotas da equipe** (`/ingest/team/*`) só aceitam agentes do segmento
+  `TEAM_SEGMENT` (`aetherius` no `wrangler.jsonc`). O token do Willow não
+  escreve no quadro.
+  - `claim` é atômico: de dois pedidos simultâneos, um recebe 409.
+  - Um pedido em `refining` sem sinal há 30 min pode ser pego de novo,
+    porque o orquestrador caiu no meio.
+  - Enquanto o pedido não está em `refining`, toda escrita da equipe
+    responde 409. Assim, cancelar pela tela para a conversa.
+  - `POST /requests/:id/tasks` cria as tarefas e fecha o pedido num lote só.
+    Repetir a chamada devolve as mesmas tarefas.
+
 ## Desenvolvimento
 
 ```bash

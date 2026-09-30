@@ -1,4 +1,15 @@
-import type { AgentEvent, AgentSummary, DesiredState, Run, Segment, SegmentIcon } from '../../shared/types';
+import type {
+  AgentEvent,
+  AgentSummary,
+  BacklogRequest,
+  BoardTask,
+  DesiredState,
+  RequestDetail,
+  RequestMessage,
+  Run,
+  Segment,
+  SegmentIcon,
+} from '../../shared/types';
 
 export class ApiError extends Error {
   constructor(
@@ -41,6 +52,16 @@ export const api = {
   /** `null` releases the agent to "Sem segmento". */
   moveAgent: (agentSlug: string, segmentSlug: string | null) =>
     request<{ agent: AgentSummary }>(`/api/agents/${agentSlug}`, { method: 'PATCH', body: JSON.stringify({ segment: segmentSlug }) }).then((r) => r.agent),
+  requests: () => request<{ requests: BacklogRequest[] }>('/api/requests').then((r) => r.requests),
+  request: (id: string) => request<RequestDetail>(`/api/requests/${id}`),
+  createRequest: (input: { project: string; title: string; brief: string; priority: number }) =>
+    request<{ request: BacklogRequest }>('/api/requests', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.request),
+  answer: (id: string, text: string) =>
+    request<{ request: BacklogRequest; message: RequestMessage }>(`/api/requests/${id}/answer`, { method: 'POST', body: JSON.stringify({ text }) }),
+  cancelRequest: (id: string) => request<{ request: BacklogRequest }>(`/api/requests/${id}/cancel`, { method: 'POST' }).then((r) => r.request),
+  tasks: () => request<{ tasks: BoardTask[] }>('/api/tasks').then((r) => r.tasks),
+  patchTask: (id: string, patch: { priority?: number; status?: 'backlog' }) =>
+    request<{ task: BoardTask }>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then((r) => r.task),
   search: (slug: string, date: string, q: string) =>
     request<{ events: AgentEvent[] }>(`/api/agents/${slug}/search?date=${date}&q=${encodeURIComponent(q)}`).then((r) => r.events),
 };
