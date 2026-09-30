@@ -66,8 +66,11 @@ export default defineConfig({
       '\\.env',
       '\\b(wrangler|supabase|gh|vercel|firebase|eas|npm publish|pnpm publish)\\b',
       '\\b(pnpm|npm|yarn)\\s+(run\\s+)?deploy\\b',
-      // find reads; with these it writes, deletes or runs anything.
-      '\\bfind\\b[^|;&]*\\s-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)\\b',
+      // find reads; with these it writes, deletes or runs anything. Judged per command, so across quoted `;` too.
+      '\\bfind\\b[\\s\\S]*\\s-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)\\b',
+      // Allowed readers that run another program.
+      '\\brg\\b[\\s\\S]*\\s--pre\\b',
+      '--compress-program',
       '\\b(sudo|chmod|chown)\\b',
     ],
   },

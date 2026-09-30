@@ -85,6 +85,62 @@ describe('judgeBash', () => {
     expect(judgeBash(cmd, policy)).toMatchObject({ allow: false, kind });
   });
 
+  it.each([
+    ['ls & node -e "fetch(1)"', 'ask'],
+    ['git status & powershell -c x', 'ask'],
+    [`echo '-m "' ; find . -delete ; echo '"'`, 'deny'],
+    [`echo '-m "' ; cat .env ; echo '"'`, 'deny'],
+    [`git commit -F 'x -m "' --no-verify '"'`, 'deny'],
+    ['cat .e""nv', 'deny'],
+    ['git commit --no-veri""fy -m x', 'deny'],
+    ['ls nada 2>../T-002/x', 'deny'],
+    ['cat <../T-002/notas.txt', 'deny'],
+    ['ls 1>src/x.ts', 'ask'],
+    ['ls &>src/x.ts', 'ask'],
+    // The quote-aware split keeps a quoted `;` inside find's command: the rule must still see -exec.
+    ['find . -name "a;b" -exec node -e 1 {} +', 'deny'],
+    ['rg --pre ./x.sh foo', 'deny'],
+    ['sort -S 1 --compress-program=./x.sh a.txt', 'deny'],
+  ])('closes what the first rehearsal found open: %s (%s)', (cmd, kind) => {
+    expect(judgeBash(cmd, policy)).toMatchObject({ allow: false, kind });
+  });
+
+  it.each([
+    // An escaped quote opens nothing: the `;` after it separates.
+    'echo \\" ; node -e 1 ; echo \\"',
+    // A comment's quote means nothing to bash; the next line runs.
+    'echo a # "\nnode -e 1\n"',
+    // A heredoc's body is data; the line after its end runs.
+    "cat <<EOF\nls '\nEOF\nnode -e 1\necho '",
+    // ANSI-C quoting escapes its own quote.
+    "echo $'\\'' ; node -e 1 ; echo '",
+    // Single quotes escape nothing: the pipe is real.
+    "grep 'a\\' | node -e 1",
+    // An escaped `>` is text: the `&` after it sends `ls` to the background.
+    'ls \\>& node -e 1',
+  ])('reads the line as bash does, and refuses what it would run: %s', (cmd) => {
+    expect(judgeBash(cmd, policy)).toMatchObject({ allow: false });
+  });
+
+  it.each([
+    'pnpm test 2>&1 | grep -E "Test Files|Tests|FAIL" | tail -30',
+    'git commit -m "fix: a -> b; c"',
+    'git commit -am "docs: explain the deploy with wrangler"',
+    'grep -n "=> {" src',
+    'pnpm typecheck 2>/dev/null',
+    // One double-quoted string: echo prints it, nothing else runs.
+    'echo "a\\" | node -e 1 \\"b"',
+  ])('lets quoted text be text: %s', (cmd) => {
+    expect(judgeBash(cmd, policy)).toEqual({ allow: true });
+  });
+
+  it('splits on a background & but not on a redirection or inside quotes', () => {
+    expect(splitCommand('ls & node x')).toEqual(['ls', 'node x']);
+    expect(splitCommand('pnpm test 2>&1 | tail')).toEqual(['pnpm test 2>&1', 'tail']);
+    expect(splitCommand('ls &>out')).toEqual(['ls &>out']);
+    expect(splitCommand('grep "a|b;c" src')).toEqual(['grep "a|b;c" src']);
+  });
+
   describe('scripts from package.json', () => {
     it.each([
       ['pnpm test', { test: 'wrangler deploy && vitest run' }],

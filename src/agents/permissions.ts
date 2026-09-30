@@ -18,18 +18,184 @@ export function compilePolicy(allow: string[], deny: string[]): BashPolicy {
 const SMUGGLING = /\$\(|`|<\(|>\(/;
 /**
  * Variable expansion: `echo $ANTHROPIC_API_KEY` would print the team's key into
- * the transcript, and `cat $HOME/...` reaches outside the worktree.
+ * the transcript, and `cat $HOME/...` reaches outside the worktree. Any `${`
+ * too: its forms nest quotes in ways the parser below does not follow.
  */
-const ENV_EXPANSION = /\$\{?[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%/;
-/** A path that starts outside the worktree: absolute (POSIX, UNC, drive), home, or climbing out. */
-const OUTSIDE_PATH = /(^|[\s'"=(])(\/|\\\\|~|[A-Za-z]:[\\/])|(^|[\s'"=(\\/])\.\.([\\/]|$|\s)/;
+const ENV_EXPANSION = /\$\{|\$[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%/;
+/** A path that starts outside the worktree: absolute (POSIX, UNC, drive), home, or climbing out — also right after a redirection. */
+const OUTSIDE_PATH = /(^|[\s'"=(<>|;&])(\/|\\\\|~|[A-Za-z]:[\\/])|(^|[\s'"=(<>|;&\\/])\.\.([\\/]|$|\s)/;
+/** Redirections that write no file: the null device, or one descriptor copied onto another. */
+const HARMLESS_REDIRECT = /(?:\d|&)?>>?\s*\/dev\/null(?=\s|$)|\d?>&\d(?=\s|$)/g;
 
-/** Splits on the shell's command separators so each segment is judged alone. */
+/** One command of a command line, as bash would run it. */
+export interface Segment {
+  /** As typed. */
+  text: string;
+  /** Only what bash reads as syntax: quoted and escaped characters left out. A `>` here is a real redirection. */
+  bare: string;
+  /** Split on unquoted blanks, quotes kept; null when the line was cut conservatively. */
+  words: string[] | null;
+}
+
+/**
+ * Where reading the line as bash does could go wrong: a heredoc (its body is
+ * data, not commands) and ANSI-C quoting (`$'…'` escapes its own quotes).
+ */
+const UNSURE = /<<|\$'/;
+/** Every separator character, quoted or not, and every `&`: the cut that can only give more segments. */
+const EVERY_SEPARATOR = /&&|\|\||;|\|&?|&|\r?\n/;
+
+/**
+ * Splits a command line into the commands bash would run: on `;`, newlines,
+ * `|`, `||`, `|&`, `&&` and `&` outside quotes, but not on the `&` of a
+ * redirection (`2>&1`, `&>`). Single quotes take everything literally; inside
+ * double quotes and outside quotes a backslash escapes the next character.
+ * Where this reading could differ from bash's — a heredoc, `$'…'`, a comment,
+ * a quote left open — the line is cut at every separator character instead,
+ * quoted or not: more segments to judge, never fewer.
+ */
+export function parseCommand(command: string): Segment[] {
+  const conservative = (): Segment[] =>
+    command
+      .split(EVERY_SEPARATOR)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((text) => ({ text, bare: text, words: null }));
+  if (UNSURE.test(command)) return conservative();
+
+  const segments: Segment[] = [];
+  let text = '';
+  let bare = '';
+  let word = '';
+  let words: string[] = [];
+  let quote: "'" | '"' | null = null;
+  // The last character bash read as syntax: an escaped or quoted `>` does not make the next `&` a redirection.
+  let prev = '';
+  const endWord = () => {
+    if (word) words.push(word);
+    word = '';
+  };
+  const endSegment = () => {
+    endWord();
+    if (text.trim()) segments.push({ text: text.trim(), bare, words });
+    text = bare = '';
+    words = [];
+    prev = '';
+  };
+
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    const next = command[i + 1];
+    if (quote) {
+      text += c;
+      word += c;
+      if (c === quote) {
+        quote = null;
+        bare += c;
+      } else if (quote === '"' && c === '\\' && next !== undefined) {
+        text += next;
+        word += next;
+        i++;
+      }
+      continue;
+    }
+    if (c === '\\') {
+      text += c + (next ?? '');
+      word += c + (next ?? '');
+      i++;
+      prev = '';
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      quote = c;
+      text += c;
+      bare += c;
+      word += c;
+      prev = '';
+      continue;
+    }
+    // A comment: whatever quotes it holds mean nothing to bash.
+    if (c === '#') return conservative();
+    if (c === ';' || c === '\n') {
+      endSegment();
+      continue;
+    }
+    if (c === '|') {
+      if (next === '|' || next === '&') i++;
+      endSegment();
+      continue;
+    }
+    if (c === '&') {
+      if (next === '&') {
+        i++;
+        endSegment();
+        continue;
+      }
+      if (next !== '>' && prev !== '>' && prev !== '<') {
+        endSegment();
+        continue;
+      }
+    }
+    text += c;
+    bare += c;
+    if (c === ' ' || c === '\t') endWord();
+    else word += c;
+    prev = c;
+  }
+  if (quote) return conservative();
+  endSegment();
+  return segments;
+}
+
+/** The commands of a command line, as typed; see `parseCommand`. */
 export function splitCommand(command: string): string[] {
-  return command
-    .split(/&&|\|\||;|\||\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  return parseCommand(command).map((s) => s.text);
+}
+
+/** A segment as the program receives it: quotes removed, escapes resolved. `.e""nv` is `.env`. */
+export function dequote(text: string): string {
+  let out = '';
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote === "'") {
+      if (c === "'") quote = null;
+      else out += c;
+      continue;
+    }
+    if (c === '\\') {
+      const next = text[i + 1] ?? '';
+      i++;
+      if (next === '\n') continue;
+      // Inside double quotes a backslash escapes only these; before anything else it stays.
+      out += quote === '"' && !'"\\$`'.includes(next) ? c + next : next;
+      continue;
+    }
+    if (c === quote) {
+      quote = null;
+      continue;
+    }
+    if (!quote && (c === "'" || c === '"')) {
+      quote = c;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+const MESSAGE_FLAG = /^(-[A-Za-z]*m|--message)$/;
+const QUOTED_WORD = /^("(?:[^"\\]|\\[\s\S])*"|'[^']*')$/;
+
+/**
+ * A commit message is prose ("docs: explain the deploy"), not a path or a
+ * command. Only in a `git commit`, only the one quoted word after -m: a flag
+ * or a path anywhere else on the line is still judged.
+ */
+function withoutMessage(segment: Segment): string {
+  const w = segment.words;
+  if (!w || w[0] !== 'git' || w[1] !== 'commit') return segment.text;
+  return w.map((word, i) => (i > 0 && MESSAGE_FLAG.test(w[i - 1]) && QUOTED_WORD.test(word) ? 'MSG' : word)).join(' ');
 }
 
 /** The worktree's package.json scripts, read on every call: package.json is shared, so a specialist may edit it. */
@@ -60,11 +226,13 @@ export function scriptBodies(segment: string, scripts: Record<string, string>, d
 }
 
 /**
- * Decides whether a Bash command may run. The deny list wins over everything
- * and is checked against the whole command, so `ls && git push` is refused
- * even though `ls` alone is fine. Every segment must then match the allow
- * list. Anything else is `ask`: in phase 1 that is a refusal the agent sees,
- * recorded so it can become a question for the Caique in phase 3.
+ * Decides whether a Bash command may run. The line is split into the commands
+ * bash would run, and the deny list wins over everything: one denied segment
+ * refuses the line, so `ls && git push` is refused even though `ls` alone is
+ * fine. Each segment is checked as typed and as its program receives it, so
+ * quotes glued inside a word (`.e""nv`) hide nothing. Every segment must then
+ * match the allow list. Anything else is `ask`: in phase 1 that is a refusal
+ * the agent sees, recorded so it can become a question for the Caique in phase 3.
  *
  * The allow list says which programs may run, not where they may look; paths
  * are held to the worktree separately, so an allowed `cat` cannot read the
@@ -73,24 +241,27 @@ export function scriptBodies(segment: string, scripts: Record<string, string>, d
 export function judgeBash(command: string, policy: BashPolicy, scripts: Record<string, string> = {}): BashVerdict {
   if (SMUGGLING.test(command)) return { allow: false, kind: 'deny', reason: 'substituicao de comando nao e permitida' };
   if (ENV_EXPANSION.test(command)) return { allow: false, kind: 'deny', reason: 'expansao de variavel de ambiente nao e permitida' };
-  // A commit message is prose ("docs: explain the deploy"), not a path or a command; the rest of the line still counts.
-  const withoutMessages = command.replace(/(-m|--message)\s+("[^"]*"|'[^']*')/g, '$1 MSG');
-  if (OUTSIDE_PATH.test(withoutMessages)) return { allow: false, kind: 'deny', reason: 'caminho fora da worktree (absoluto, ~ ou ..)' };
-  const denied = policy.deny.find((re) => re.test(withoutMessages));
-  if (denied) return { allow: false, kind: 'deny', reason: `bloqueado pela regra ${denied.source}` };
-  for (const body of splitCommand(withoutMessages).flatMap((s) => scriptBodies(s, scripts))) {
-    const hit = policy.deny.find((re) => re.test(body));
-    if (hit || SMUGGLING.test(body) || ENV_EXPANSION.test(body)) {
-      return { allow: false, kind: 'deny', reason: `o script do package.json roda algo proibido: ${body.slice(0, 120)}` };
+  const segments = parseCommand(command);
+  for (const segment of segments) {
+    const typed = withoutMessage(segment);
+    const forms = [typed, dequote(typed)].map((f) => f.replace(HARMLESS_REDIRECT, ' '));
+    if (forms.some((f) => OUTSIDE_PATH.test(f))) return { allow: false, kind: 'deny', reason: 'caminho fora da worktree (absoluto, ~ ou ..)' };
+    const denied = policy.deny.find((re) => forms.some((f) => re.test(f)));
+    if (denied) return { allow: false, kind: 'deny', reason: `bloqueado pela regra ${denied.source}` };
+    for (const body of scriptBodies(segment.text, scripts)) {
+      const hit = policy.deny.find((re) => re.test(body));
+      if (hit || SMUGGLING.test(body) || ENV_EXPANSION.test(body)) {
+        return { allow: false, kind: 'deny', reason: `o script do package.json roda algo proibido: ${body.slice(0, 120)}` };
+      }
     }
   }
-  // Redirecting output is how a harmless command overwrites a file outside the plan.
-  if (/(^|[^0-9&])>>?(?!&)/.test(command.replace(/2>&1/g, ''))) {
-    return { allow: false, kind: 'ask', reason: 'redirecionamento para arquivo; use Write/Edit' };
+  for (const segment of segments) {
+    // Redirecting output is how a harmless command overwrites a file outside the plan.
+    if (segment.bare.replace(HARMLESS_REDIRECT, ' ').includes('>')) {
+      return { allow: false, kind: 'ask', reason: 'redirecionamento para arquivo; use Write/Edit' };
+    }
+    if (!policy.allow.some((re) => re.test(segment.text))) return { allow: false, kind: 'ask', reason: `comando fora da allowlist: ${segment.text}` };
   }
-  const segments = splitCommand(command);
-  const outside = segments.find((seg) => !policy.allow.some((re) => re.test(seg)));
-  if (outside) return { allow: false, kind: 'ask', reason: `comando fora da allowlist: ${outside}` };
   return { allow: true };
 }
 
