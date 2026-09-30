@@ -234,9 +234,16 @@ Outras regras:
   e a mãe fica `split`.
 - Nomes de símbolos entre crases (`` `AgentView` ``) viram consultas de impacto
   no grafo.
-- Tarefa bloqueada: corrigir a causa e clicar em "Voltar para o backlog" no
-  quadro. Ela recomeça na mesma worktree, com sessões novas e o contador de
-  rodadas zerado.
+- **Tarefa bloqueada**, dois caminhos:
+  - **Retomar de onde parou:** `pnpm run team task resume T-003`. Serve quando
+    a causa era de fora e já foi resolvida.
+    - A tarefa volta para a fase em que bloqueou, e a fila pega na próxima
+      passada.
+    - Se o bloqueio foi de limite (rodadas, teto), ela ganha exatamente mais
+      uma tentativa.
+  - **Recomeçar:** clicar em "Voltar para o backlog" no quadro. A tarefa
+    recomeça na mesma worktree, com sessões novas e o contador de rodadas
+    zerado.
 - `tasks/lessons.md` vai para os especialistas em toda tarefa.
 
 ## Controles
@@ -253,6 +260,13 @@ Outras regras:
 - Hub fora do ar não para nada, porque o controle falha aberto.
 - **Teto do dia pausa, não bloqueia:** o próximo `run` retoma de onde parou. O
   teto da tarefa bloqueia, porque a tarefa passou do que valia.
+- **Problema da API pausa, não bloqueia.** Isso vale para falta de crédito,
+  limite de taxa, API sobrecarregada e chave recusada.
+  - A tarefa fica na fase em que estava, e o `watch` tenta de novo a cada
+    passada da fila (1 min).
+  - Com o crédito de volta, retoma sozinha. Uma chave corrigida exige
+    reiniciar o `watch`.
+  - Um erro de API desconhecido bloqueia, porque não passaria sozinho.
 - **`run --all`:** segue pela fila por prioridade, passando por tarefas
   bloqueadas e divididas, e para na primeira pausa. A linha do tempo do
   Tech-lead mostra cada entrega de trabalho ("Tech-lead → Front-end:

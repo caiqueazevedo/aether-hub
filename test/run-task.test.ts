@@ -11,6 +11,7 @@ import type { DesiredState, Hub, HubEvent, HubRun } from '../src/infra/hub.ts';
 import { movedReferences, pinReferences, prepareDesignDir, type DesignBundle } from '../src/design/bundle.ts';
 import type { DesignKit } from '../src/design/kit.ts';
 import { acceptDesignScreen, acceptScreen } from '../src/pipeline/accept-design.ts';
+import { resumeTask } from '../src/pipeline/resume-task.ts';
 import { runQueue } from '../src/pipeline/queue.ts';
 import { runTask } from '../src/pipeline/run-task.ts';
 import { belongsTo, freshState, StateStore, type TaskState } from '../src/tasks/state-store.ts';
@@ -914,13 +915,52 @@ describe('the team on its own', () => {
 });
 
 describe('failures', () => {
-  it('stops at the first API refusal with the real reason', async () => {
+  it('pauses at the first API refusal from outside the task, with the real reason', async () => {
     const runner = new FakeRunner({
       'tasks:refine': () => ({ text: 'Credit balance is too low', isError: true, errorKind: 'billing_error', turns: 1 }),
     });
     const outcome = await runTask(task(), deps(runner, new FakeHubs()));
-    expect(outcome).toMatchObject({ phase: 'blocked', reason: expect.stringContaining('Tasks: a API recusou por falta de credito') });
+    expect(outcome).toMatchObject({ phase: 'refining', paused: true, reason: expect.stringContaining('Tasks: a API recusou por falta de credito') });
     expect(runner.keys()).toEqual(['tasks:refine']);
+  });
+
+  it('waits out an API without credit where it stands, and carries on once it is back', async () => {
+    const t = task();
+    const broke = new FakeRunner({
+      'front-end:implement': () => ({ text: 'Credit balance is too low', isError: true, errorKind: 'billing_error', turns: 1 }),
+    });
+    expect(await runTask(t, deps(broke, new FakeHubs()))).toEqual({
+      phase: 'implementing',
+      paused: true,
+      reason: 'Front-end: a API recusou por falta de credito: adicione creditos no Console da Anthropic — "Credit balance is too low"',
+    });
+
+    const runner = new FakeRunner();
+    expect((await runTask(readTask(t.path), deps(runner, new FakeHubs()))).phase).toBe('done');
+    expect(runner.keys()[0]).toBe('front-end:implement'); // the step it stopped at, done again
+  });
+
+  it('blocks on an API error nobody knows: it would not pass on its own', async () => {
+    const runner = new FakeRunner({ 'tasks:refine': () => ({ text: 'bad request', isError: true, errorKind: 'invalid_request', turns: 1 }) });
+    expect(await runTask(task(), deps(runner, new FakeHubs()))).toEqual({ phase: 'blocked', reason: 'Tasks: erro da API (invalid_request) — "bad request"' });
+  });
+
+  it('resumes a blocked task where it stopped, on the Caique’s word, not from the start', async () => {
+    const t = task();
+    const broken = new FakeRunner({ 'front-end:implement': () => ({ text: 'bad request', isError: true, errorKind: 'invalid_request', turns: 1 }) });
+    expect((await runTask(t, deps(broken, new FakeHubs()))).phase).toBe('blocked');
+
+    const store = new StateStore(join(root, 'state'));
+    const tasks = new FileTaskStore(join(root, 'tasks'));
+    const { state, note } = await resumeTask({ store, tasks, id: 'T-001' });
+    expect(state.phase).toBe('implementing');
+    expect(note).toBe('Caique retomou a tarefa em implementing (estava bloqueada: Front-end: erro da API (invalid_request) — "bad request")');
+    expect(readTask(t.path).meta.status).toBe('in_progress');
+
+    const runner = new FakeRunner();
+    expect((await runTask(readTask(t.path), deps(runner, new FakeHubs()))).phase).toBe('done');
+    expect(runner.keys()[0]).toBe('front-end:implement');
+    await expect(resumeTask({ store, tasks, id: 'T-001' })).rejects.toThrow('T-001 nao esta bloqueada (esta em done)');
   });
 
   it('stops when no specialist changed anything, before paying reviewers', async () => {

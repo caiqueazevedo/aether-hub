@@ -12,6 +12,7 @@ import { exec } from './infra/exec.ts';
 import { hubDirectory, HttpTeamHub, NullHub, type HubDirectory, type TeamHub } from './infra/hub.ts';
 import { teamAgents } from './agents/roles.ts';
 import { acceptDesignScreen } from './pipeline/accept-design.ts';
+import { resumeTask } from './pipeline/resume-task.ts';
 import { runIntake } from './pipeline/intake.ts';
 import { refineRequest } from './pipeline/request.ts';
 import { watch } from './pipeline/watch.ts';
@@ -224,6 +225,21 @@ async function cmdTaskAdd(args: string[]) {
   log(`criada ${task.meta.id}: ${task.meta.title}`);
 }
 
+/** The Caique resuming a blocked task where it stopped, once what blocked it is solved. */
+async function cmdTaskResume(args: string[]) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { 'no-hub': { type: 'boolean', default: false } } });
+  const [id] = positionals;
+  if (!id) throw new Error('uso: task resume <T-id>');
+  const config = await loadConfig(join(ROOT, 'team.config.ts'));
+  const noHub = values['no-hub'];
+  const { state, note } = await resumeTask({ store: new StateStore(STATE), tasks: makeTasks(config, noHub), id });
+  const lead = teamAgents(config.hub.agentSlug)['tech-lead'].slug;
+  await makeHubs(config, noHub)(lead).send({ externalId: `${id}#${state.attempt ?? 1}`, title: `${id} · ${state.title ?? id}` }, [
+    { type: 'state', message: note },
+  ]);
+  log(`${id}: ${note}. A fila pega a tarefa na proxima passada.`);
+}
+
 /** The Caique accepting a screen's known difference: the blocked task goes back to the check with it. */
 async function cmdDesignAccept(args: string[]) {
   const { values, positionals } = parseArgs({
@@ -370,8 +386,9 @@ const commands: Record<string, (a: string[]) => Promise<void>> = {
   run: cmdRun,
   watch: cmdWatch,
   'task': async (a) => {
-    if (a[0] !== 'add') throw new Error('uso: task add …');
-    await cmdTaskAdd(a.slice(1));
+    if (a[0] === 'add') return cmdTaskAdd(a.slice(1));
+    if (a[0] === 'resume') return cmdTaskResume(a.slice(1));
+    throw new Error('uso: task add … | task resume <T-id>');
   },
   intake: cmdIntake,
   design: async (a) => {
@@ -389,7 +406,7 @@ const commands: Record<string, (a: string[]) => Promise<void>> = {
 
 const handler = command ? commands[command] : undefined;
 if (!handler) {
-  console.log('uso: team <watch [--push] | run [--all] [--push] [--task T-001] [--no-hub] | intake <lista.md> --project <p> | task add … | design accept <T-id> <tela> --reason "…" | status | backlog import | doctor | hub-connect>');
+  console.log('uso: team <watch [--push] | run [--all] [--push] [--task T-001] [--no-hub] | intake <lista.md> --project <p> | task add … | task resume <T-id> | design accept <T-id> <tela> --reason "…" | status | backlog import | doctor | hub-connect>');
   process.exitCode = 1;
 } else {
   handler(rest).catch((err: Error) => {

@@ -169,4 +169,23 @@ export class StateStore {
     this.save(next);
     return next;
   }
+
+  /**
+   * Undoes a block: the task goes back to the phase it was blocked in. The one
+   * way out of `blocked` besides the state machine's two, for the Caique
+   * resuming a task whose block was not the task's doing (an API without
+   * credit, say) instead of starting it over.
+   */
+  unblock(state: TaskState, reason: string): TaskState {
+    const last = state.history.at(-1);
+    if (state.phase !== 'blocked' || last?.to !== 'blocked') throw new Error(`${state.taskId} nao esta bloqueada (esta em ${state.phase})`);
+    const next: TaskState = {
+      ...state,
+      phase: last.from,
+      blockedReason: null,
+      history: [...state.history, { from: 'blocked', to: last.from, reason, at: Date.now() }],
+    };
+    this.save(next);
+    return next;
+  }
 }
