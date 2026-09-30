@@ -43,8 +43,12 @@ export const TeamConfig = z.object({
   budget: z.object({
     perTaskUsd: z.number().positive(),
     perDayUsd: z.number().positive(),
+    /** Detailing one request (Tasks and Tech-lead talking), across the owner's answers. */
+    perRequestUsd: z.number().positive().default(2),
   }),
   maxIterations: z.number().int().min(1).max(10).default(3),
+  /** Tasks→Tech-lead exchanges before the request goes to the owner with what is still open. */
+  refineRounds: z.number().int().min(1).max(6).default(3),
   maxTurns: z.object({
     /** Planning a task, and again for a grey-zone decision. */
     techLead: z.number().int().positive(),

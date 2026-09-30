@@ -3,7 +3,8 @@ import { defineConfig } from './src/config.ts';
 export default defineConfig({
   hub: { url: 'http://localhost:5178', agentSlug: 'team', segment: 'aetherius' },
   apiKeyEnv: 'AGENT_TEAM_ANTHROPIC_API_KEY',
-  budget: { perTaskUsd: 10, perDayUsd: 40 },
+  budget: { perTaskUsd: 10, perDayUsd: 40, perRequestUsd: 2 },
+  refineRounds: 3,
   maxIterations: 3,
   maxTurns: { techLead: 40, implement: 150, review: 60, tasks: 15, documentation: 40 },
   models: {

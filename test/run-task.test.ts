@@ -583,14 +583,14 @@ describe('the team on its own', () => {
 
   it("pauses on the day's cap instead of blocking, so the task resumes the next day", async () => {
     const t = task();
-    const cfg = config({ budget: { perTaskUsd: 10, perDayUsd: 1 } });
+    const cfg = config({ budget: { perTaskUsd: 10, perDayUsd: 1, perRequestUsd: 2 } });
     const outcome = await runTask(t, deps(new FakeRunner(), new FakeHubs(), [true], cfg));
     expect(outcome).toMatchObject({ paused: true, reason: 'teto do dia atingido (US$ 1); retoma amanha' });
     expect(readTask(t.path).meta.status).toBe('in_progress');
   });
 
   it("still blocks on the task's own cap", async () => {
-    const cfg = config({ budget: { perTaskUsd: 1, perDayUsd: 40 } });
+    const cfg = config({ budget: { perTaskUsd: 1, perDayUsd: 40, perRequestUsd: 2 } });
     expect(await runTask(task(), deps(new FakeRunner(), new FakeHubs(), [true], cfg))).toEqual({ phase: 'blocked', reason: 'teto da tarefa atingido (US$ 1)' });
   });
 
