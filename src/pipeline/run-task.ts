@@ -7,7 +7,7 @@ import type { AgentRequest, AgentResult, AgentRunner, Role } from '../agents/run
 import { EventBuffer, toEvents } from '../agents/stream-to-events.ts';
 import type { Budget } from '../infra/budget.ts';
 import { exec } from '../infra/exec.ts';
-import { createWorktree, diffAgainst, removeWorktree, slugify } from '../infra/git.ts';
+import { commitsAhead, createWorktree, diffAgainst, isClean, removeWorktree, slugify } from '../infra/git.ts';
 import type { Hub, HubEvent, HubRun } from '../infra/hub.ts';
 import type { Phase } from '../tasks/state-machine.ts';
 import type { StateStore, TaskState } from '../tasks/state-store.ts';
@@ -152,8 +152,11 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
     const cost = Math.max(0, result.sessionCostUsd - previousSessionCost);
     budget.record(cost);
     save({ spentUsd: state.spentUsd + cost });
-    await hub.send({ ...agentRun, status: result.subtype === 'success' ? 'done' : 'failed', addUsage: { costUsd: cost }, summary: result.text.slice(0, 300) || result.subtype }, []);
+    const ok = result.subtype === 'success' && !result.isError;
+    await hub.send({ ...agentRun, status: ok ? 'done' : 'failed', addUsage: { costUsd: cost }, summary: result.text.slice(0, 300) || result.subtype }, []);
     if (switchedOff) throw new Stop('blocked', 'desligado pelo hub durante a execucao');
+    // First API error ends the task: an agent that never worked must not be "verified" and reviewed.
+    if (result.isError) throw new Stop('blocked', apiErrorReason(role, result));
     if (result.subtype === 'error_max_budget_usd') throw new Stop('blocked', budget.exhausted(state.spentUsd) ?? 'teto de gasto atingido');
     return result;
   };
@@ -244,6 +247,10 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
             maxTurns: config.maxTurns.dev,
           });
           save({ devSession: { id: result.sessionId, costUsd: result.sessionCostUsd } });
+          // Green checks on untouched code prove nothing; stop before paying a reviewer for an empty diff.
+          if ((await commitsAhead(state.worktree!, project.base)) === 0 && (await isClean(state.worktree!))) {
+            throw new Stop('blocked', `o dev terminou sem nenhuma mudanca${result.text ? `: ${result.text.slice(0, 200)}` : ''}`);
+          }
           await move('verifying', `dev encerrou com ${result.subtype} em ${result.turns} turnos`);
           break;
         }
@@ -371,6 +378,19 @@ export async function runTask(initial: TaskFile, deps: RunDeps): Promise<RunOutc
 }
 
 const round = (usd: number) => Math.round(usd * 10_000) / 10_000;
+
+const API_ERRORS: Record<string, string> = {
+  billing_error: 'a API recusou por falta de credito: adicione creditos no Console da Anthropic',
+  authentication_failed: 'a chave de API foi recusada: confira a variavel da chave da equipe',
+  rate_limit: 'limite de taxa da API atingido: rode de novo mais tarde',
+  overloaded: 'API sobrecarregada: rode de novo mais tarde',
+};
+
+function apiErrorReason(role: Role, result: AgentResult): string {
+  const known = result.errorKind ? API_ERRORS[result.errorKind] : undefined;
+  const kind = known ?? `erro da API${result.errorKind ? ` (${result.errorKind})` : ''}`;
+  return `${role}: ${kind}${result.text ? ` — "${result.text.slice(0, 200)}"` : ''}`;
+}
 
 function prBody(task: TaskFile, state: TaskState): string {
   const verifyLines = state.lastVerify?.steps.map((s) => `- \`${s.command}\`: ${s.ok ? 'ok' : 'falhou'}`).join('\n') ?? '';

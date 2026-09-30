@@ -18,6 +18,8 @@ export interface StreamMessage {
   parent_tool_use_id?: string | null;
   message?: { content?: ContentBlock[] | string };
   total_cost_usd?: number;
+  /** Set on an assistant message the API refused (billing_error, authentication_failed…). */
+  error?: string;
   num_turns?: number;
   result?: string;
 }
@@ -54,6 +56,11 @@ export function toEvents(msg: StreamMessage, cwd: string): HubEvent[] {
   const prefix = inSub ? '↳ ' : '';
   const content = msg.message?.content;
   const blocks = Array.isArray(content) ? content : [];
+
+  if (msg.type === 'assistant' && msg.error) {
+    const text = blocks.find((b) => b.type === 'text')?.text ?? '';
+    return [{ type: 'error', level: 'error', message: `API recusou (${msg.error}): ${oneLine(text, 300)}` }];
+  }
 
   if (msg.type === 'assistant') {
     return blocks.flatMap((b): HubEvent[] => {

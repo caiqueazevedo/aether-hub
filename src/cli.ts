@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 import { SdkRunner } from './agents/runner.ts';
 import { loadConfig, type TeamConfig } from './config.ts';
 import { Budget, localDay } from './infra/budget.ts';
+import { checkApi } from './infra/api-check.ts';
 import { exec } from './infra/exec.ts';
 import { slugify } from './infra/git.ts';
 import { HttpHub, NullHub, type Hub } from './infra/hub.ts';
@@ -98,7 +99,13 @@ async function cmdStatus() {
 async function cmdDoctor() {
   const config = await loadConfig(join(ROOT, 'team.config.ts'));
   const checks: [string, boolean, string][] = [];
-  checks.push([`chave (${config.apiKeyEnv})`, Boolean(process.env[config.apiKeyEnv]), 'defina a variavel de ambiente']);
+  const apiKey = process.env[config.apiKeyEnv];
+  checks.push([`chave (${config.apiKeyEnv})`, Boolean(apiKey), 'defina a variavel de ambiente e abra um terminal novo']);
+  if (apiKey) {
+    // A real one-line request (well under US$ 0.0001): the only check that also catches an account without credit.
+    const api = await checkApi(apiKey, config.models.sonnet);
+    checks.push(['API aceita a chave e ha credito', api.ok, api.ok ? '' : `${api.reason} — veja Billing no Console`]);
+  }
   const token = hubToken();
   checks.push(['token do hub', Boolean(token), 'rode `pnpm run team hub-connect`']);
   if (token) {

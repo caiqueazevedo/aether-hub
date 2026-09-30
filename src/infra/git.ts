@@ -54,12 +54,15 @@ export async function commitAll(cwd: string, message: string): Promise<void> {
 }
 
 export function slugify(text: string, max = 40): string {
-  return text
+  const slug = text
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, max)
-    .replace(/-$/, '');
+    .replace(/^-|-$/g, '');
+  if (slug.length <= max) return slug;
+  // Cut at a word boundary: "...-no-cabecalho-do-ag" reads worse than "...-no-cabecalho-do".
+  const cut = slug.slice(0, max + 1);
+  const boundary = cut.lastIndexOf('-');
+  return (boundary > 0 ? cut.slice(0, boundary) : slug.slice(0, max)).replace(/-$/, '');
 }

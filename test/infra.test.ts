@@ -6,6 +6,7 @@ import { EventBuffer, describeTool, toEvents } from '../src/agents/stream-to-eve
 import { agentEnv } from '../src/agents/runner.ts';
 import { Budget, localDay } from '../src/infra/budget.ts';
 import { tail } from '../src/infra/exec.ts';
+import { slugify } from '../src/infra/git.ts';
 import { HttpHub, MAX_BATCH } from '../src/infra/hub.ts';
 import { symbolsIn, gatherContext } from '../src/pipeline/context.ts';
 import { failureReport, verify } from '../src/pipeline/verifier.ts';
@@ -106,6 +107,11 @@ describe('stream to events', () => {
     expect(toEvents({ type: 'system', subtype: 'init' }, cwd)).toEqual([]);
   });
 
+  it('turns an API refusal into an error event', () => {
+    const ev = toEvents({ type: 'assistant', error: 'billing_error', message: { content: [{ type: 'text', text: 'Credit balance is too low' }] } }, cwd);
+    expect(ev).toEqual([expect.objectContaining({ type: 'error', message: 'API recusou (billing_error): Credit balance is too low' })]);
+  });
+
   it('describes the subagent launch with its type and task', () => {
     expect(describeTool('Agent', { subagent_type: 'explorer', description: 'Find cost fields' })).toBe('Agent explorer: Find cost fields');
   });
@@ -117,6 +123,14 @@ describe('stream to events', () => {
     buf.push({ type: 'log', message: '4' });
     await buf.close();
     expect(flushed).toEqual([3, 1]);
+  });
+});
+
+describe('slugify', () => {
+  it('drops accents and cuts long titles at a word boundary', () => {
+    expect(slugify('Mostrar custo de hoje no cabeçalho do agente')).toBe('mostrar-custo-de-hoje-no-cabecalho-do');
+    expect(slugify('Ação rápida')).toBe('acao-rapida');
+    expect(slugify('a'.repeat(50))).toHaveLength(40);
   });
 });
 

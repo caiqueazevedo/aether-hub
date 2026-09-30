@@ -32,6 +32,14 @@ export interface AgentResult {
   /** The SDK's cumulative figure for the session — on a resume it includes earlier runs. */
   sessionCostUsd: number;
   turns: number;
+  /**
+   * The API refused or failed. The SDK reports some of these (no credit, bad
+   * key) as `success` with the error text as the result, so `subtype` alone
+   * would let a task carry on after an agent that never worked.
+   */
+  isError: boolean;
+  /** `billing_error`, `authentication_failed`, `rate_limit`… when the SDK says which. */
+  errorKind: string | null;
 }
 
 /** The seam the pipeline depends on; tests replace it with a scripted fake. */
@@ -99,9 +107,11 @@ export class SdkRunner implements AgentRunner {
     });
 
     let result: AgentResult | null = null;
+    let errorKind: string | null = null;
     try {
       for await (const message of q) {
         req.onMessage(message as unknown as StreamMessage);
+        if (message.type === 'assistant' && message.error) errorKind = message.error;
         if (message.type === 'result') {
           result = {
             sessionId: message.session_id,
@@ -110,6 +120,8 @@ export class SdkRunner implements AgentRunner {
             structured: message.subtype === 'success' ? message.structured_output : undefined,
             sessionCostUsd: message.total_cost_usd,
             turns: message.num_turns,
+            isError: message.is_error || errorKind !== null,
+            errorKind,
           };
         }
       }

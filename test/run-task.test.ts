@@ -80,7 +80,7 @@ class FakeRunner implements AgentRunner {
     this.calls.push(req);
     const n = (this.count[req.role] = (this.count[req.role] ?? 0) + 1);
     const partial = await (this.scripts[req.role] ?? (() => ({})))(req, n);
-    return { sessionId: `${req.role}-session`, subtype: 'success', text: `${req.role} ok`, structured: undefined, sessionCostUsd: 0.5, turns: 3, ...partial };
+    return { sessionId: `${req.role}-session`, subtype: 'success', text: `${req.role} ok`, structured: undefined, sessionCostUsd: 0.5, turns: 3, isError: false, errorKind: null, ...partial };
   }
 }
 
@@ -263,6 +263,27 @@ describe('runTask', () => {
     expect(await planner.canUseTool('Bash', { command: 'git status' }, opts)).toMatchObject({ behavior: 'deny' });
     expect(await dev.canUseTool('Bash', { command: 'git status' }, opts)).toMatchObject({ behavior: 'allow' });
     expect(await dev.canUseTool('Read', { file_path: join(root, 'state', 'hub.json') }, opts)).toMatchObject({ behavior: 'deny' });
+  });
+
+  it('stops at the first API refusal with the real reason, without verifying or reviewing (the first real run)', async () => {
+    const hub = new FakeHub();
+    // What the SDK really returned when the account had no credit: "success", 1 turn, cost 0.
+    const runner = new FakeRunner({
+      dev: () => ({ subtype: 'success', text: 'Credit balance is too low', sessionCostUsd: 0, turns: 1, isError: true, errorKind: 'billing_error' }),
+    });
+    const outcome = await runTask(task(1), deps(runner, hub));
+    expect(outcome).toEqual({ phase: 'blocked', reason: expect.stringContaining('falta de credito') });
+    expect(outcome).toMatchObject({ reason: expect.stringContaining('Credit balance is too low') });
+    expect(runner.calls.map((c) => c.role)).toEqual(['dev']);
+    expect(hub.sends.find((s) => s.run.externalId === 'T-001:dev:0' && s.run.status)?.run.status).toBe('running');
+    expect(hub.sends.filter((s) => s.run.externalId === 'T-001:dev:0').at(-1)?.run.status).toBe('failed');
+  });
+
+  it('stops when the developer changed nothing, before paying for a review', async () => {
+    const runner = new FakeRunner({ dev: () => ({ text: 'Nada a fazer.' }), reviewer: () => ({ structured: noFindings }) });
+    const outcome = await runTask(task(1), deps(runner, new FakeHub()));
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'o dev terminou sem nenhuma mudanca: Nada a fazer.' });
+    expect(runner.calls.map((c) => c.role)).toEqual(['dev']);
   });
 
   it('refuses a plan without acceptance criteria', async () => {
