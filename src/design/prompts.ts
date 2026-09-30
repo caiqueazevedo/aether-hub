@@ -60,5 +60,7 @@ ${report}
 Read the reference and the implementation images and compare them detail by
 detail: layout, spacing, typography, colours, radii, borders, shadows, icons. The
 numbers are measured; you judge what they mean. A deviation a person would notice
-is severity 4; a subtle one (a pixel or two, a close shade) is 3.`;
+is severity 4; a subtle one (a pixel or two, a close shade) is 3. A screen marked
+"aceito pelo Caique" has a known difference he accepted, with its own follow-up:
+it is not a finding.`;
 }

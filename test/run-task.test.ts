@@ -8,8 +8,9 @@ import { Budget } from '../src/infra/budget.ts';
 import { exec } from '../src/infra/exec.ts';
 import { commitsAhead, createWorktree, isClean, removeWorktree } from '../src/infra/git.ts';
 import type { DesiredState, Hub, HubEvent, HubRun } from '../src/infra/hub.ts';
-import { prepareDesignDir, type DesignBundle } from '../src/design/bundle.ts';
+import { movedReferences, pinReferences, prepareDesignDir, type DesignBundle } from '../src/design/bundle.ts';
 import type { DesignKit } from '../src/design/kit.ts';
+import { acceptDesignScreen, acceptScreen } from '../src/pipeline/accept-design.ts';
 import { runQueue } from '../src/pipeline/queue.ts';
 import { runTask } from '../src/pipeline/run-task.ts';
 import { belongsTo, freshState, StateStore, type TaskState } from '../src/tasks/state-store.ts';
@@ -663,7 +664,7 @@ describe('a task with a design', () => {
     const runner = new FakeRunner();
     await runTask(designTask(), { ...deps(runner, new FakeHubs(), [true], withPreview()), design: new FakeKit([0.003]) });
     const front = runner.find('front-end:implement')[0];
-    expect(front.prompt).toContain('`.design/preview/` is the\n   only part of `.design/` you may write');
+    expect(front.prompt.replace(/\s+/g, ' ')).toContain('`.design/preview/` is the only part of `.design/` you may write');
     for (const allowed of ['.design/preview/desktop.html', '.design/preview/desktop.tsx', 'src/web/App.tsx']) {
       expect(await edit(front, allowed)).toMatchObject({ behavior: 'allow' });
     }
@@ -687,7 +688,7 @@ describe('a task with a design', () => {
     };
     const runner = new FakeRunner({ 'front-end:implement': snapshot });
     const outcome = await runTask(designTask(), { ...deps(runner, new FakeHubs(), [true], withPreview()), design: kit });
-    expect(outcome).toEqual({ phase: 'blocked', reason: 'referencia do design alterada: desktop; ninguem pode mexer em .design/reference' });
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'referencia do design alterada ou sem hash: desktop; ninguem pode mexer em .design/reference' });
     expect(kit.calls.check).toBe(0);
   });
 
@@ -714,6 +715,87 @@ describe('a task with a design', () => {
     });
     expect((await runTask(readTask(t.path), { ...deps(runner, hubs, [true], withPreview()), design: kit })).phase).toBe('done');
     expect(pinnedWhenWorkStarted).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('keeps the rest of .design closed in the fix rounds too, whatever the path says', async () => {
+    const runner = new FakeRunner();
+    await runTask(designTask(), { ...deps(runner, new FakeHubs(), [true], withPreview()), design: new FakeKit([0.08, 0.003]) });
+    const fix = runner.find('front-end:fix')[0];
+    expect(await edit(fix, '.design/preview/desktop.html')).toMatchObject({ behavior: 'allow' });
+    expect(await edit(fix, '.design/preview/../reference/desktop.png')).toMatchObject({ behavior: 'deny' });
+  });
+
+  it('blocks when a reference is deleted, and counts one never pinned as moved', async () => {
+    const runner = new FakeRunner({
+      'front-end:implement': async (req, n) => {
+        rmSync(join(req.cwd, '.design/reference/desktop.png'));
+        return commitInArea(req, n);
+      },
+    });
+    const outcome = await runTask(designTask(), { ...deps(runner, new FakeHubs(), [true], withPreview()), design: new FakeKit([0.003]) });
+    expect(outcome).toEqual({ phase: 'blocked', reason: 'referencia do design alterada ou sem hash: desktop; ninguem pode mexer em .design/reference' });
+
+    const dir = mkdtempSync(join(tmpdir(), 'team-pin-'));
+    try {
+      const { bundle } = new FakeKit([0]);
+      prepareDesignDir(dir);
+      writeFileSync(join(dir, '.design/reference/desktop.png'), 'reference-png');
+      expect(movedReferences(bundle, dir)).toEqual(['desktop']);
+      const pinned = pinReferences(bundle, dir);
+      expect(movedReferences(pinned, dir)).toEqual([]);
+      writeFileSync(join(dir, '.design/reference/desktop.png'), 'my-own-screenshot');
+      expect(movedReferences(pinned, dir)).toEqual(['desktop']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  describe('a screen whose difference the Caique accepts', () => {
+    const reason = 'a arvore depende de dados que a API ainda nao tem';
+    const blockedOnDesign = async (kit: FakeKit) => {
+      const t = designTask();
+      const outcome = await runTask(t, { ...deps(new FakeRunner(), new FakeHubs(), [true], withPreview()), design: kit });
+      expect(outcome).toEqual({ phase: 'blocked', reason: 'a ultima correcao nao melhorou testes, achados graves nem a fidelidade ao design' });
+      return t;
+    };
+    const accept = () =>
+      acceptDesignScreen({ store: new StateStore(join(root, 'state')), tasks: new FileTaskStore(join(root, 'tasks')), id: 'T-001', screen: 'desktop', reason });
+
+    it('passes the check within what was accepted, and the task goes on to review and delivery', async () => {
+      const kit = new FakeKit([0.0812, 0.0812]);
+      const t = await blockedOnDesign(kit);
+      const { accepted, note } = await accept();
+      expect(accepted).toEqual({ maxMismatch: 0.082, reason });
+      expect(note).toBe(`Caique aceitou desktop ate 8.20%: ${reason}`);
+      expect(readTask(t.path).meta.status).toBe('in_progress');
+
+      const runner = new FakeRunner();
+      const outcome = await runTask(readTask(t.path), { ...deps(runner, new FakeHubs(), [true], withPreview()), design: kit });
+      expect(outcome.phase).toBe('done');
+      expect(runner.keys()).toEqual(['front-end:review', 'documentation:document']);
+      const review = runner.find('front-end:review')[0].prompt;
+      expect(review).toContain('desktop: aceito pelo Caique ate 8.20% · 8.12% diferente');
+      expect(review).toContain(`motivo do aceite: ${reason}`);
+    });
+
+    it('fails a screen that gets worse than what was accepted', async () => {
+      const kit = new FakeKit([0.08, 0.08, 0.2]);
+      const t = await blockedOnDesign(kit);
+      await accept();
+      const outcome = await runTask(readTask(t.path), { ...deps(new FakeRunner(), new FakeHubs(), [true], withPreview()), design: kit });
+      expect(outcome).toMatchObject({ phase: 'blocked' });
+      expect(new StateStore(join(root, 'state')).load('T-001').lastVisual?.frames[0]).toMatchObject({ ok: false, mismatch: 0.2 });
+    });
+
+    it('accepts only a screen that failed the check of a blocked task', () => {
+      const size = { width: 1440, height: 900 };
+      const measured = (ok: boolean) => ({ ok, maxMismatch: 0.005, frames: [{ name: 'desktop', ok, mismatch: ok ? 0.001 : 0.08, reference: size, actual: size, regions: [], images: null, error: null }] });
+      const blocked = { ...freshState('T-001'), phase: 'blocked' as const, design: new FakeKit([0]).bundle, lastVisual: measured(false) };
+      expect(() => acceptScreen(freshState('T-001'), 'desktop', reason)).toThrow('T-001 nao esta bloqueada (esta em backlog)');
+      expect(() => acceptScreen(blocked, 'mobile', reason)).toThrow('tela desconhecida: mobile (a tarefa tem desktop)');
+      expect(() => acceptScreen({ ...blocked, lastVisual: measured(true) }, 'desktop', reason)).toThrow('desktop passou na ultima checagem');
+      expect(acceptScreen(blocked, 'desktop', reason).state.design?.frames[0].accepted).toEqual({ maxMismatch: 0.08, reason });
+    });
   });
 });
 

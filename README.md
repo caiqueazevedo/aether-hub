@@ -107,20 +107,35 @@ Uma tarefa pode trazer o design que o Front-end implementa fielmente (campo
 2. O Front-end roda em **Opus**, com a seção de design no prompt: ler as
    referências, usar os valores da spec, não aproximar. Ele escreve um
    **harness** por tela (`.design/preview/<tela>.html`) com a UI real e o
-   conteúdo do design.
-3. Depois dos testes verdes, o código sobe o servidor de preview do projeto
+   conteúdo do design. De `.design/`, só `preview/` é gravável para ele.
+3. **As referências ficam fixadas.** O hash de cada imagem-alvo é gravado no
+   intake (ou na retomada, numa tarefa anterior a isso) e conferido antes da
+   checagem e nos próprios bytes comparados. Referência alterada, apagada ou
+   sem hash bloqueia a tarefa: o audit do git não vê `.design/`, e um teste que
+   "atualiza o snapshot" passaria.
+4. Depois dos testes verdes, o código sobe o servidor de preview do projeto
    (`preview.command`, numa porta livre, com o ambiente sem credenciais), abre
    cada harness no Edge no tamanho da tela e compara com o `pixelmatch`.
-   Reprova se:
-   - a diferença passa do limite: 0,5% para Claude Design, que é o mesmo motor
-     de renderização; 2% para Figma e imagens;
-   - o tamanho não bate;
-   - a página tem erro.
-4. A reprovação volta ao Front-end, que retoma a sessão com o relatório: a %
+   - O harness só carrega `.design/preview/` e os scripts de dados do
+     protótipo: a referência, as páginas do design e os assets ficam
+     bloqueados.
+   - Reprova se:
+     - a diferença passa do limite: 0,5% para Claude Design, que é o mesmo
+       motor de renderização; 2% para Figma e imagens;
+     - o tamanho não bate;
+     - a página tem erro.
+   - **Tela aceita:** quando o que falta não é do front-end (dado que a API
+     ainda não tem, por exemplo), o Caique aceita a diferença de uma tela:
+     `pnpm run team design accept T-003 segment-pogo --reason "…"`.
+     - Vale só para a tarefa bloqueada pela checagem, e até a diferença medida,
+       arredondada para cima em 0,1 ponto.
+     - A tarefa volta para a checagem, e a tela passa enquanto não piorar.
+     - O aceite aparece no hub, na revisão, na task doc e no PR.
+5. A reprovação volta ao Front-end, que retoma a sessão com o relatório: a %
    por tela, as regiões que mais diferem (grade de 32 px) e os recortes
    referência × implementação. O loop segue enquanto a diferença cair pelo
    menos 10% por rodada, até `visual.maxRounds` (5).
-5. Na revisão, o Front-end compara as imagens em sessão nova: desvio
+6. Na revisão, o Front-end compara as imagens em sessão nova: desvio
    perceptível é severidade 4, sutil é 3. A % vai para o PR e para a task doc.
    A evidência de cada rodada fica em `state/visual/<tarefa>/`.
 
@@ -265,13 +280,28 @@ Outras regras:
     tokens do hub.
   - A task doc no ai-workspace é gravada pelo **código**, não pelo agente.
 - **Bash:**
-  - a denylist vale sobre o comando inteiro, fora a mensagem de commit;
-  - cada trecho de `&&`, `|` e `;` precisa estar na allowlist;
-  - substituição de comando e redirecionamento para arquivo são recusados;
-  - `pnpm run` só roda scripts nomeados, e o **corpo** do script no
+  - **Só um pedaço do bash é aceito**, onde o que está escrito é o que roda:
+    - palavras simples, globs e strings entre aspas simples;
+    - aspas duplas sem `$`, crase ou `\`;
+    - separadores `&&`, `||`, `|`, `;` e quebra de linha;
+    - os redirecionamentos inofensivos `2>&1` e `2>/dev/null`.
+  - **O resto é recusado com o motivo**, e o agente reescreve o comando:
+    - `$`, `\`, chaves, parênteses, `[`, `!`, `#` e heredoc;
+    - `&` em segundo plano;
+    - redirecionamento para arquivo;
+    - glob em arquivo oculto (`.e?v`).
+  - **A denylist vale por comando**, como foi digitado e sem aspas
+    (`.e""nv` é `.env`). A mensagem de commit fica de fora, só num
+    `git commit`.
+  - **Cada comando precisa estar na allowlist.**
+  - **`pnpm run` só roda scripts nomeados**, e o **corpo** do script no
     `package.json` (com pre/post e os hooks do `install`) passa pela denylist:
-    `pnpm run deploy` é `wrangler deploy`;
-  - listas em `team.config.ts`.
+    `pnpm run deploy` é `wrangler deploy`.
+  - As listas ficam em `team.config.ts`.
+  - **É uma grade de proteção, não um sandbox.** Um agente escreve testes e roda
+    `pnpm test`, então consegue executar código arbitrário. O filtro barra
+    atalhos e acidentes; isolamento de verdade (usuário restrito ou container)
+    é trabalho futuro.
 - **Auditoria depois de cada run:** cada agente começa com a árvore limpa, e no
   fim o código confere tudo o que mudou na worktree, commitado ou não. Mudança
   fora do que o perfil pode escrever bloqueia a tarefa, venha de um Edit, de

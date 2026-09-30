@@ -19,7 +19,7 @@ import { UsageMeter } from '../agents/usage.ts';
 import { DESIGN_DIR, movedReferences, pinReferences, type DesignBundle, type DesignSource } from '../design/bundle.ts';
 import type { DesignKit } from '../design/kit.ts';
 import { designBrief, visualFix, visualReview } from '../design/prompts.ts';
-import { visualReport, worstMismatch, type VisualResult } from '../design/visual.ts';
+import { visualReport, withAccepted, worstMismatch, type VisualResult } from '../design/visual.ts';
 import type { Budget } from '../infra/budget.ts';
 import { exec } from '../infra/exec.ts';
 import { commitAll, commitsAhead, createWorktree, diffAgainst, headOf, isClean, removeWorktree, slugify, touchedSince } from '../infra/git.ts';
@@ -215,10 +215,11 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
   const checkDesign = async (): Promise<VisualResult> => {
     if (!deps.design) throw new Stop('blocked', 'a tarefa tem design, mas a equipe rodou sem o kit de design');
     const moved = movedReferences(state.design!, state.worktree!);
-    if (moved.length) throw new Stop('blocked', `referencia do design alterada: ${moved.join(', ')}; ninguem pode mexer em ${DESIGN_DIR}/reference`);
+    if (moved.length) throw new Stop('blocked', `referencia do design alterada ou sem hash: ${moved.join(', ')}; ninguem pode mexer em ${DESIGN_DIR}/reference`);
     let visual: VisualResult;
     try {
-      visual = await deps.design.check({ worktree: state.worktree!, bundle: state.design!, taskId: id, round: state.iteration, preview: project.preview });
+      const measured = await deps.design.check({ worktree: state.worktree!, bundle: state.design!, taskId: id, round: state.iteration, preview: project.preview });
+      visual = withAccepted(measured, state.design!.frames);
     } catch (err) {
       throw new Stop('blocked', `a checagem visual falhou: ${(err as Error).message}`);
     }
@@ -436,6 +437,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
     // A task that came through the intake before the references were pinned: pinned now, before anyone works on it again.
     if (state.design?.frames.some((f) => !f.sha256) && state.worktree && existsSync(state.worktree)) {
       save({ design: pinReferences(state.design, state.worktree) });
+      await report([{ type: 'log', level: 'warn', message: `referencias do design fixadas na retomada, como estavam no disco: confira que ${DESIGN_DIR}/reference nao mudou desde o intake` }]);
     }
     while (!isTerminal(state.phase)) {
       await checkpoint();
@@ -871,7 +873,8 @@ const SOURCES: Record<DesignSource, string> = { figma: 'do Figma', 'claude-desig
 const pct = (share: number) => `${(share * 100).toFixed(2)}%`;
 
 function visualSummary(visual: VisualResult): string {
-  return `${visual.frames.map((f) => `${f.name} ${pct(f.mismatch)}${f.ok ? '' : ' ✗'}`).join(', ')} (limite ${pct(visual.maxMismatch)})`;
+  const mark = (f: VisualResult['frames'][number]) => (!f.ok ? ' ✗' : f.accepted ? ` aceita ate ${pct(f.accepted.maxMismatch)}` : '');
+  return `${visual.frames.map((f) => `${f.name} ${pct(f.mismatch)}${mark(f)}`).join(', ')} (limite ${pct(visual.maxMismatch)})`;
 }
 
 /** For the Tech-lead's plan: a design is on the table, and what the Front-end will need from the others. */

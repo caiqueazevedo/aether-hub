@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import pixelmatch from 'pixelmatch';
 import type { Browser } from 'playwright-core';
 import { PNG } from 'pngjs';
-import { DESIGN_DIR, type DesignBundle, type DesignFrame } from './bundle.ts';
+import { DESIGN_DIR, hashOf, type Acceptance, type DesignBundle, type DesignFrame } from './bundle.ts';
 import { beforeCapture, settleCapture } from './browser.ts';
 
 export interface Region {
@@ -28,6 +28,8 @@ export interface FrameCheck {
   /** Worktree-relative images for the Front-end to read. */
   images: { actual: string; diff: string; crops: string[] } | null;
   error: string | null;
+  /** Set when the frame passes only because the Caique accepted its difference. */
+  accepted?: Acceptance;
 }
 
 export interface VisualResult {
@@ -139,7 +141,10 @@ const pct = (share: number) => `${(share * 100).toFixed(2)}%`;
 
 /** Renders one harness and compares it with its reference; every image lands in `.design/check`. */
 async function checkFrame(worktree: string, frame: DesignFrame, url: string, browser: Browser, maxMismatch: number): Promise<FrameCheck> {
-  const reference = PNG.sync.read(readFileSync(join(worktree, frame.reference)));
+  // The bytes compared are the bytes pinned: the dev server runs the project's code, which could rewrite the file meanwhile.
+  const buffer = readFileSync(join(worktree, frame.reference));
+  if (frame.sha256 && hashOf(buffer) !== frame.sha256) throw new Error(`referencia do design alterada: ${frame.name}`);
+  const reference = PNG.sync.read(buffer);
   const base = { name: frame.name, reference: { width: reference.width, height: reference.height } };
   const harness = `${DESIGN_DIR}/preview/${frame.name}.html`;
   if (!existsSync(join(worktree, harness))) {
@@ -147,6 +152,12 @@ async function checkFrame(worktree: string, frame: DesignFrame, url: string, bro
   }
 
   const page = await browser.newPage({ viewport: { width: frame.width, height: frame.height }, deviceScaleFactor: frame.scale });
+  // The harness renders the app. The target itself, the design's pages and its assets are off limits; the prototype's data scripts are not.
+  await page.route(`**/${DESIGN_DIR}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const open = path.includes(`/${DESIGN_DIR}/preview/`) || (path.includes(`/${DESIGN_DIR}/source/`) && path.endsWith('.js'));
+    return open ? route.continue() : route.abort();
+  });
   const problems: string[] = [];
   page.on('pageerror', (err) => problems.push(err.message.split('\n')[0]));
   page.on('console', (msg) => {
@@ -195,12 +206,27 @@ export async function checkFrames(input: { worktree: string; bundle: DesignBundl
   return { ok: frames.every((f) => f.ok), maxMismatch: input.maxMismatch, frames };
 }
 
+/**
+ * A screen whose difference the Caique accepted passes while it stays within
+ * what he accepted and renders without errors; a screen that gets worse fails
+ * again. The rest are as measured.
+ */
+export function withAccepted(result: VisualResult, frames: DesignFrame[]): VisualResult {
+  const checked = result.frames.map((f) => {
+    const accepted = frames.find((x) => x.name === f.name)?.accepted;
+    return accepted && !f.ok && !f.error && f.mismatch <= accepted.maxMismatch ? { ...f, ok: true, accepted } : f;
+  });
+  return { ...result, ok: checked.every((f) => f.ok), frames: checked };
+}
+
 /** The same numbers for the Front-end, the hub and the PR. */
 export function visualReport(result: VisualResult, frames: DesignFrame[]): string {
   return result.frames
     .map((f) => {
       const frame = frames.find((x) => x.name === f.name);
-      const lines = [`${f.name}: ${f.ok ? 'ok' : 'reprovado'} · ${pct(f.mismatch)} diferente (limite ${pct(result.maxMismatch)})`];
+      const verdict = !f.ok ? 'reprovado' : f.accepted ? `aceito pelo Caique ate ${pct(f.accepted.maxMismatch)}` : 'ok';
+      const lines = [`${f.name}: ${verdict} · ${pct(f.mismatch)} diferente (limite ${pct(result.maxMismatch)})`];
+      if (f.accepted) lines.push(`  motivo do aceite: ${f.accepted.reason}`);
       if (f.error) lines.push(`  ${f.error}`);
       if (f.actual && (f.actual.width !== f.reference.width || f.actual.height !== f.reference.height)) {
         const s = frame?.scale ?? 1;
@@ -220,5 +246,5 @@ export function visualReport(result: VisualResult, frames: DesignFrame[]): strin
     .join('\n');
 }
 
-/** The worst frame: what the loop control watches round after round. */
-export const worstMismatch = (result: VisualResult | null) => (result ? Math.max(...result.frames.map((f) => f.mismatch)) : null);
+/** The worst frame: what the loop control watches round after round. An accepted difference is not something to close in on. */
+export const worstMismatch = (result: VisualResult | null) => (result ? Math.max(0, ...result.frames.filter((f) => !f.accepted).map((f) => f.mismatch)) : null);

@@ -18,6 +18,13 @@ export interface DesignFrame {
   reference: string;
   /** Of the reference as the intake wrote it: the target of the pixel check must not move. */
   sha256?: string;
+  /** A difference the Caique accepted on this screen, up to this share, and why (data the app does not have yet, say). */
+  accepted?: Acceptance;
+}
+
+export interface Acceptance {
+  maxMismatch: number;
+  reason: string;
 }
 
 export interface DesignBundle {
@@ -48,7 +55,7 @@ export function prepareDesignDir(worktree: string): string {
   return dir;
 }
 
-const sha256Of = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
+export const hashOf = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 
 /**
  * Records each reference's hash, for the frames that have none yet. `.design/`
@@ -56,16 +63,15 @@ const sha256Of = (file: string) => createHash('sha256').update(readFileSync(file
  * test script could overwrite a reference ("update the snapshot") to pass.
  */
 export function pinReferences(bundle: DesignBundle, worktree: string): DesignBundle {
-  return { ...bundle, frames: bundle.frames.map((f) => (f.sha256 ? f : { ...f, sha256: sha256Of(join(worktree, f.reference)) })) };
+  return { ...bundle, frames: bundle.frames.map((f) => (f.sha256 ? f : { ...f, sha256: hashOf(readFileSync(join(worktree, f.reference))) })) };
 }
 
-/** The frames whose reference is gone or no longer what was pinned. */
+/** The frames whose reference is gone, unpinned, or no longer what was pinned: none of them can be checked against. */
 export function movedReferences(bundle: DesignBundle, worktree: string): string[] {
   return bundle.frames
     .filter((f) => {
-      if (!f.sha256) return false;
       const file = join(worktree, f.reference);
-      return !existsSync(file) || sha256Of(file) !== f.sha256;
+      return !f.sha256 || !existsSync(file) || hashOf(readFileSync(file)) !== f.sha256;
     })
     .map((f) => f.name);
 }
