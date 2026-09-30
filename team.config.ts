@@ -28,6 +28,23 @@ export default defineConfig({
       stack: 'node-ts',
       preview: { command: 'pnpm exec vite --port {port} --strictPort' },
     },
+    // The team working on its own orchestrator. The running one is always the
+    // develop checkout: what the team changes arrives only through a PR.
+    'agent-team': {
+      repo: 'G:/agent-team',
+      base: 'develop',
+      setup: ['pnpm install --frozen-lockfile'],
+      verify: ['lint', 'typecheck', 'test'],
+      areas: {
+        'front-end': [],
+        'back-end': ['src/**', 'test/**', 'team.config.ts'],
+        cloud: ['tsconfig.json', 'vitest.config.ts', 'eslint.config.js', '.github/**'],
+      },
+      shared: ['package.json', 'pnpm-lock.yaml'],
+      // The team's task docs live with the hub's, under projetos/agent-hub/equipe.
+      workspace: 'G:/ai-workspace/content/projetos/agent-hub',
+      stack: 'node-ts',
+    },
   },
   bash: {
     allow: [

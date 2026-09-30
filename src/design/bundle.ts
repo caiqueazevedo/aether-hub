@@ -25,6 +25,8 @@ export interface DesignBundle {
   assets: string[];
   /** The design's own HTML/CSS (Claude Design): the exact values, straight from the source. */
   sourceDir: string | null;
+  /** What the Front-end must know about how the screens were captured (a prototype's routes and data). */
+  notes?: string[];
 }
 
 /** Inside the worktree, where the agent may read it; never committed. */

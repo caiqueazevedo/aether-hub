@@ -392,6 +392,33 @@ describe('judging the tasks', () => {
       const two = judgeTasks([item('Tela A', ['front-end']), item('Tela B', ['front-end'])], [], 2, design);
       expect(two.problems).toEqual([expect.stringContaining('not placed')]);
     });
+
+    it('keeps a design in one task: split, no part could pass the check against the final screens', () => {
+      const judged = judgeTasks([item('Tema', ['front-end'], [zip]), item('Sidebar', ['front-end'], [zip, figma])], [], 2, design);
+      expect(judged.problems).toEqual([expect.stringContaining(`The design ${zip} is in 2 tasks (Tema, Sidebar)`)]);
+    });
+  });
+});
+
+describe('a request linking documentation', () => {
+  it('reads the pages for the agents, who have no internet, and says so in the conversation', async () => {
+    const link = 'https://platform.claude.com/docs/pt-BR/build-with-claude/prompt-caching';
+    const fetchImpl = (async (input: string | URL) =>
+      String(input) === `${link}.md`
+        ? new Response('---\ntitle: Cache de prompt\n---\nLeituras do cache custam 10% do preco de entrada.\n```py\ncliente()\n```', {
+            headers: { 'content-type': 'text/markdown' },
+          })
+        : new Response('nada', { status: 404 })) as typeof fetch;
+    const runner = new ScriptedRunner({ tasks: [clear()] });
+    const { team, deps } = setup(runner);
+    const req = team.add({ brief: `Vale a pena? ${link} e https://exemplo.com/fora-da-lista` });
+
+    expect(await refineRequest(req, { ...deps, fetch: fetchImpl })).toMatchObject({ kind: 'refined' });
+    const prompt = runner.calls[0].prompt;
+    expect(prompt).toContain('## Documentation the owner linked');
+    expect(prompt).toContain('Leituras do cache custam 10% do preco de entrada.');
+    expect(prompt).not.toContain('cliente()');
+    expect(team.said(req.id)).toContain('system/note: Li para a equipe 1 pagina(s) de documentacao: Cache de prompt.');
   });
 });
 

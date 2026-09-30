@@ -1,3 +1,4 @@
+import { CAPTURE_TIME_TEXT } from './browser.ts';
 import type { DesignBundle } from './bundle.ts';
 
 /** What the Front-end is told when a task comes with a design. */
@@ -12,6 +13,10 @@ ${bundle.spec ? `- Spec with the exact values (boxes, spacing, colours, type, ra
     bundle.sourceDir ? `- The design's own HTML/CSS: \`${bundle.sourceDir}/\`. Its values are the truth.\n` : ''
   }${bundle.assets.length ? `- Assets (${bundle.assets.length}): ${bundle.assets.slice(0, 20).map((a) => `\`${a}\``).join(', ')}${bundle.assets.length > 20 ? '…' : ''}\n` : ''}
 Read every reference image before writing code: that is the target.
+${(bundle.notes ?? []).map((n) => `\n${n}`).join('')}
+Screens are captured with prefers-reduced-motion: reduce and the page clock paused at
+${CAPTURE_TIME_TEXT} (Date.now() is that moment): relative dates and anything
+time-based in your harness must come out as they do in the reference.
 
 1. Match every visible detail: layout, sizes, spacing, colours, typography (family,
    size, weight, line height, letter spacing), radii, borders, shadows, icon sizes

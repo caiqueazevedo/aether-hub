@@ -611,6 +611,22 @@ describe('a task with a design', () => {
     expect(new StateStore(join(root, 'state')).load('T-001').history.map((h) => h.to)).toContain('designing');
   });
 
+  it('has its own, larger cap and twice the turns: a screen takes more than a function', async () => {
+    const pricey = async (req: AgentRequest, n: number) => ({ ...(await commitInArea(req, n)), sessionCostUsd: 12 }); // over budget.perTaskUsd (10)
+    const runner = new FakeRunner({ 'front-end:implement': pricey });
+    const outcome = await runTask(designTask(), { ...deps(runner, new FakeHubs(), [true], withPreview()), design: new FakeKit([0.003]) });
+    expect(outcome.phase).toBe('done'); // within visual.perTaskUsd (30)
+    expect(runner.find('front-end:implement')[0].maxTurns).toBe(rawConfig.maxTurns.implement * 2);
+
+    rmSync(join(root, 'state', 'T-001.json'));
+    const plain = new FakeRunner({ 'front-end:implement': pricey });
+    writeTask({ ...readTask(join(root, 'tasks', 'T-001-custo.md')), meta: TaskMeta.parse({ id: 'T-001', title: 'Outra coisa', project: 'demo' }) });
+    expect(await runTask(readTask(join(root, 'tasks', 'T-001-custo.md')), deps(plain, new FakeHubs()))).toEqual({
+      phase: 'blocked',
+      reason: 'teto da tarefa atingido (US$ 10)',
+    });
+  });
+
   it('gives a design more rounds while it keeps closing in', async () => {
     const kit = new FakeKit([0.1, 0.085, 0.07, 0.06, 0.004]);
     const runner = new FakeRunner();

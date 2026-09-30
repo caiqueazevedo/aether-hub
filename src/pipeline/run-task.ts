@@ -148,6 +148,9 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
   }
   const branch = state.branch ?? `agent/${id}-${slugify(task.meta.title)}`;
   const hasDesign = task.meta.design.length > 0;
+  // A design takes more, smaller rounds than a function: its own cap, and more turns for the Front-end.
+  const taskCap = hasDesign ? config.visual.perTaskUsd : config.budget.perTaskUsd;
+  const turnsFor = (area: Area) => (area === 'front-end' && hasDesign ? config.maxTurns.implement * 2 : config.maxTurns.implement);
   const policy = compilePolicy(config.bash.allow, config.bash.deny);
 
   // Computed on use: the attempt number changes when the task leaves the backlog.
@@ -173,7 +176,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
 
   /** The task's own cap blocks it; the day's cap pauses it, and the next run resumes where it stopped. */
   const budgetStop = (fallback: string) => {
-    const hit = budget.limitHit(state.spentUsd);
+    const hit = budget.limitHit(state.spentUsd, taskCap);
     return new Stop(hit?.kind === 'day' ? 'paused' : 'blocked', hit?.reason ?? fallback);
   };
 
@@ -182,7 +185,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
     const control = await techHub.control();
     if (control.desiredState === 'off') throw new Stop('blocked', 'equipe desligada no Tech-lead');
     if (control.desiredState === 'paused') throw new Stop('paused', 'Tech-lead pausado');
-    if (budget.limitHit(state.spentUsd)) throw budgetStop('sem orcamento');
+    if (budget.limitHit(state.spentUsd, taskCap)) throw budgetStop('sem orcamento');
   };
 
   /** Before a specialist gets work: its own switch. Paused waits (resumable); off blocks. */
@@ -238,7 +241,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
     resumeFrom?: { id: string; costUsd: number },
   ): Promise<AgentResult & { deniedWrites: string[] }> => {
     const cwd = state.worktree!;
-    const available = budget.available(state.spentUsd);
+    const available = budget.available(state.spentUsd, taskCap);
     if (available <= 0) throw budgetStop('sem orcamento');
     // Every agent starts from a clean tree, so the audit sees only what this one did.
     if (!(await isClean(cwd))) await commitAll(cwd, 'chore: include uncommitted changes');
@@ -369,7 +372,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
         allowedTools: [],
         disallowedTools: SECRET_RULES,
         agents: { explorer: { ...EXPLORER, model: config.models.sonnet } },
-        maxTurns: config.maxTurns.implement,
+        maxTurns: turnsFor(area),
       },
       PROFILES.specialist(area, writable),
       state.sessions[area],
@@ -569,7 +572,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
                 allowedTools: [],
                 disallowedTools: SECRET_RULES,
                 agents: { explorer: { ...EXPLORER, model: config.models.sonnet } },
-                maxTurns: config.maxTurns.implement,
+                maxTurns: turnsFor(next),
               },
               PROFILES.specialist(next, writable),
             );
@@ -728,7 +731,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
               allowedTools: [],
               disallowedTools: SECRET_RULES,
               agents: { explorer: { ...EXPLORER, model: config.models.sonnet } },
-              maxTurns: config.maxTurns.implement,
+              maxTurns: turnsFor(area),
             },
             PROFILES.specialist(area, writable),
             state.sessions[area],

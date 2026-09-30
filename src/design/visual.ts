@@ -4,7 +4,7 @@ import pixelmatch from 'pixelmatch';
 import type { Browser } from 'playwright-core';
 import { PNG } from 'pngjs';
 import { DESIGN_DIR, type DesignBundle, type DesignFrame } from './bundle.ts';
-import { FONTS_READY, STILL_CSS } from './browser.ts';
+import { beforeCapture, settleCapture } from './browser.ts';
 
 export interface Region {
   x: number;
@@ -154,10 +154,11 @@ async function checkFrame(worktree: string, frame: DesignFrame, url: string, bro
     if (msg.type() === 'error' && !/\/favicon\.ico$/.test(msg.location().url)) problems.push(msg.text().split('\n')[0]);
   });
   try {
+    // The same conditions the reference was captured under: reduced motion, the clock paused at CAPTURE_TIME.
+    await beforeCapture(page);
     const res = await page.goto(`${url}/${harness}`, { waitUntil: 'networkidle', timeout: 60_000 });
     if (!res || res.status() >= 400) return { ...base, ok: false, mismatch: 1, actual: null, regions: [], images: null, error: `${harness} respondeu ${res?.status() ?? 'nada'}` };
-    await page.addStyleTag({ content: STILL_CSS });
-    await page.evaluate(FONTS_READY);
+    await settleCapture(page);
     const shot = PNG.sync.read(await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' }));
     const cmp = comparePng(reference, shot);
     const check = (file: string) => `${DESIGN_DIR}/check/${frame.name}-${file}.png`;
