@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { slugify } from '../infra/git.ts';
 
@@ -15,6 +16,15 @@ export interface DesignFrame {
   scale: number;
   /** Worktree-relative path of the reference PNG. */
   reference: string;
+  /** Of the reference as the intake wrote it: the target of the pixel check must not move. */
+  sha256?: string;
+  /** A difference the Caique accepted on this screen, up to this share, and why (data the app does not have yet, say). */
+  accepted?: Acceptance;
+}
+
+export interface Acceptance {
+  maxMismatch: number;
+  reason: string;
 }
 
 export interface DesignBundle {
@@ -25,6 +35,8 @@ export interface DesignBundle {
   assets: string[];
   /** The design's own HTML/CSS (Claude Design): the exact values, straight from the source. */
   sourceDir: string | null;
+  /** What the Front-end must know about how the screens were captured (a prototype's routes and data). */
+  notes?: string[];
 }
 
 /** Inside the worktree, where the agent may read it; never committed. */
@@ -41,6 +53,27 @@ export function prepareDesignDir(worktree: string): string {
   for (const sub of ['reference', 'assets', 'preview', 'check', 'source']) mkdirSync(join(dir, sub), { recursive: true });
   writeFileSync(join(dir, '.gitignore'), '*\n');
   return dir;
+}
+
+export const hashOf = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+
+/**
+ * Records each reference's hash, for the frames that have none yet. `.design/`
+ * is gitignored, so the audit after each run cannot see a write there, and a
+ * test script could overwrite a reference ("update the snapshot") to pass.
+ */
+export function pinReferences(bundle: DesignBundle, worktree: string): DesignBundle {
+  return { ...bundle, frames: bundle.frames.map((f) => (f.sha256 ? f : { ...f, sha256: hashOf(readFileSync(join(worktree, f.reference))) })) };
+}
+
+/** The frames whose reference is gone, unpinned, or no longer what was pinned: none of them can be checked against. */
+export function movedReferences(bundle: DesignBundle, worktree: string): string[] {
+  return bundle.frames
+    .filter((f) => {
+      const file = join(worktree, f.reference);
+      return !f.sha256 || !existsSync(file) || hashOf(readFileSync(file)) !== f.sha256;
+    })
+    .map((f) => f.name);
 }
 
 /** Names for the frames, file-safe and unique in order: desktop, desktop-2… */

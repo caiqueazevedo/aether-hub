@@ -2,3 +2,5 @@ node_modules/
 state/
 *.log
 .env*
+.worktrees/
+graphify-out/

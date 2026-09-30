@@ -16,10 +16,10 @@ import {
 import type { AgentRequest, AgentResult, AgentRunner, Role } from '../agents/runner.ts';
 import { EventBuffer, toEvents } from '../agents/stream-to-events.ts';
 import { UsageMeter } from '../agents/usage.ts';
-import type { DesignBundle, DesignSource } from '../design/bundle.ts';
+import { DESIGN_DIR, movedReferences, pinReferences, type DesignBundle, type DesignSource } from '../design/bundle.ts';
 import type { DesignKit } from '../design/kit.ts';
 import { designBrief, visualFix, visualReview } from '../design/prompts.ts';
-import { visualReport, worstMismatch, type VisualResult } from '../design/visual.ts';
+import { visualReport, withAccepted, worstMismatch, type VisualResult } from '../design/visual.ts';
 import type { Budget } from '../infra/budget.ts';
 import { exec } from '../infra/exec.ts';
 import { commitAll, commitsAhead, createWorktree, diffAgainst, headOf, isClean, removeWorktree, slugify, touchedSince } from '../infra/git.ts';
@@ -148,6 +148,9 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
   }
   const branch = state.branch ?? `agent/${id}-${slugify(task.meta.title)}`;
   const hasDesign = task.meta.design.length > 0;
+  // A design takes more, smaller rounds than a function: its own cap, and more turns for the Front-end.
+  const taskCap = hasDesign ? config.visual.perTaskUsd : config.budget.perTaskUsd;
+  const turnsFor = (area: Area) => (area === 'front-end' && hasDesign ? config.maxTurns.implement * 2 : config.maxTurns.implement);
   const policy = compilePolicy(config.bash.allow, config.bash.deny);
 
   // Computed on use: the attempt number changes when the task leaves the backlog.
@@ -173,7 +176,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
 
   /** The task's own cap blocks it; the day's cap pauses it, and the next run resumes where it stopped. */
   const budgetStop = (fallback: string) => {
-    const hit = budget.limitHit(state.spentUsd);
+    const hit = budget.limitHit(state.spentUsd, taskCap);
     return new Stop(hit?.kind === 'day' ? 'paused' : 'blocked', hit?.reason ?? fallback);
   };
 
@@ -182,7 +185,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
     const control = await techHub.control();
     if (control.desiredState === 'off') throw new Stop('blocked', 'equipe desligada no Tech-lead');
     if (control.desiredState === 'paused') throw new Stop('paused', 'Tech-lead pausado');
-    if (budget.limitHit(state.spentUsd)) throw budgetStop('sem orcamento');
+    if (budget.limitHit(state.spentUsd, taskCap)) throw budgetStop('sem orcamento');
   };
 
   /** Before a specialist gets work: its own switch. Paused waits (resumable); off blocks. */
@@ -203,14 +206,20 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
       ? ({ model: config.models.opus, effort: 'high' } as const)
       : ({ model: config.models.sonnet, effort: 'medium' } as const);
 
+  /** The Front-end on a design task also writes its harnesses; the references, the spec and the source stay read-only. */
+  const writableOf = (area: Area) => (area === 'front-end' && state.design ? [...writableFor(area, map), `${DESIGN_DIR}/preview/**`] : writableFor(area, map));
+
   const designReport = () => (state.lastVisual && state.design ? visualReport(state.lastVisual, state.design.frames) : null);
 
   /** Code, not a model: serve the project, screenshot each harness, compare with its reference. */
   const checkDesign = async (): Promise<VisualResult> => {
     if (!deps.design) throw new Stop('blocked', 'a tarefa tem design, mas a equipe rodou sem o kit de design');
+    const moved = movedReferences(state.design!, state.worktree!);
+    if (moved.length) throw new Stop('blocked', `referencia do design alterada ou sem hash: ${moved.join(', ')}; ninguem pode mexer em ${DESIGN_DIR}/reference`);
     let visual: VisualResult;
     try {
-      visual = await deps.design.check({ worktree: state.worktree!, bundle: state.design!, taskId: id, round: state.iteration, preview: project.preview });
+      const measured = await deps.design.check({ worktree: state.worktree!, bundle: state.design!, taskId: id, round: state.iteration, preview: project.preview });
+      visual = withAccepted(measured, state.design!.frames);
     } catch (err) {
       throw new Stop('blocked', `a checagem visual falhou: ${(err as Error).message}`);
     }
@@ -238,7 +247,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
     resumeFrom?: { id: string; costUsd: number },
   ): Promise<AgentResult & { deniedWrites: string[] }> => {
     const cwd = state.worktree!;
-    const available = budget.available(state.spentUsd);
+    const available = budget.available(state.spentUsd, taskCap);
     if (available <= 0) throw budgetStop('sem orcamento');
     // Every agent starts from a clean tree, so the audit sees only what this one did.
     if (!(await isClean(cwd))) await commitAll(cwd, 'chore: include uncommitted changes');
@@ -358,7 +367,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
     if (state.requestRounds >= MAX_REQUEST_ROUNDS) throw new Stop('blocked', `pedidos entre areas nao convergiram em ${MAX_REQUEST_ROUNDS} rodadas`);
     const mine = state.requests.filter((r) => r.to === area);
     await ensureAvailable(area);
-    const writable = writableFor(area, map);
+    const writable = writableOf(area);
     const result = await runAgent(
       area,
       'request',
@@ -369,7 +378,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
         allowedTools: [],
         disallowedTools: SECRET_RULES,
         agents: { explorer: { ...EXPLORER, model: config.models.sonnet } },
-        maxTurns: config.maxTurns.implement,
+        maxTurns: turnsFor(area),
       },
       PROFILES.specialist(area, writable),
       state.sessions[area],
@@ -425,6 +434,11 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
   };
 
   try {
+    // A task that came through the intake before the references were pinned: pinned now, before anyone works on it again.
+    if (state.design?.frames.some((f) => !f.sha256) && state.worktree && existsSync(state.worktree)) {
+      save({ design: pinReferences(state.design, state.worktree) });
+      await report([{ type: 'log', level: 'warn', message: `referencias do design fixadas na retomada, como estavam no disco: confira que ${DESIGN_DIR}/reference nao mudou desde o intake` }]);
+    }
     while (!isTerminal(state.phase)) {
       await checkpoint();
       switch (state.phase) {
@@ -492,7 +506,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
           if (!project.preview) throw new Stop('blocked', `o projeto ${initial.meta.project} nao tem preview configurado para a checagem visual (preview.command)`);
           let bundle: DesignBundle;
           try {
-            bundle = await deps.design.prepare({ refs: task.meta.design, viewports: task.meta.design_viewports, worktree: state.worktree! });
+            bundle = pinReferences(await deps.design.prepare({ refs: task.meta.design, viewports: task.meta.design_viewports, worktree: state.worktree! }), state.worktree!);
           } catch (err) {
             throw new Stop('blocked', `design: ${(err as Error).message}`);
           }
@@ -548,7 +562,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
           const next = state.order.find((a) => !state.implemented.includes(a));
           if (next) {
             await ensureAvailable(next);
-            const writable = writableFor(next, map);
+            const writable = writableOf(next);
             const result = await runAgent(
               next,
               'implement',
@@ -569,7 +583,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
                 allowedTools: [],
                 disallowedTools: SECRET_RULES,
                 agents: { explorer: { ...EXPLORER, model: config.models.sonnet } },
-                maxTurns: config.maxTurns.implement,
+                maxTurns: turnsFor(next),
               },
               PROFILES.specialist(next, writable),
             );
@@ -711,7 +725,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
             break;
           }
           await ensureAvailable(area);
-          const writable = writableFor(area, map);
+          const writable = writableOf(area);
           const result = await runAgent(
             area,
             'fix',
@@ -728,7 +742,7 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
               allowedTools: [],
               disallowedTools: SECRET_RULES,
               agents: { explorer: { ...EXPLORER, model: config.models.sonnet } },
-              maxTurns: config.maxTurns.implement,
+              maxTurns: turnsFor(area),
             },
             PROFILES.specialist(area, writable),
             state.sessions[area],
@@ -859,7 +873,8 @@ const SOURCES: Record<DesignSource, string> = { figma: 'do Figma', 'claude-desig
 const pct = (share: number) => `${(share * 100).toFixed(2)}%`;
 
 function visualSummary(visual: VisualResult): string {
-  return `${visual.frames.map((f) => `${f.name} ${pct(f.mismatch)}${f.ok ? '' : ' ✗'}`).join(', ')} (limite ${pct(visual.maxMismatch)})`;
+  const mark = (f: VisualResult['frames'][number]) => (!f.ok ? ' ✗' : f.accepted ? ` aceita ate ${pct(f.accepted.maxMismatch)}` : '');
+  return `${visual.frames.map((f) => `${f.name} ${pct(f.mismatch)}${mark(f)}`).join(', ')} (limite ${pct(visual.maxMismatch)})`;
 }
 
 /** For the Tech-lead's plan: a design is on the table, and what the Front-end will need from the others. */

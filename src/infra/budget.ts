@@ -44,22 +44,22 @@ export class Budget {
   }
 
   /** What one more run may spend: the smaller of the task's and the day's remaining budget. */
-  available(taskSpent: number): number {
-    return Math.max(0, Math.min(this.limits.perTaskUsd - taskSpent, this.limits.perDayUsd - this.spentToday()));
+  available(taskSpent: number, taskCap = this.limits.perTaskUsd): number {
+    return Math.max(0, Math.min(taskCap - taskSpent, this.limits.perDayUsd - this.spentToday()));
   }
 
   /**
    * Which cap is spent, if any. The task's own means the task costs more than
    * it was worth (it blocks); the day's only means waiting for tomorrow.
    */
-  limitHit(taskSpent: number): { kind: 'task' | 'day'; reason: string } | null {
-    if (this.limits.perTaskUsd - taskSpent <= 0) return { kind: 'task', reason: `teto da tarefa atingido (US$ ${this.limits.perTaskUsd})` };
+  limitHit(taskSpent: number, taskCap = this.limits.perTaskUsd): { kind: 'task' | 'day'; reason: string } | null {
+    if (taskCap - taskSpent <= 0) return { kind: 'task', reason: `teto da tarefa atingido (US$ ${taskCap})` };
     if (this.limits.perDayUsd - this.spentToday() <= 0) return { kind: 'day', reason: `teto do dia atingido (US$ ${this.limits.perDayUsd}); retoma amanha` };
     return null;
   }
 
   /** Why no more spending is allowed, or null when there is room. */
-  exhausted(taskSpent: number): string | null {
-    return this.limitHit(taskSpent)?.reason ?? null;
+  exhausted(taskSpent: number, taskCap = this.limits.perTaskUsd): string | null {
+    return this.limitHit(taskSpent, taskCap)?.reason ?? null;
   }
 }

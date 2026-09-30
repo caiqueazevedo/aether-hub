@@ -13,6 +13,7 @@ import { RequestClosed } from '../infra/hub.ts';
 import type { TaskStore } from '../tasks/store.ts';
 import { AREAS, type Area, type AreaMap } from './areas.ts';
 import { describeAreas, withDesign } from './refine.ts';
+import { docLinks, docsSection, readDocs, readingNote } from './web-docs.ts';
 
 // A request becomes board tasks through a conversation: the Tasks sub-agent
 // reads it and asks, the Tech-lead answers, and only what neither can decide
@@ -107,13 +108,15 @@ export function tasksPrompt(input: {
   areaMap: string;
   board: string[];
   feedback: string;
+  /** The linked documentation, read by the orchestrator (docsSection). */
+  docs?: string;
 }): string {
   const { request } = input;
   return `# Request ${request.id}: ${request.title}
 Project: ${request.project} · priority ${request.priority}
 
 ${request.brief.trim() || '(the owner wrote no details)'}
-
+${input.docs ?? ''}
 ## Conversation so far
 ${conversationText(input.messages)}
 
@@ -134,16 +137,17 @@ function designSection(request: BacklogRequest): string {
   return `
 ## Design the owner attached (the front-end specialist implements it pixel perfect)
 ${refs.map((r) => `- ${r}`).join('\n')}${widths}
-Put each reference, exactly as written, in the design list of the task that implements
-it (the one with the front-end area). Every reference goes to some task; never invent one.
+A design is one deliverable: it is checked screen by screen against its final state, so a
+redesign is never split. Put each reference, exactly as written, in the design list of ONE
+task (the one with the front-end area); every reference goes to some task; never invent one.
 `;
 }
 
-export function leadPrompt(input: { request: BacklogRequest; messages: RequestMessage[]; questions: string[] }): string {
+export function leadPrompt(input: { request: BacklogRequest; messages: RequestMessage[]; questions: string[]; docs?: string }): string {
   return `# Request ${input.request.id}: ${input.request.title}
 
 ${input.request.brief.trim() || '(the owner wrote no details)'}
-${designSection(input.request)}
+${input.docs ?? ''}${designSection(input.request)}
 ## Conversation so far
 ${conversationText(input.messages)}
 
@@ -199,6 +203,14 @@ export function judgeTasks(
     if (target) target.design.push(...left);
     else problems.push(`The owner's design must go to the task that implements it; not placed: ${left.join(', ')}.`);
   }
+  // A design is one deliverable, checked against its final screens: split across tasks, none of them could pass.
+  const holders = new Map<string, string[]>();
+  for (const t of accepted) for (const ref of t.design) holders.set(ref, [...(holders.get(ref) ?? []), t.title]);
+  for (const [ref, titles] of holders) {
+    if (titles.length > 1) {
+      problems.push(`The design ${ref} is in ${titles.length} tasks (${titles.join(', ')}): a design is one deliverable, checked against its final screens; put it in ONE task.`);
+    }
+  }
   for (const t of accepted.filter((a) => a.design.length)) {
     t.areas = withDesign(t.areas as Area[], true);
     t.designViewports = design.viewports;
@@ -227,6 +239,8 @@ export interface RequestDeps {
   stateDir: string;
   log: (msg: string) => void;
   now?: () => number;
+  /** For the linked documentation; replaced in tests. */
+  fetch?: typeof fetch;
 }
 
 class RequestSpend {
@@ -338,6 +352,15 @@ export async function refineRequest(request: BacklogRequest, deps: RequestDeps):
   };
 
   try {
+    // The agents have no internet: code reads the documentation the owner linked, once per request, and says so in the conversation.
+    const ownerText = [request.brief, ...messages.filter((m) => m.author === 'owner').map((m) => m.text)].join('\n');
+    const links = docLinks(ownerText, config.webDocs.domains);
+    const reading = links.length
+      ? await readDocs(links, { cacheDir: join(deps.stateDir, 'web-docs'), maxChars: config.webDocs.maxChars, fetch: deps.fetch })
+      : { docs: [], failures: [] };
+    const docs = docsSection(reading.docs);
+    if (links.length) await say('system', 'note', readingNote(reading.docs, reading.failures));
+
     let feedback = '';
     let lastQuestions: string[] = [];
     for (let round = 1; round <= config.refineRounds; round++) {
@@ -351,6 +374,7 @@ export async function refineRequest(request: BacklogRequest, deps: RequestDeps):
           areaMap: describeAreas(map),
           board: board.map((t) => `${t.meta.id} ${t.meta.title} (${t.meta.status})`),
           feedback,
+          docs,
         }),
         schema: TASKS_TURN_SCHEMA,
         parse: (raw) => TasksTurn.parse(raw),
@@ -390,7 +414,7 @@ export async function refineRequest(request: BacklogRequest, deps: RequestDeps):
       const lead = await talk('tech-lead', 'responder', {
         model: config.models.fable,
         system: TECH_LEAD_CLARIFY_PROMPT,
-        prompt: leadPrompt({ request, messages, questions: turn.questions }),
+        prompt: leadPrompt({ request, messages, questions: turn.questions, docs }),
         schema: LEAD_TURN_SCHEMA,
         parse: (raw) => LeadTurn.parse(raw),
         round,

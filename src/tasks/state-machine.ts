@@ -41,8 +41,9 @@ const NEXT: Record<Phase, Phase[]> = {
   delivering: ['done'],
   done: [],
   split: [],
-  // A blocked task goes back to the queue only when the Caique unblocks it.
-  blocked: ['backlog'],
+  // A blocked task goes back to the queue only when the Caique unblocks it,
+  // or back to the check when he accepts a screen's known difference.
+  blocked: ['backlog', 'verifying'],
 };
 
 /** Any phase that is not terminal can block: budget, hub off, crash, no convergence. */

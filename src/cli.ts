@@ -11,6 +11,7 @@ import { checkApi } from './infra/api-check.ts';
 import { exec } from './infra/exec.ts';
 import { hubDirectory, HttpTeamHub, NullHub, type HubDirectory, type TeamHub } from './infra/hub.ts';
 import { teamAgents } from './agents/roles.ts';
+import { acceptDesignScreen } from './pipeline/accept-design.ts';
 import { runIntake } from './pipeline/intake.ts';
 import { refineRequest } from './pipeline/request.ts';
 import { watch } from './pipeline/watch.ts';
@@ -223,6 +224,27 @@ async function cmdTaskAdd(args: string[]) {
   log(`criada ${task.meta.id}: ${task.meta.title}`);
 }
 
+/** The Caique accepting a screen's known difference: the blocked task goes back to the check with it. */
+async function cmdDesignAccept(args: string[]) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { reason: { type: 'string' }, 'no-hub': { type: 'boolean', default: false } },
+  });
+  const [id, screen] = positionals;
+  const reason = values.reason?.trim();
+  if (!id || !screen || !reason) throw new Error('uso: design accept <T-id> <tela> --reason "<motivo>"');
+  const config = await loadConfig(join(ROOT, 'team.config.ts'));
+  const noHub = values['no-hub'];
+  const { state, note } = await acceptDesignScreen({ store: new StateStore(STATE), tasks: makeTasks(config, noHub), id, screen, reason });
+  // On the task's timeline in the Tech-lead, where the block was reported.
+  const lead = teamAgents(config.hub.agentSlug)['tech-lead'].slug;
+  await makeHubs(config, noHub)(lead).send({ externalId: `${id}#${state.attempt ?? 1}`, title: `${id} · ${state.title ?? id}` }, [
+    { type: 'state', message: `${note}; volta para a checagem` },
+  ]);
+  log(`${id}: ${note}. A tarefa volta para a checagem na proxima passada da fila.`);
+}
+
 async function cmdStatus(args: string[]) {
   const { values } = parseArgs({ args, options: { 'no-hub': { type: 'boolean', default: false } } });
   const config = await loadConfig(join(ROOT, 'team.config.ts'));
@@ -352,6 +374,10 @@ const commands: Record<string, (a: string[]) => Promise<void>> = {
     await cmdTaskAdd(a.slice(1));
   },
   intake: cmdIntake,
+  design: async (a) => {
+    if (a[0] !== 'accept') throw new Error('uso: design accept <T-id> <tela> --reason "<motivo>"');
+    await cmdDesignAccept(a.slice(1));
+  },
   status: cmdStatus,
   backlog: async (a) => {
     if (a[0] !== 'import') throw new Error('uso: backlog import');
@@ -363,7 +389,7 @@ const commands: Record<string, (a: string[]) => Promise<void>> = {
 
 const handler = command ? commands[command] : undefined;
 if (!handler) {
-  console.log('uso: team <watch [--push] | run [--all] [--push] [--task T-001] [--no-hub] | intake <lista.md> --project <p> | task add … | status | backlog import | doctor | hub-connect>');
+  console.log('uso: team <watch [--push] | run [--all] [--push] [--task T-001] [--no-hub] | intake <lista.md> --project <p> | task add … | design accept <T-id> <tela> --reason "…" | status | backlog import | doctor | hub-connect>');
   process.exitCode = 1;
 } else {
   handler(rest).catch((err: Error) => {

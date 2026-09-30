@@ -1,3 +1,4 @@
+import { CAPTURE_TIME_TEXT } from './browser.ts';
 import type { DesignBundle } from './bundle.ts';
 
 /** What the Front-end is told when a task comes with a design. */
@@ -12,6 +13,10 @@ ${bundle.spec ? `- Spec with the exact values (boxes, spacing, colours, type, ra
     bundle.sourceDir ? `- The design's own HTML/CSS: \`${bundle.sourceDir}/\`. Its values are the truth.\n` : ''
   }${bundle.assets.length ? `- Assets (${bundle.assets.length}): ${bundle.assets.slice(0, 20).map((a) => `\`${a}\``).join(', ')}${bundle.assets.length > 20 ? '…' : ''}\n` : ''}
 Read every reference image before writing code: that is the target.
+${(bundle.notes ?? []).map((n) => `\n${n}`).join('')}
+Screens are captured with prefers-reduced-motion: reduce and the page clock paused at
+${CAPTURE_TIME_TEXT} (Date.now() is that moment): relative dates and anything
+time-based in your harness must come out as they do in the reference.
 
 1. Match every visible detail: layout, sizes, spacing, colours, typography (family,
    size, weight, line height, letter spacing), radii, borders, shadows, icon sizes
@@ -29,7 +34,9 @@ Read every reference image before writing code: that is the target.
    stylesheet and renders the real components. Style any wrapper inline (Tailwind
    does not scan \`.design/\`). The orchestrator serves the project's dev server,
    opens each harness at its screen's size and compares the screenshot with the
-   reference; an error on the page fails the check.
+   reference; an error on the page fails the check. \`.design/preview/\` is the
+   only part of \`.design/\` you may write: each reference is checked against its
+   hash from the intake, and a changed reference blocks the task.
 5. Change nothing the design does not show.`;
 }
 
@@ -40,7 +47,9 @@ ${report}
 
 Read the reference, your screenshot and the crops of the worst regions (paths
 above). Fix the biggest regions first; a size difference usually means spacing or
-line height. Keep each harness rendering the same content.`;
+line height. Keep each harness rendering the same content. The harnesses live in
+\`.design/preview/\`, which you may write; the references are checked by hash and
+must stay as they are.`;
 }
 
 /** The measured difference, for the Front-end reviewing in a fresh session. */
@@ -51,5 +60,7 @@ ${report}
 Read the reference and the implementation images and compare them detail by
 detail: layout, spacing, typography, colours, radii, borders, shadows, icons. The
 numbers are measured; you judge what they mean. A deviation a person would notice
-is severity 4; a subtle one (a pixel or two, a close shade) is 3.`;
+is severity 4; a subtle one (a pixel or two, a close shade) is 3. A screen marked
+"aceito pelo Caique" has a known difference he accepted, with its own follow-up:
+it is not a finding.`;
 }

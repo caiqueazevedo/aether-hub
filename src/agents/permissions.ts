@@ -20,16 +20,143 @@ const SMUGGLING = /\$\(|`|<\(|>\(/;
  * Variable expansion: `echo $ANTHROPIC_API_KEY` would print the team's key into
  * the transcript, and `cat $HOME/...` reaches outside the worktree.
  */
-const ENV_EXPANSION = /\$\{?[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%/;
+const ENV_EXPANSION = /\$\{|\$[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%/;
 /** A path that starts outside the worktree: absolute (POSIX, UNC, drive), home, or climbing out. */
-const OUTSIDE_PATH = /(^|[\s'"=(])(\/|\\\\|~|[A-Za-z]:[\\/])|(^|[\s'"=(\\/])\.\.([\\/]|$|\s)/;
+const OUTSIDE_PATH = /(^|[\s'"=(<>|;&:])(\/|\\\\|~|[A-Za-z]:[\\/])|(^|[\s'"=(<>|;&:\\/])\.\.([\\/]|$|\s)/;
 
-/** Splits on the shell's command separators so each segment is judged alone. */
+/**
+ * What may stand outside quotes: plain characters, and `*` `?` as globs.
+ * Everything else bash reads as syntax or expands — `$`, `\`, braces,
+ * parentheses, `[`, `!`, `#`, `<`, `>` — is refused: a command the filter
+ * cannot read exactly is not run.
+ */
+const PLAIN = /^[A-Za-z0-9_./:=,+@%^~*?-]$/;
+/** Redirections that write no file, as a whole word: the null device, or one descriptor copied onto another. */
+const HARMLESS_REDIRECT = /^(?:(?:\d|&)?>>?\/dev\/null|\d?>&\d)(?=[\s;|&]|$)/;
+/** A glob that can match a hidden file (`.e?v`, `.*`): bash expands it into `.env` before the program runs. */
+const HIDDEN_GLOB = /(^|\/)\.[^/]*[*?]/;
+
+/** A word as typed and as its program receives it. */
+export interface Word {
+  raw: string;
+  /** Quotes removed. */
+  value: string;
+  /** The value with the quoted `*` and `?` neutralised: what bash globs. */
+  glob: string;
+}
+
+/** One command of a command line. */
+export interface Segment {
+  /** As typed, harmless redirections included. */
+  text: string;
+  words: Word[];
+}
+
+export type Parsed = { ok: true; segments: Segment[] } | { ok: false; kind: 'deny' | 'ask'; reason: string };
+
+/**
+ * Reads a command line in the small part of bash the team may use: words of
+ * plain characters, single-quoted strings (literal), double-quoted strings
+ * without `$`, backquote or `\` (literal too), separated by `&&`, `||`, `|`,
+ * `|&`, `;` and newlines, plus the harmless redirections. There, what is
+ * typed is what runs, globs apart. Anything else is refused with the reason,
+ * and the agent writes the command another way.
+ */
+export function parseCommand(command: string): Parsed {
+  const segments: Segment[] = [];
+  let text = '';
+  let words: Word[] = [];
+  let word: Word | null = null;
+  const endWord = () => {
+    if (word) words.push(word);
+    word = null;
+  };
+  const endSegment = () => {
+    endWord();
+    if (words.length) segments.push({ text: text.trim(), words });
+    text = '';
+    words = [];
+  };
+  const refuse = (reason: string, kind: 'deny' | 'ask' = 'deny'): Parsed => ({ ok: false, kind, reason });
+
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    const next = command[i + 1];
+    if (c === "'" || c === '"') {
+      const end = command.indexOf(c, i + 1);
+      if (end < 0) return refuse('aspas sem fechar');
+      const inner = command.slice(i + 1, end);
+      if (c === '"' && /[$`\\]/.test(inner)) return refuse('$, crase ou \\ entre aspas duplas; use aspas simples');
+      word ??= { raw: '', value: '', glob: '' };
+      word.raw += command.slice(i, end + 1);
+      word.value += inner;
+      word.glob += inner.replace(/[*?]/g, '_');
+      text += command.slice(i, end + 1);
+      i = end;
+      continue;
+    }
+    if (c === ' ' || c === '\t') {
+      endWord();
+      text += c;
+      continue;
+    }
+    if (c === '\n' || c === ';' || (c === '\r' && next === '\n')) {
+      if (c === '\r') i++;
+      endSegment();
+      continue;
+    }
+    if (c === '|') {
+      if (next === '|' || next === '&') i++;
+      endSegment();
+      continue;
+    }
+    if (c === '&' && next === '&') {
+      i++;
+      endSegment();
+      continue;
+    }
+    const harmless = word ? null : HARMLESS_REDIRECT.exec(command.slice(i));
+    if (harmless) {
+      text += harmless[0];
+      i += harmless[0].length - 1;
+      continue;
+    }
+    if (c === '>' || c === '<' || (c === '&' && next === '>')) return refuse('redirecionamento para arquivo; use Write/Edit', 'ask');
+    if (c === '&') return refuse('comando em segundo plano (&) nao e permitido');
+    // Beyond ASCII (accents, emoji) bash sees ordinary characters.
+    if (!PLAIN.test(c) && c.charCodeAt(0) < 0x80) return refuse(`${JSON.stringify(c)} fora de aspas nao e permitido: escreva o comando sem ele, ou entre aspas simples`);
+    word ??= { raw: '', value: '', glob: '' };
+    word.raw += c;
+    word.value += c;
+    word.glob += c;
+    text += c;
+  }
+  endSegment();
+  return { ok: true, segments };
+}
+
+/** The commands of a command line as typed. A line outside the subset (a script body) is cut at every separator character. */
 export function splitCommand(command: string): string[] {
+  const parsed = parseCommand(command);
+  if (parsed.ok) return parsed.segments.map((s) => s.text);
   return command
-    .split(/&&|\|\||;|\||\r?\n/)
+    .split(/&&|\|\||;|\|&?|&|\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+const MESSAGE_FLAG = /^(-[A-Za-z]*m|--message)$/;
+const ONE_QUOTED = /^('[^']*'|"[^"]*")$/;
+const MSG: Word = { raw: 'MSG', value: 'MSG', glob: 'MSG' };
+
+/**
+ * A commit message is prose ("docs: explain the deploy"), not a path or a
+ * command. Only in a `git commit`, only the one quoted word after -m: a flag
+ * or a path anywhere else on the line is still judged.
+ */
+function withoutMessage(words: Word[]): Word[] {
+  if (words[0]?.value !== 'git' || words[1]?.value !== 'commit') return words;
+  return words.map((w, i) => (i > 0 && MESSAGE_FLAG.test(words[i - 1].value) && ONE_QUOTED.test(w.raw) ? MSG : w));
 }
 
 /** The worktree's package.json scripts, read on every call: package.json is shared, so a specialist may edit it. */
@@ -59,38 +186,45 @@ export function scriptBodies(segment: string, scripts: Record<string, string>, d
   return bodies.flatMap((b) => [b, ...splitCommand(b).flatMap((s) => scriptBodies(s, scripts, depth + 1))]);
 }
 
+const deny = (reason: string): BashVerdict => ({ allow: false, kind: 'deny', reason });
+
 /**
- * Decides whether a Bash command may run. The deny list wins over everything
- * and is checked against the whole command, so `ls && git push` is refused
- * even though `ls` alone is fine. Every segment must then match the allow
- * list. Anything else is `ask`: in phase 1 that is a refusal the agent sees,
- * recorded so it can become a question for the Caique in phase 3.
+ * Decides whether a Bash command may run. The line must parse in the subset
+ * above; then the deny list wins over everything: one denied command refuses
+ * the line, so `ls && git push` is refused even though `ls` alone is fine.
+ * Each command is checked as typed and as its program receives it, so quotes
+ * glued inside a word (`.e""nv`) hide nothing. Every command must then match
+ * the allow list. Anything else is `ask`: in phase 1 that is a refusal the
+ * agent sees, recorded so it can become a question for the Caique in phase 3.
  *
  * The allow list says which programs may run, not where they may look; paths
  * are held to the worktree separately, so an allowed `cat` cannot read the
  * shell history or ~/.ssh.
  */
 export function judgeBash(command: string, policy: BashPolicy, scripts: Record<string, string> = {}): BashVerdict {
-  if (SMUGGLING.test(command)) return { allow: false, kind: 'deny', reason: 'substituicao de comando nao e permitida' };
-  if (ENV_EXPANSION.test(command)) return { allow: false, kind: 'deny', reason: 'expansao de variavel de ambiente nao e permitida' };
-  // A commit message is prose ("docs: explain the deploy"), not a path or a command; the rest of the line still counts.
-  const withoutMessages = command.replace(/(-m|--message)\s+("[^"]*"|'[^']*')/g, '$1 MSG');
-  if (OUTSIDE_PATH.test(withoutMessages)) return { allow: false, kind: 'deny', reason: 'caminho fora da worktree (absoluto, ~ ou ..)' };
-  const denied = policy.deny.find((re) => re.test(withoutMessages));
-  if (denied) return { allow: false, kind: 'deny', reason: `bloqueado pela regra ${denied.source}` };
-  for (const body of splitCommand(withoutMessages).flatMap((s) => scriptBodies(s, scripts))) {
-    const hit = policy.deny.find((re) => re.test(body));
-    if (hit || SMUGGLING.test(body) || ENV_EXPANSION.test(body)) {
-      return { allow: false, kind: 'deny', reason: `o script do package.json roda algo proibido: ${body.slice(0, 120)}` };
+  if (SMUGGLING.test(command)) return deny('substituicao de comando nao e permitida');
+  if (ENV_EXPANSION.test(command)) return deny('expansao de variavel de ambiente nao e permitida');
+  const parsed = parseCommand(command);
+  if (!parsed.ok) return { allow: false, kind: parsed.kind, reason: parsed.reason };
+  for (const segment of parsed.segments) {
+    const words = withoutMessage(segment.words);
+    const forms = [words.map((w) => w.raw).join(' '), words.map((w) => w.value).join(' ')];
+    if (forms.some((f) => OUTSIDE_PATH.test(f))) return deny('caminho fora da worktree (absoluto, ~ ou ..)');
+    if (words.some((w) => HIDDEN_GLOB.test(w.glob))) return deny('glob em arquivo oculto (pode achar um .env); escreva o nome inteiro');
+    const denied = policy.deny.find((re) => forms.some((f) => re.test(f)));
+    if (denied) return deny(`bloqueado pela regra ${denied.source}`);
+    for (const body of scriptBodies(segment.text, scripts)) {
+      // sh runs the body as written: judged as typed and with its quotes and escapes taken out.
+      const bodyForms = [body, body.replace(/['"\\]/g, '')];
+      if (policy.deny.some((re) => bodyForms.some((f) => re.test(f))) || SMUGGLING.test(body) || ENV_EXPANSION.test(body)) {
+        return deny(`o script do package.json roda algo proibido: ${body.slice(0, 120)}`);
+      }
     }
   }
-  // Redirecting output is how a harmless command overwrites a file outside the plan.
-  if (/(^|[^0-9&])>>?(?!&)/.test(command.replace(/2>&1/g, ''))) {
-    return { allow: false, kind: 'ask', reason: 'redirecionamento para arquivo; use Write/Edit' };
+  for (const segment of parsed.segments) {
+    const typed = segment.words.map((w) => w.raw).join(' ');
+    if (!policy.allow.some((re) => re.test(typed))) return { allow: false, kind: 'ask', reason: `comando fora da allowlist: ${segment.text}` };
   }
-  const segments = splitCommand(command);
-  const outside = segments.find((seg) => !policy.allow.some((re) => re.test(seg)));
-  if (outside) return { allow: false, kind: 'ask', reason: `comando fora da allowlist: ${outside}` };
   return { allow: true };
 }
 

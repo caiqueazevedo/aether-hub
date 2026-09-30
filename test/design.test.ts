@@ -282,6 +282,52 @@ describe.skipIf(!hasBrowser)('in a real browser', () => {
     expect(bundle.sourceDir).toBe('.design/source');
   });
 
+  it("renders every screen of a handoff prototype, frozen in time and without motion, the README first", async () => {
+    const kit = join(dir, 'handoff', 'ui_kits', 'demo');
+    mkdirSync(kit, { recursive: true });
+    mkdirSync(join(dir, 'handoff', 'references'));
+    writeFileSync(join(dir, 'handoff', 'README.md'), '# Handoff: demo\nValores finais.');
+    writeFileSync(join(dir, 'handoff', 'references', 'mood.png'), PNG.sync.write(png(8, 8, [1, 2, 3])));
+    writeFileSync(join(kit, 'data.js'), "window.DEMO_DATA = { segments: [{ slug: 's1' }], agents: [{ slug: 'a1' }] };");
+    writeFileSync(
+      join(kit, 'index.html'),
+      `<!doctype html><html><head><style>body{margin:0;font:16px sans-serif}</style></head><body><div id="app"></div>
+<script src="data.js"></script>
+<script>
+  const route = JSON.parse(localStorage.getItem('demo-kit-route') || '{"view":"home"}');
+  const label = route.view === 'home' ? 'Inicio' : route.view === 'segment' ? 'Segmento ' + route.slug : route.view === 'agent' ? 'Agente ' + route.slug : '?';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.getElementById('app').innerHTML = '<h1>' + label + '</h1><p>' + new Date().toISOString() + '</p><p>reduce=' + reduce + '</p>';
+</script></body></html>`,
+    );
+    const wt = join(dir, 'wt');
+    const bundle = await intakeClaudeDesign({ ref: join(dir, 'handoff'), viewports: ['800x600'], worktree: wt, browser });
+
+    expect(bundle.frames.map((f) => [f.name, f.width, f.height])).toEqual([
+      ['home', 800, 600],
+      ['segment-s1', 800, 600],
+      ['agent-a1', 800, 600],
+    ]);
+    const spec = readFileSync(join(wt, '.design', 'spec.md'), 'utf8');
+    for (const text of ['h1 "Inicio"', 'h1 "Segmento s1"', 'h1 "Agente a1"', '"2026-01-15T15:00:00.000Z"', '"reduce=true"']) expect(spec).toContain(text);
+    expect(spec).toContain('Leia primeiro o README do pacote: .design/source/README.md');
+    expect(spec).toContain('Referencias de estilo (nao sao alvo de pixel): .design/source/references/mood.png');
+    expect(bundle.notes?.[0]).toContain('routes of the prototype .design/source/ui_kits/demo/index.html');
+    expect(bundle.notes?.[0]).toContain('segment-s1: {"view":"segment","slug":"s1"}');
+  });
+
+  it.skipIf(process.platform !== 'win32')('opens a real .zip export with the Windows tar, whatever tar comes first on the PATH', async () => {
+    const src = join(dir, 'export');
+    mkdirSync(src);
+    writeFileSync(join(src, 'index.html'), '<!doctype html><html><body style="margin:0"><div style="height:120px;background:#123">Home</div></body></html>');
+    const zip = join(dir, 'home.zip');
+    const made = await exec(`"${join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')}" -a -c -f "${zip}" -C "${src}" index.html`, { cwd: dir, timeoutMs: 30_000 });
+    expect(made.code).toBe(0);
+    expect(readFileSync(zip).subarray(0, 2).toString()).toBe('PK');
+    const bundle = await intakeClaudeDesign({ ref: zip, viewports: ['400x300'], worktree: join(dir, 'wt'), browser });
+    expect(bundle.frames[0]).toMatchObject({ name: 'mobile', width: 400, height: 300 });
+  });
+
   it('passes a harness that matches its reference and fails one that does not, pointing at the region', async () => {
     const wt = join(dir, 'wt');
     prepareDesignDir(wt);

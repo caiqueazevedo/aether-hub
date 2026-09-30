@@ -28,6 +28,23 @@ export default defineConfig({
       stack: 'node-ts',
       preview: { command: 'pnpm exec vite --port {port} --strictPort' },
     },
+    // The team working on its own orchestrator. The running one is always the
+    // develop checkout: what the team changes arrives only through a PR.
+    'agent-team': {
+      repo: 'G:/agent-team',
+      base: 'develop',
+      setup: ['pnpm install --frozen-lockfile'],
+      verify: ['lint', 'typecheck', 'test'],
+      areas: {
+        'front-end': [],
+        'back-end': ['src/**', 'test/**', 'team.config.ts'],
+        cloud: ['tsconfig.json', 'vitest.config.ts', 'eslint.config.js', '.github/**'],
+      },
+      shared: ['package.json', 'pnpm-lock.yaml'],
+      // The team's task docs live with the hub's, under projetos/agent-hub/equipe.
+      workspace: 'G:/ai-workspace/content/projetos/agent-hub',
+      stack: 'node-ts',
+    },
   },
   bash: {
     allow: [
@@ -49,8 +66,13 @@ export default defineConfig({
       '\\.env',
       '\\b(wrangler|supabase|gh|vercel|firebase|eas|npm publish|pnpm publish)\\b',
       '\\b(pnpm|npm|yarn)\\s+(run\\s+)?deploy\\b',
-      // find reads; with these it writes, deletes or runs anything.
-      '\\bfind\\b[^|;&]*\\s-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)\\b',
+      // find reads; with these it writes, deletes or runs anything. Judged per command, so across quoted `;` too.
+      '\\bfind\\b[\\s\\S]*\\s-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)\\b',
+      // Allowed readers that run another program; sort takes any unique prefix of --compress-program.
+      '\\brg\\b[\\s\\S]*\\s--pre\\b',
+      '\\bsort\\b[\\s\\S]*\\s--com',
+      // Skipping the commit hook in its other spellings: -n, in a cluster (-nm), or a prefix git accepts (--no-veri).
+      '\\bgit\\s+commit\\b[\\s\\S]*\\s(-[A-Za-z]*n[A-Za-z]*|--no-veri[a-z]*)(\\s|=|$)',
       '\\b(sudo|chmod|chown)\\b',
     ],
   },

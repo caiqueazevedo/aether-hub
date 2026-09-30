@@ -94,9 +94,19 @@ export const TeamConfig = z.object({
       maxRounds: z.number().int().min(1).max(10),
       /** Installed browser channel: msedge or chrome. */
       browser: z.string(),
+      /** The cap of a task with a design, which replaces budget.perTaskUsd for it: a screen takes more rounds than a function. */
+      perTaskUsd: z.number().positive(),
     })
-    .default({ maxMismatch: { figma: 0.02, 'claude-design': 0.005, images: 0.02 }, maxRounds: 5, browser: 'msedge' }),
+    .default({ maxMismatch: { figma: 0.02, 'claude-design': 0.005, images: 0.02 }, maxRounds: 5, browser: 'msedge', perTaskUsd: 30 }),
   figma: z.object({ tokenEnv: z.string() }).default({ tokenEnv: 'AGENT_TEAM_FIGMA_TOKEN' }),
+  /**
+   * Documentation the owner links in a request, which the orchestrator reads
+   * for the agents (they have no internet): these domains only, code samples
+   * left out, each page capped.
+   */
+  webDocs: z
+    .object({ domains: z.array(z.string()), maxChars: z.number().int().positive() })
+    .default({ domains: ['platform.claude.com', 'docs.claude.com', 'docs.anthropic.com', 'code.claude.com'], maxChars: 80_000 }),
   bash: z.object({
     /** A command segment must match one of these to run (regex source, anchored by the author). */
     allow: z.array(z.string()),
