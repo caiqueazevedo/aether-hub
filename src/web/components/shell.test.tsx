@@ -16,6 +16,7 @@ const agent = (over: Partial<AgentSummary> = {}): AgentSummary => ({
   project: 'questlog',
   segmentId: null,
   parentSlug: null,
+  icon: null,
   description: '',
   controllable: true,
   desiredState: 'online',

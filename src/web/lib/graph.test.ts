@@ -10,6 +10,7 @@ const agent = (slug: string, over: Partial<AgentSummary> = {}): AgentSummary => 
   project: '',
   segmentId: null,
   parentSlug: null,
+  icon: null,
   description: '',
   controllable: true,
   desiredState: 'online',
@@ -24,24 +25,34 @@ const agent = (slug: string, over: Partial<AgentSummary> = {}): AgentSummary => 
 });
 
 describe('deriveLinks', () => {
-  it('links superior to subordinate, active only while both work, and ignores parents outside the group', () => {
-    const links = deriveLinks([
-      agent('lead', { status: 'working' }),
-      agent('a', { parentSlug: 'lead', status: 'working' }),
-      agent('b', { parentSlug: 'lead' }),
-      agent('c', { parentSlug: 'elsewhere' }),
-    ]);
+  const NOW = 1_000_000;
+  const talk = (from: string, to: string, ago: number) => ({ from, to, lastAt: NOW - ago, count: 1 });
+
+  it('draws the hierarchy, ignoring parents outside the group, at rest when nobody talked', () => {
+    const links = deriveLinks([agent('lead'), agent('a', { parentSlug: 'lead' }), agent('c', { parentSlug: 'elsewhere' })], [], NOW);
+    expect(links).toEqual([{ from: 'lead', to: 'a', kind: 'hierarchy', active: false }]);
+  });
+
+  it('lights a link while its last message is recent, pointing from whoever sent it', () => {
+    const agents = [agent('lead'), agent('a', { parentSlug: 'lead' }), agent('b', { parentSlug: 'lead' })];
+    const links = deriveLinks(agents, [talk('lead', 'a', 120_000), talk('a', 'lead', 5_000), talk('lead', 'b', 90_000)], NOW);
     expect(links).toEqual([
-      { from: 'lead', to: 'a', kind: 'hierarchy', active: true },
+      { from: 'a', to: 'lead', kind: 'hierarchy', active: true },
       { from: 'lead', to: 'b', kind: 'hierarchy', active: false },
     ]);
   });
 
-  it('describes the links of one agent from its side', () => {
+  it('turns talk between agents without a hierarchy into peer links, and skips agents outside the group', () => {
+    const agents = [agent('a'), agent('b')];
+    const links = deriveLinks(agents, [talk('b', 'a', 1_000), talk('a', 'zz', 1_000)], NOW);
+    expect(links).toEqual([{ from: 'b', to: 'a', kind: 'peer', active: true }]);
+  });
+
+  it('describes the links of one agent from its side, by hierarchy and not by who spoke last', () => {
     const agents = [agent('lead'), agent('a', { parentSlug: 'lead' })];
-    const links = deriveLinks(agents);
-    expect(connectionsOf('lead', agents, links)).toEqual([{ slug: 'a', name: 'A', direction: 'out', active: false, relation: 'subordinado' }]);
-    expect(connectionsOf('a', agents, links)).toEqual([{ slug: 'lead', name: 'LEAD', direction: 'in', active: false, relation: 'superior' }]);
+    const links = deriveLinks(agents, [talk('a', 'lead', 1_000)], NOW);
+    expect(connectionsOf('lead', agents, links)).toEqual([{ slug: 'a', name: 'A', direction: 'in', active: true, relation: 'subordinado' }]);
+    expect(connectionsOf('a', agents, links)).toEqual([{ slug: 'lead', name: 'LEAD', direction: 'out', active: true, relation: 'superior' }]);
   });
 });
 

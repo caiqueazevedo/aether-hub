@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AgentEvent, Run } from '../shared/types';
+import type { AgentEvent, AgentTalk, Run } from '../shared/types';
 import { toEvent, toRun } from './db';
 import type { AgentRow, EventRow, RunRow } from './env';
 
@@ -32,6 +32,11 @@ export const IngestBody = z.object({
         message: z.string().min(1).max(2000),
         payload: z.unknown().optional(),
         ts: z.number().int().positive().optional(),
+        /** Slug of the agent this event is addressed to: a hand-off, a question, a report back. */
+        to: z
+          .string()
+          .regex(/^[a-z0-9][a-z0-9-]{1,48}$/)
+          .optional(),
       }),
     )
     .max(MAX_EVENTS_PER_BATCH)
@@ -43,7 +48,12 @@ export type IngestInput = z.infer<typeof IngestBody>;
 export interface IngestResult {
   run: Run;
   events: AgentEvent[];
+  /** The talk rows this batch bumped, as they are now. */
+  talk: AgentTalk[];
 }
+
+/** More recipients than this in one batch is not a conversation; the rest are ignored. */
+export const MAX_TALK_PER_BATCH = 10;
 
 /** Serializes a payload, keeping a readable head when it is too big for a row. */
 export function encodePayload(payload: unknown): string | null {
@@ -86,17 +96,58 @@ export async function ingest(db: D1Database, agent: AgentRow, input: IngestInput
       r.reopen ? 1 : 0,
     ),
     ...insertEvents(db, agent.id, r.externalId, events, stamps),
-    db.prepare('UPDATE agents SET last_seen_at = ? WHERE id = ?').bind(now, agent.id),
   ];
+  const eventStatements = statements.length - 1;
+  const talk = talkOf(agent.slug, events, stamps);
+  statements.push(...talk.map((t) => db.prepare(UPSERT_TALK).bind(t.from, t.to, t.at, t.count)));
+  statements.push(db.prepare('UPDATE agents SET last_seen_at = ? WHERE id = ?').bind(now, agent.id));
 
   const results = await db.batch(statements);
   const runRow = results[0].results[0] as RunRow;
   const eventRows = results
-    .slice(1, -1)
+    .slice(1, 1 + eventStatements)
     .flatMap((res) => res.results as EventRow[])
     // RETURNING does not promise row order.
     .sort((a, b) => a.id - b.id);
-  return { run: toRun(runRow), events: eventRows.map(toEvent) };
+  const talkRows = results.slice(1 + eventStatements, -1).flatMap((res) => res.results as TalkRow[]);
+  return { run: toRun(runRow), events: eventRows.map(toEvent), talk: talkRows.map(toTalk) };
+}
+
+interface TalkRow {
+  from_slug: string;
+  to_slug: string;
+  last_at: number;
+  count: number;
+}
+
+export const toTalk = (row: TalkRow): AgentTalk => ({ from: row.from_slug, to: row.to_slug, lastAt: row.last_at, count: row.count });
+
+/** Per recipient: how many events of the batch went to it, and the latest. Talking to oneself is not talk. */
+function talkOf(from: string, events: IngestInput['events'], stamps: number[]) {
+  const by = new Map<string, { from: string; to: string; at: number; count: number }>();
+  events.forEach((e, i) => {
+    if (!e.to || e.to === from) return;
+    const t = by.get(e.to);
+    if (t) {
+      t.at = Math.max(t.at, stamps[i]);
+      t.count++;
+    } else by.set(e.to, { from, to: e.to, at: stamps[i], count: 1 });
+  });
+  return [...by.values()].slice(0, MAX_TALK_PER_BATCH);
+}
+
+/** Params: ?1 from, ?2 to, ?3 at, ?4 count. Only between agents that exist. */
+const UPSERT_TALK = `
+  INSERT INTO agent_talk (from_slug, to_slug, last_at, count)
+  SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM agents WHERE slug = ?2)
+  ON CONFLICT (from_slug, to_slug) DO UPDATE SET
+    last_at = MAX(last_at, excluded.last_at),
+    count = count + excluded.count
+  RETURNING *`;
+
+export async function listTalk(db: D1Database): Promise<AgentTalk[]> {
+  const { results } = await db.prepare('SELECT * FROM agent_talk').all<TalkRow>();
+  return results.map(toTalk);
 }
 
 /**

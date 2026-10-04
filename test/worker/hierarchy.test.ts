@@ -55,4 +55,15 @@ describe('agent hierarchy', () => {
     expect(((await res.json()) as { error: string }).error).toContain('ja responde');
     expect(await parentOf(a.slug)).toBeNull();
   });
+
+  it('sets and clears the agent icon, refusing unknown ones', async () => {
+    const a = await seedAgent();
+    const icon = async () => ((await (await send('GET', `/api/agents/${a.slug}`)).json()) as { agent: AgentSummary }).agent.icon;
+    expect(await icon()).toBeNull();
+    expect((await send('PATCH', `/api/agents/${a.slug}`, { icon: 'server' })).status).toBe(200);
+    expect(await icon()).toBe('server');
+    expect((await send('PATCH', `/api/agents/${a.slug}`, { icon: 'caveira' })).status).toBe(400);
+    await send('PATCH', `/api/agents/${a.slug}`, { icon: null });
+    expect(await icon()).toBeNull();
+  });
 });

@@ -57,7 +57,8 @@ Content-Type: application/json
   },
   "events": [
     { "type": "stage|tool_call|tool_result|model_call|message|log|error|state",
-      "level": "debug|info|warn|error", "message": "Extraindo", "payload": { }, "ts": 1790620000000 }
+      "level": "debug|info|warn|error", "message": "Extraindo", "payload": { }, "ts": 1790620000000,
+      "to": "outro-agente" }                // opcional: a mensagem é para esse agente (o grafo mostra a conversa)
   ]
 }
 → 202 { "runId": "…", "control": { "desiredState": "online|paused|off", "cancel": false } }
@@ -115,9 +116,14 @@ status só apaga os outros nós; nenhum some.
   em `POST /api/agents` e `PATCH /api/agents/:slug`. O hub recusa o próprio
   agente, slug que não existe e ciclo. Um superior fora do segmento não
   desenha link, e o agente vira topo ali.
-- **Comunicando:** um link de hierarquia fica ativo (a onda de energia)
-  enquanto o superior e o subordinado estão trabalhando, ou seja, o superior
-  espera um trabalho que delegou. Ainda não há dado de conversa entre pares.
+- **Comunicando:** um evento de ingest com `to` (slug de outro agente) é uma
+  mensagem para ele. O hub guarda quem falou com quem em `agent_talk`, serve
+  em `GET /api/links` e empurra cada mudança pelo WebSocket (`talk`). No
+  grafo, um link fica ativo (a onda de energia, de quem falou para quem
+  ouviu) enquanto a última mensagem tem menos de 1 min. Quem conversou sem
+  hierarquia entre si vira **par** (linha tracejada).
+- **Ícone do agente:** `icon` em `POST`/`PATCH /api/agents` ou no seletor
+  "Ícone" da página do agente; sem ele, robô (runtime) ou terminal (Claude Code).
 - **Visual:** segmentos se distinguem por ícone e nome, não por cor. A tela
   inicial mostra todos ao mesmo tempo, e a identidade admite um acento por
   tela.

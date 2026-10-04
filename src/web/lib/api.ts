@@ -1,5 +1,7 @@
 import type {
   AgentEvent,
+  AgentIcon,
+  AgentTalk,
   AgentSummary,
   BacklogRequest,
   BoardTask,
@@ -45,6 +47,7 @@ export const api = {
     request<{ days: Record<string, { runs: number; failures: number }> }>(`/api/agents/${slug}/days?month=${month}`).then((r) => r.days),
   events: (runId: string, after = 0) =>
     request<{ events: AgentEvent[]; hasMore: boolean }>(`/api/runs/${runId}/events?after=${after}`),
+  talk: () => request<{ talk: AgentTalk[] }>('/api/links').then((r) => r.talk),
   segments: () => request<{ segments: Segment[] }>('/api/segments').then((r) => r.segments),
   createSegment: (input: { name: string; description: string; icon: SegmentIcon }) =>
     request<{ segment: Segment }>('/api/segments', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.segment),
@@ -57,6 +60,9 @@ export const api = {
   /** `null` makes the agent a top of its segment. */
   setParent: (agentSlug: string, parentSlug: string | null) =>
     request<{ agent: AgentSummary }>(`/api/agents/${agentSlug}`, { method: 'PATCH', body: JSON.stringify({ parent: parentSlug }) }).then((r) => r.agent),
+  /** `null` goes back to the kind's icon. */
+  setIcon: (agentSlug: string, icon: AgentIcon | null) =>
+    request<{ agent: AgentSummary }>(`/api/agents/${agentSlug}`, { method: 'PATCH', body: JSON.stringify({ icon }) }).then((r) => r.agent),
   requests: () => request<{ requests: BacklogRequest[] }>('/api/requests').then((r) => r.requests),
   request: (id: string) => request<RequestDetail>(`/api/requests/${id}`),
   createRequest: (input: { project: string; title: string; brief: string; priority: number; design: string[]; designViewports: string[] }) =>

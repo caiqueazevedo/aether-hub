@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentSummary, Segment } from '../../shared/types';
+import type { AgentSummary, AgentTalk, Segment } from '../../shared/types';
 import { FleetSocketProvider } from '../hooks/fleet-socket';
 import { groupBySegment, summarizeSegment } from '../lib/segments';
 import { AgentView } from './AgentView';
@@ -27,6 +27,7 @@ const agent = (over: Partial<AgentSummary>): AgentSummary => ({
   project: 'questlog',
   segmentId: null,
   parentSlug: null,
+  icon: null,
   description: '',
   controllable: true,
   desiredState: 'online',
@@ -70,7 +71,7 @@ interface Call {
 }
 
 /** A scripted hub API; returns the calls it saw so tests can check what the page sent. */
-function serve(opts: { agents?: AgentSummary[]; failMove?: boolean } = {}) {
+function serve(opts: { agents?: AgentSummary[]; failMove?: boolean; talk?: AgentTalk[] } = {}) {
   const agents = opts.agents ?? FLEET;
   const calls: Call[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -84,6 +85,7 @@ function serve(opts: { agents?: AgentSummary[]; failMove?: boolean } = {}) {
     if (url === '/api/segments' && method === 'POST') return json({ segment: { id: 'seg-new', slug: 'novo', description: '', ...body } }, 201);
     if (url.startsWith('/api/segments/') && method === 'DELETE') return json({ released: 3 });
     if (url === '/api/agents') return json({ agents });
+    if (url === '/api/links') return json({ talk: opts.talk ?? [] });
     if (url === '/api/agents/willow' && method === 'PATCH') {
       if (opts.failMove) return json({ error: 'segmento "aetherius" nao existe' }, 400);
       if (body && typeof body === 'object' && 'parent' in body) return json({ agent: { ...FLEET[0], parentSlug: (body as { parent: string | null }).parent, asOf: 1 } });
@@ -211,11 +213,22 @@ describe('SegmentView', () => {
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
   });
 
-  it('counts a link as talking while the superior and the subordinate both work', async () => {
-    serve({ agents: [FLEET[0], { ...FLEET[2], status: 'working', parentSlug: 'willow' }] });
+  it('animates the links whose agents talked a moment ago, peers included', async () => {
+    const recent = Date.now() - 2_000;
+    serve({
+      agents: [FLEET[0], { ...FLEET[2], parentSlug: 'willow' }, FLEET[1]],
+      talk: [
+        { from: 'overlay', to: 'willow', lastAt: recent, count: 3 },
+        { from: 'auditor', to: 'overlay', lastAt: Date.now() - 3_600_000, count: 1 },
+      ],
+    });
     renderAt('/s/pogo');
     expect(await screen.findByText(/1 conexão ativa/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Overlay/ })).toHaveTextContent('comunicando');
+    expect(screen.getByRole('button', { name: /^Auditor/ })).not.toHaveTextContent('comunicando');
+
+    await userEvent.click(screen.getByRole('button', { name: /^Auditor/ }));
+    expect(within(screen.getByRole('complementary')).getByText('Overlay').closest('li')).toHaveTextContent('par');
   });
 
   it('lists the loose agents under sem-segmento, and says when a segment no longer exists', async () => {

@@ -1,5 +1,6 @@
-import { Bot, Pause, Terminal } from 'lucide-react';
+import { Pause } from 'lucide-react';
 import type { AgentStatus, AgentSummary } from '../../../shared/types';
+import { iconOf } from '../AgentIcon';
 
 const LABEL: Record<AgentStatus, string> = { working: 'trabalhando', online: 'online', offline: 'offline' };
 
@@ -19,7 +20,7 @@ interface Props {
 export function AgentNode({ agent, x, y, size, talking, selected, dim, onClick }: Props) {
   const { status, paused } = agent;
   const claude = agent.kind === 'claude-code';
-  const Icon = claude ? Terminal : Bot;
+  const Icon = iconOf(agent);
   const dense = size < 70;
   const edge =
     status === 'offline' ? 'hex-offline' : talking ? 'hex-talking' : status === 'working' ? 'hex-working' : claude ? 'hex-signal' : '';

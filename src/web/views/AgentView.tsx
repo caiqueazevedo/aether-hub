@@ -2,6 +2,7 @@ import { ArrowLeft } from 'lucide-react';
 import type { KeyboardEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { NO_SEGMENT } from '../../shared/types';
+import { IconPicker } from '../components/AgentIcon';
 import { Controls } from '../components/Controls';
 import { HistoryTab } from '../components/HistoryTab';
 import { LiveTab } from '../components/LiveTab';
@@ -68,6 +69,7 @@ export function AgentView() {
                 {agent.lastSeenAt && <span className="meta">último sinal {formatAgo(agent.lastSeenAt)}</span>}
                 <SegmentPicker agent={agent} segments={segments.data} onChange={replace} />
                 <ParentPicker agent={agent} agents={fleet.data} onChange={replace} />
+                <IconPicker agent={agent} onChange={replace} />
               </div>
               {agent.description && <p className="mt-2 max-w-2xl text-sm text-white/60">{agent.description}</p>}
             </div>

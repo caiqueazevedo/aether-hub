@@ -9,6 +9,7 @@ import { SegmentIcon } from '../components/SegmentIcon';
 import { useAgents } from '../hooks/agents';
 import { useSegments } from '../hooks/segments';
 import { useServices } from '../hooks/services';
+import { useTalk } from '../hooks/talk';
 import { useToast } from '../hooks/toasts';
 import { connectionsOf, deriveLinks, linkKey, type GraphLink } from '../lib/graph';
 import { agentsOfSegment, summarizeSegment } from '../lib/segments';
@@ -47,6 +48,7 @@ export function SegmentView() {
   const agents = useAgents();
   const segments = useSegments();
   const services = useServices();
+  const { talk, now } = useTalk();
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -54,7 +56,7 @@ export function SegmentView() {
   const loose = slug === NO_SEGMENT;
   const segment = segments.data.find((s) => s.slug === slug) ?? null;
   const mine = useMemo(() => agentsOfSegment(slug, segments.data, agents.data), [slug, segments.data, agents.data]);
-  const links = useMemo(() => deriveLinks(mine), [mine]);
+  const links = useMemo(() => deriveLinks(mine, talk, now), [mine, talk, now]);
   const stats = summarizeSegment(mine);
   const talking = links.filter((l) => l.active).length;
   const loading = agents.loading || segments.loading;

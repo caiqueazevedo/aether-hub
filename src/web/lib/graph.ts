@@ -1,32 +1,56 @@
-import type { AgentSummary } from '../../shared/types';
+import type { AgentSummary, AgentTalk } from '../../shared/types';
 
 export interface GraphLink {
+  /** While talking, the sender; otherwise the superior (or the first of a pair). */
   from: string;
   to: string;
   kind: 'hierarchy' | 'peer';
   active: boolean;
 }
 
-/**
- * The links of a group of agents. Hierarchy comes from `parentSlug`, pointing
- * from the superior to the subordinate; a parent outside the group draws no
- * link. A link is active while both ends are working: the superior is waiting
- * on work it handed down. There is no peer data yet.
- */
-export function deriveLinks(agents: AgentSummary[]): GraphLink[] {
-  const bySlug = new Map(agents.map((a) => [a.slug, a]));
-  return agents.flatMap((a) => {
-    const parent = a.parentSlug ? bySlug.get(a.parentSlug) : undefined;
-    if (!parent) return [];
-    return [{ from: parent.slug, to: a.slug, kind: 'hierarchy' as const, active: parent.status === 'working' && a.status === 'working' }];
-  });
-}
+/** A link talks while its last message is younger than this. */
+export const TALK_ACTIVE_MS = 60_000;
 
-export const linkKey = (l: GraphLink) => `${l.from}>${l.to}`;
+const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+
+/** Stable whichever way the energy flows. */
+export const linkKey = (l: GraphLink) => pairKey(l.from, l.to);
+
+/**
+ * The links of a group of agents. Hierarchy comes from `parentSlug`; agents
+ * that talked without one answering to the other become peers. A link is
+ * active while its latest message, either way, is recent, and then points from
+ * whoever sent it. Agents outside the group draw nothing.
+ */
+export function deriveLinks(agents: AgentSummary[], talk: AgentTalk[] = [], now = Date.now()): GraphLink[] {
+  const slugs = new Set(agents.map((a) => a.slug));
+  const latest = new Map<string, AgentTalk>();
+  for (const t of talk) {
+    if (!slugs.has(t.from) || !slugs.has(t.to)) continue;
+    const k = pairKey(t.from, t.to);
+    if ((latest.get(k)?.lastAt ?? -1) < t.lastAt) latest.set(k, t);
+  }
+  const link = (from: string, to: string, kind: GraphLink['kind']): GraphLink => {
+    const t = latest.get(pairKey(from, to));
+    const active = !!t && now - t.lastAt < TALK_ACTIVE_MS;
+    return active ? { from: t.from, to: t.to, kind, active } : { from, to, kind, active: false };
+  };
+
+  const links: GraphLink[] = [];
+  const hierarchy = new Set<string>();
+  for (const a of agents) {
+    if (!a.parentSlug || a.parentSlug === a.slug || !slugs.has(a.parentSlug)) continue;
+    hierarchy.add(pairKey(a.parentSlug, a.slug));
+    links.push(link(a.parentSlug, a.slug, 'hierarchy'));
+  }
+  for (const [k, t] of latest) if (!hierarchy.has(k)) links.push(link(t.from, t.to, 'peer'));
+  return links;
+}
 
 export interface Connection {
   slug: string;
   name: string;
+  /** out: this agent is sending (or, at rest, is the superior). */
   direction: 'in' | 'out';
   active: boolean;
   relation: 'subordinado' | 'superior' | 'par';
@@ -34,18 +58,17 @@ export interface Connection {
 
 /** One row per link touching `slug`, from its point of view. */
 export function connectionsOf(slug: string, agents: AgentSummary[], links: GraphLink[]): Connection[] {
-  const name = (s: string) => agents.find((a) => a.slug === s)?.name ?? s;
+  const bySlug = new Map(agents.map((a) => [a.slug, a]));
   return links
     .filter((l) => l.from === slug || l.to === slug)
     .map((l) => {
-      const out = l.from === slug;
-      const other = out ? l.to : l.from;
+      const other = l.from === slug ? l.to : l.from;
       return {
         slug: other,
-        name: name(other),
-        direction: out ? 'out' : 'in',
+        name: bySlug.get(other)?.name ?? other,
+        direction: l.from === slug ? 'out' : 'in',
         active: l.active,
-        relation: l.kind === 'peer' ? 'par' : out ? 'subordinado' : 'superior',
+        relation: l.kind === 'peer' ? 'par' : bySlug.get(other)?.parentSlug === slug ? 'subordinado' : 'superior',
       };
     });
 }

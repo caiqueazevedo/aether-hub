@@ -1,8 +1,9 @@
-import { ArrowLeft, ArrowRight, Bot, Terminal, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import { Link } from 'react-router';
 import type { AgentSummary, FleetService } from '../../../shared/types';
 import { formatAgo, formatCost } from '../../lib/format';
 import type { Connection } from '../../lib/graph';
+import { iconOf } from '../AgentIcon';
 import { Controls } from '../Controls';
 import { HexIcon } from '../SegmentIcon';
 import { ServicesPanel } from '../ServicesPanel';
@@ -25,7 +26,7 @@ export function AgentDetail({ agent, connections, services, onClose, onChange, o
   return (
     <aside aria-label={`Detalhes de ${agent.name}`} className="flex min-w-0 flex-col gap-5 rounded-[14px] border border-[var(--glass-edge)] p-5">
       <div className="flex items-start gap-3">
-        <HexIcon icon={claude ? Terminal : Bot} tone={claude ? 'signal' : 'accent'} active={agent.status === 'working'} />
+        <HexIcon icon={iconOf(agent)} tone={claude ? 'signal' : 'accent'} active={agent.status === 'working'} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-lg font-bold tracking-[-0.015em]">{agent.name}</h2>
           <p className="eyebrow mt-1">

@@ -1,5 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { AGENT_ICONS } from '../../shared/types';
+import { listTalk } from '../ingest';
 import { generateAgentToken, requireAccess, sha256Hex } from '../auth';
 import { agentBySlug, summarize, summarizeAll, toEvent, toRun } from '../db';
 import type { AgentRow, EventRow, HubEnv, RunRow } from '../env';
@@ -24,6 +26,11 @@ apiRoutes.get('/agents', async (c) => {
   return c.json({ agents: await summarizeAll(c.env.DB) });
 });
 
+/** Who has talked to whom, ever; the graph decides what is recent from `lastAt`. */
+apiRoutes.get('/links', async (c) => {
+  return c.json({ talk: await listTalk(c.env.DB) });
+});
+
 const NewAgent = z.object({
   slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,48}$/),
   name: z.string().min(1).max(80),
@@ -34,6 +41,7 @@ const NewAgent = z.object({
   segment: SegmentRef,
   /** Slug of the agent this one answers to (an orchestrator over its subagents). */
   parent: ParentRef,
+  icon: z.enum(AGENT_ICONS).nullable().optional(),
   /**
    * Whether start/pause/off apply. Defaults to runtime-only; a runtime agent
    * that is driven by another (a team's subagent) registers with `false`.
@@ -54,8 +62,8 @@ apiRoutes.post('/agents', async (c) => {
   const token = generateAgentToken();
   const now = Date.now();
   const row = await c.env.DB.prepare(
-    `INSERT INTO agents (id, slug, name, kind, project, description, controllable, heartbeat_ttl_s, token_hash, segment_id, parent_slug, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO agents (id, slug, name, kind, project, description, controllable, heartbeat_ttl_s, token_hash, segment_id, parent_slug, icon, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (slug) DO NOTHING
      RETURNING *`,
   )
@@ -72,6 +80,7 @@ apiRoutes.post('/agents', async (c) => {
       await sha256Hex(token),
       segment.id ?? null,
       a.parent ?? null,
+      a.icon ?? null,
       now,
       now,
     )
@@ -128,6 +137,8 @@ const AgentPatch = z
     segment: z.string().min(1).nullable().optional(),
     /** A slug hangs the agent below that one; `null` makes it a top of its segment. */
     parent: ParentRef,
+    /** null goes back to the kind's icon. */
+    icon: z.enum(AGENT_ICONS).nullable().optional(),
     name: z.string().trim().min(1).max(80).optional(),
     description: z.string().trim().max(500).optional(),
   })
@@ -153,12 +164,13 @@ apiRoutes.patch('/agents/:slug', async (c) => {
     `UPDATE agents SET
        segment_id = CASE WHEN ? THEN ? ELSE segment_id END,
        parent_slug = CASE WHEN ? THEN ? ELSE parent_slug END,
+       icon = CASE WHEN ? THEN ? ELSE icon END,
        name = COALESCE(?, name),
        description = COALESCE(?, description),
        updated_at = ?
      WHERE id = ? RETURNING *`,
   )
-    .bind(segment.id !== undefined ? 1 : 0, segment.id ?? null, p.parent !== undefined ? 1 : 0, p.parent ?? null, p.name ?? null, p.description ?? null, now, agent.id)
+    .bind(segment.id !== undefined ? 1 : 0, segment.id ?? null, p.parent !== undefined ? 1 : 0, p.parent ?? null, p.icon !== undefined ? 1 : 0, p.icon ?? null, p.name ?? null, p.description ?? null, now, agent.id)
     .first<AgentRow>();
   const summary = await summarize(c.env.DB, row!);
   pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'agent', agent: summary }]);

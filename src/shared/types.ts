@@ -70,6 +70,25 @@ export const SEGMENT_ICONS = [
 
 export type SegmentIcon = (typeof SEGMENT_ICONS)[number];
 
+/** An agent's icon in the segment graph: the segment set plus roles a team has. */
+export const AGENT_ICONS = [
+  ...SEGMENT_ICONS,
+  'terminal',
+  'wrench',
+  'search',
+  'server',
+  'cloud',
+  'layout-template',
+  'list-checks',
+  'file-text',
+  'eye',
+  'git-branch',
+  'radio',
+  'workflow',
+] as const;
+
+export type AgentIcon = (typeof AGENT_ICONS)[number];
+
 export interface Segment {
   id: string;
   slug: string;
@@ -91,6 +110,8 @@ export interface AgentSummary {
   segmentId: string | null;
   /** The agent this one answers to; the segment graph hangs it below that one. */
   parentSlug: string | null;
+  /** null: the kind's icon (bot, or terminal for Claude Code). */
+  icon: AgentIcon | null;
   description: string;
   controllable: boolean;
   desiredState: DesiredState;
@@ -102,6 +123,17 @@ export interface AgentSummary {
   today: TodayStats;
   /** When this summary was computed; pushes can arrive out of order, so older ones are dropped. */
   asOf: number;
+}
+
+/**
+ * Messages one agent sent another (ingest events with `to`), per direction.
+ * Recent ones are what the segment graph shows as "comunicando".
+ */
+export interface AgentTalk {
+  from: string;
+  to: string;
+  lastAt: number;
+  count: number;
 }
 
 // --- Backlog ----------------------------------------------------------------
@@ -194,7 +226,8 @@ export type FleetMessage =
   | { kind: 'segments'; segments: Segment[] }
   | { kind: 'request'; request: BacklogRequest; message?: RequestMessage }
   | { kind: 'task'; task: BoardTask }
-  | { kind: 'services'; agentId: string; services: FleetService[] };
+  | { kind: 'services'; agentId: string; services: FleetService[] }
+  | { kind: 'talk'; talk: AgentTalk[] };
 
 // --- Services (Plantão) -----------------------------------------------------
 
