@@ -8,7 +8,7 @@ leitura.
 | | |
 |---|---|
 | Stack | Cloudflare Worker (Hono) · D1 · Durable Object · React 19 · Vite 7 · Tailwind v4 |
-| Visual | identidade Aetherion (vidro sobre preto, um acento, Nunito + JetBrains Mono) |
+| Visual | tema Nebula sobre a identidade Aetherion (vidro, um acento violeta, hexágonos, Nunito + JetBrains Mono) |
 | Dev | `pnpm dev` → http://localhost:5178 |
 
 ## Como funciona
@@ -91,8 +91,11 @@ secret no lado do agente (ex.: `AGENT_HUB_TOKEN` no Supabase). `kind:
 
 A tela inicial mostra **segmentos**, não agentes: cada um agrupa os agentes de
 uma área, por exemplo **Pogo** para os de Pokémon GO e **Aetherius** para a
-equipe autônoma. Entrar num segmento mostra os agentes dele, com os mesmos
-filtros de status e projeto.
+equipe autônoma. Entrar num segmento mostra os agentes dele num **grafo**:
+cada agente é um hexágono, a hierarquia desce de cima para baixo e o canvas
+arrasta, dá zoom e se enquadra sozinho. Clicar num agente abre o painel com
+os números de hoje, as conexões, os serviços e os controles. O filtro de
+status só apaga os outros nós; nenhum some.
 
 - **Segmento não é projeto.** O `project` diz de onde o agente vem; o segmento
   diz onde ele aparece, e pode juntar vários projetos.
@@ -107,6 +110,14 @@ filtros de status e projeto.
   aceitam `segment` (slug). O subagente do Claude Code que um coletor cria
   pela primeira vez **herda o segmento do coletor**. `PATCH /api/collectors/:slug`
   aponta um coletor existente para outro segmento.
+- **Hierarquia:** `parentSlug` diz a quem o agente responde. Muda pelo
+  seletor "Superior" na página do agente, ou com `parent` (slug, ou `null`)
+  em `POST /api/agents` e `PATCH /api/agents/:slug`. O hub recusa o próprio
+  agente, slug que não existe e ciclo. Um superior fora do segmento não
+  desenha link, e o agente vira topo ali.
+- **Comunicando:** um link de hierarquia fica ativo (a onda de energia)
+  enquanto o superior e o subordinado estão trabalhando, ou seja, o superior
+  espera um trabalho que delegou. Ainda não há dado de conversa entre pares.
 - **Visual:** segmentos se distinguem por ícone e nome, não por cor. A tela
   inicial mostra todos ao mesmo tempo, e a identidade admite um acento por
   tela.
@@ -200,7 +211,7 @@ Pode terminar também em `failed` ou `cancelled`.
 O [Plantão](../plantao) é um supervisor que roda no PC do Caique. Ele liga
 o hub e a equipe no logon e religa o que cair. No hub, ele é o agente
 `plantao` do segmento Aetherius, e os processos que ele cuida aparecem em
-**Serviços**, no topo da página do segmento e na página do próprio agente.
+**Serviços**, no painel do agente no grafo do segmento e na página do próprio agente.
 
 - **Relato:** `PUT /ingest/services` (token de agente) a cada 5 s e em toda
   mudança.

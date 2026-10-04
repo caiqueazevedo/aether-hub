@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { generateAgentToken, requireAccess, sha256Hex } from '../auth';
 import { agentBySlug, summarize, summarizeAll, toEvent, toRun } from '../db';
 import type { AgentRow, EventRow, HubEnv, RunRow } from '../env';
+import { parentError, ParentRef } from '../hierarchy';
 import { resolveSegment, SegmentRef } from '../segments';
 import { fleetRoom, pushToFleet, ROOM_TAG_HEADER } from '../fleet-room';
 import { dayRange, localDate, monthRange } from '../time';
@@ -31,6 +32,8 @@ const NewAgent = z.object({
   description: z.string().max(500).default(''),
   heartbeatTtlS: z.number().int().positive().nullable().default(null),
   segment: SegmentRef,
+  /** Slug of the agent this one answers to (an orchestrator over its subagents). */
+  parent: ParentRef,
   /**
    * Whether start/pause/off apply. Defaults to runtime-only; a runtime agent
    * that is driven by another (a team's subagent) registers with `false`.
@@ -45,12 +48,14 @@ apiRoutes.post('/agents', async (c) => {
   const a = parsed.data;
   const segment = await resolveSegment(c.env.DB, a.segment);
   if (!segment.ok) return c.json({ error: segment.error }, 400);
+  const parent = await parentError(c.env.DB, a.slug, a.parent);
+  if (parent) return c.json({ error: parent }, 400);
 
   const token = generateAgentToken();
   const now = Date.now();
   const row = await c.env.DB.prepare(
-    `INSERT INTO agents (id, slug, name, kind, project, description, controllable, heartbeat_ttl_s, token_hash, segment_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO agents (id, slug, name, kind, project, description, controllable, heartbeat_ttl_s, token_hash, segment_id, parent_slug, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (slug) DO NOTHING
      RETURNING *`,
   )
@@ -66,6 +71,7 @@ apiRoutes.post('/agents', async (c) => {
       a.heartbeatTtlS,
       await sha256Hex(token),
       segment.id ?? null,
+      a.parent ?? null,
       now,
       now,
     )
@@ -120,13 +126,15 @@ const AgentPatch = z
   .object({
     /** A slug moves the agent; `null` releases it to "Sem segmento"; absent leaves it where it is. */
     segment: z.string().min(1).nullable().optional(),
+    /** A slug hangs the agent below that one; `null` makes it a top of its segment. */
+    parent: ParentRef,
     name: z.string().trim().min(1).max(80).optional(),
     description: z.string().trim().max(500).optional(),
   })
   .refine((p) => Object.keys(p).length > 0, { message: 'nada para alterar' });
 
 /**
- * Moves or renames an agent. Renaming keeps the slug, token and history — how
+ * Moves, re-parents or renames an agent. Renaming keeps the slug, token and history — how
  * the team's orchestrator became "Tech-lead" without losing its runs.
  */
 apiRoutes.patch('/agents/:slug', async (c) => {
@@ -137,17 +145,20 @@ apiRoutes.patch('/agents/:slug', async (c) => {
   const p = parsed.data;
   const segment = await resolveSegment(c.env.DB, p.segment);
   if (!segment.ok) return c.json({ error: segment.error }, 400);
+  const parent = await parentError(c.env.DB, agent.slug, p.parent);
+  if (parent) return c.json({ error: parent }, 400);
 
   const now = Date.now();
   const row = await c.env.DB.prepare(
     `UPDATE agents SET
        segment_id = CASE WHEN ? THEN ? ELSE segment_id END,
+       parent_slug = CASE WHEN ? THEN ? ELSE parent_slug END,
        name = COALESCE(?, name),
        description = COALESCE(?, description),
        updated_at = ?
      WHERE id = ? RETURNING *`,
   )
-    .bind(segment.id !== undefined ? 1 : 0, segment.id ?? null, p.name ?? null, p.description ?? null, now, agent.id)
+    .bind(segment.id !== undefined ? 1 : 0, segment.id ?? null, p.parent !== undefined ? 1 : 0, p.parent ?? null, p.name ?? null, p.description ?? null, now, agent.id)
     .first<AgentRow>();
   const summary = await summarize(c.env.DB, row!);
   pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'agent', agent: summary }]);

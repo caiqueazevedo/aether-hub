@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { NO_SEGMENT, type AgentSummary, type Segment } from '../../shared/types';
+import { useToast } from '../hooks/toasts';
 import { api } from '../lib/api';
 
 /**
@@ -9,6 +10,7 @@ import { api } from '../lib/api';
 export function SegmentPicker({ agent, segments, onChange }: { agent: AgentSummary; segments: Segment[]; onChange(a: AgentSummary): void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
   const current = segments.find((s) => s.id === agent.segmentId)?.slug ?? NO_SEGMENT;
 
   async function move(slug: string) {
@@ -19,6 +21,7 @@ export function SegmentPicker({ agent, segments, onChange }: { agent: AgentSumma
     setError(null);
     try {
       onChange(await api.moveAgent(agent.slug, target?.slug ?? null));
+      toast({ tone: 'success', title: 'Movido', subject: agent.name, chips: [target?.name ?? 'Sem segmento'], detail: 'agora aparece neste segmento' });
     } catch (err) {
       onChange(before);
       setError((err as Error).message);

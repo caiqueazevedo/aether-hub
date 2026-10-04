@@ -54,6 +54,9 @@ export const api = {
   /** `null` releases the agent to "Sem segmento". */
   moveAgent: (agentSlug: string, segmentSlug: string | null) =>
     request<{ agent: AgentSummary }>(`/api/agents/${agentSlug}`, { method: 'PATCH', body: JSON.stringify({ segment: segmentSlug }) }).then((r) => r.agent),
+  /** `null` makes the agent a top of its segment. */
+  setParent: (agentSlug: string, parentSlug: string | null) =>
+    request<{ agent: AgentSummary }>(`/api/agents/${agentSlug}`, { method: 'PATCH', body: JSON.stringify({ parent: parentSlug }) }).then((r) => r.agent),
   requests: () => request<{ requests: BacklogRequest[] }>('/api/requests').then((r) => r.requests),
   request: (id: string) => request<RequestDetail>(`/api/requests/${id}`),
   createRequest: (input: { project: string; title: string; brief: string; priority: number; design: string[]; designViewports: string[] }) =>

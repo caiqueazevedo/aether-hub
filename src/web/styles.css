@@ -1,25 +1,54 @@
 @import 'tailwindcss';
 
-/* Aetherion identity: one accent, glass over black, stroke not fill. */
+/*
+ * Nebula: the Aetherion identity (glass, one accent, stroke not fill) on a
+ * navy-black field with a violet halo. Glows, never drop shadows.
+ */
 :root {
-  --bg: #000000;
-  --acc: #3b82f6;
-  --acc-40: #3b82f666;
-  --acc-glow: #3b82f659;
-  --acc-faint: #3b82f624;
+  --bg: #07080f;
+  --bg-violet: #2a1052;
+  --acc: #8b5cf6;
+  --acc-strong: #a78bfa;
+  --acc-40: #8b5cf666;
+  --acc-glow: #8b5cf659;
+  --acc-faint: #8b5cf624;
+  --signal: #60a5fa;
+  --signal-glow: #60a5fa80;
+  --signal-cyan: #67e8f9;
+  --signal-cyan-40: #67e8f966;
   --glass: rgba(255, 255, 255, 0.05);
   --glass-edge: rgba(255, 255, 255, 0.12);
   --ok: #34d399;
+  --ok-40: rgb(52 211 153 / 0.4);
   --err: #fb7185;
+  --err-40: rgb(251 113 133 / 0.4);
+  --special: #3b82f6;
+  --blur-glass: blur(24px) saturate(140%);
+  --ease-default: cubic-bezier(0.4, 0, 0.2, 1);
+  --hex: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+
+/* The look shipped before Nebula: pure black and a blue accent, no hex glow. */
+[data-theme='aetherion'] {
+  --bg: #000000;
+  --bg-violet: #000000;
+  --acc: #3b82f6;
+  --acc-strong: #60a5fa;
+  --acc-40: #3b82f666;
+  --acc-glow: #3b82f659;
+  --acc-faint: #3b82f624;
   --special: #8b5cf6;
 }
 
 @theme {
   --font-sans: 'Nunito', 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --color-bg: var(--bg);
   --color-acc: var(--acc);
+  --color-acc-strong: var(--acc-strong);
   --color-acc-40: var(--acc-40);
   --color-acc-faint: var(--acc-faint);
+  --color-signal-cyan: var(--signal-cyan);
   --color-ok: var(--ok);
   --color-err: var(--err);
   --color-special: var(--special);
@@ -36,24 +65,25 @@ body {
   min-height: 100%;
 }
 
-/* The single wallpaper: the accent halo the glass sits over. */
+/* The single wallpaper: the violet halo the glass sits over. */
 body::before {
   content: '';
   position: fixed;
   inset: 0;
   z-index: -1;
   background:
+    radial-gradient(70rem 50rem at 100% 0%, color-mix(in oklab, var(--bg-violet) 90%, transparent), transparent 65%),
     radial-gradient(60rem 40rem at 85% -10%, var(--acc-faint), transparent 60%),
     radial-gradient(40rem 30rem at -10% 110%, var(--acc-faint), transparent 60%),
-    #000;
+    var(--bg);
 }
 
 @utility glass {
   background: var(--glass);
   border: 1px solid var(--glass-edge);
   border-radius: var(--radius-glass);
-  backdrop-filter: blur(24px) saturate(140%);
-  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
 }
 
 @utility eyebrow {
@@ -70,6 +100,105 @@ body::before {
   color: rgb(255 255 255 / 0.6);
 }
 
+/* Pointy-top hex tile: a 1.5px edge (::before) around a dark fill (::after), with a glow. */
+@utility hex {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 0.866;
+  filter: drop-shadow(0 0 6px var(--acc-glow));
+  transition: transform 0.15s;
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    clip-path: var(--hex);
+  }
+  &::before {
+    background: var(--hex-edge, var(--acc-40));
+  }
+  &::after {
+    inset: 1.5px;
+    background: linear-gradient(160deg, rgb(20 18 40 / 0.95), rgb(10 10 22 / 0.95));
+  }
+  & > * {
+    position: relative;
+    z-index: 1;
+  }
+}
+
+.hex-signal {
+  --hex-edge: var(--signal-cyan-40);
+  filter: drop-shadow(0 0 6px var(--signal-glow));
+}
+.hex-working {
+  --hex-edge: var(--acc);
+  filter: drop-shadow(0 0 10px var(--acc-glow));
+}
+.hex-talking {
+  --hex-edge: var(--signal-cyan);
+  filter: drop-shadow(0 0 10px var(--signal-glow));
+}
+.hex-selected {
+  --hex-edge: var(--acc);
+  filter: drop-shadow(0 0 14px var(--acc-glow));
+}
+.hex-offline {
+  --hex-edge: rgb(255 255 255 / 0.2);
+  filter: none;
+  & > * {
+    opacity: 0.5;
+  }
+}
+[data-theme='aetherion'] .hex {
+  filter: none;
+}
+
+/* Expanding hex behind a working node. */
+.hex-pulse {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  aspect-ratio: 0.866;
+  clip-path: var(--hex);
+  background: var(--acc);
+  pointer-events: none;
+  animation: hex-pulse 2s ease-out infinite;
+}
+
+@keyframes hex-pulse {
+  0% {
+    transform: translateX(-50%) scale(1);
+    opacity: 0.5;
+  }
+  100% {
+    transform: translateX(-50%) scale(1.5);
+    opacity: 0;
+  }
+}
+
+/* Graph node: the hex grows on hover and lights its edge on keyboard focus. */
+.graph-node:hover .hex {
+  transform: scale(1.05);
+}
+.graph-node:focus-visible {
+  outline: none;
+}
+.graph-node:focus-visible .hex {
+  --hex-edge: var(--acc);
+}
+
+.graph-canvas {
+  cursor: grab;
+  touch-action: none;
+}
+.graph-canvas[data-dragging] {
+  cursor: grabbing;
+}
+
 @keyframes pulse-ring {
   0% {
     box-shadow: 0 0 0 0 var(--acc-glow);
@@ -83,8 +212,56 @@ body::before {
   animation: pulse-ring 1.6s ease-out infinite;
 }
 
+@keyframes blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.blink {
+  animation: blink 1.2s ease-in-out infinite;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes toast-bar {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.toast {
+  animation: toast-in 0.2s var(--ease-default) both;
+}
+.toast-bar {
+  transform-origin: left;
+  animation: toast-bar linear forwards;
+}
+.toast:hover .toast-bar {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .pulse-ring {
+  .pulse-ring,
+  .blink,
+  .toast {
     animation: none;
+  }
+  .hex-pulse,
+  .toast-bar {
+    animation: none;
+    opacity: 0;
   }
 }

@@ -89,6 +89,8 @@ export interface AgentSummary {
   project: string;
   /** null = "Sem segmento". */
   segmentId: string | null;
+  /** The agent this one answers to; the segment graph hangs it below that one. */
+  parentSlug: string | null;
   description: string;
   controllable: boolean;
   desiredState: DesiredState;

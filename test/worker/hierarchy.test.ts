@@ -1,0 +1,58 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentSummary } from '../../src/shared/types';
+import { mintAccessJwt, mockAccessJwks } from './access';
+import { call, seedAgent } from './helpers';
+
+let auth: Record<string, string>;
+
+beforeEach(async () => {
+  await mockAccessJwks();
+  auth = { 'Cf-Access-Jwt-Assertion': await mintAccessJwt(), 'Content-Type': 'application/json' };
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const send = (method: string, path: string, body?: unknown) =>
+  call(path, { method, headers: auth, body: body === undefined ? undefined : JSON.stringify(body) });
+
+const parentOf = async (slug: string) => ((await (await send('GET', `/api/agents/${slug}`)).json()) as { agent: AgentSummary }).agent.parentSlug;
+
+describe('agent hierarchy', () => {
+  it('registers an agent below another and says so in its summary', async () => {
+    const lead = await seedAgent();
+    const slug = `sub-${crypto.randomUUID().slice(0, 6)}`;
+    const res = await send('POST', '/api/agents', { slug, name: 'Sub', kind: 'runtime', parent: lead.slug });
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as { agent: AgentSummary }).agent.parentSlug).toBe(lead.slug);
+    expect((await send('POST', '/api/agents', { slug: `${slug}-2`, name: 'X', kind: 'runtime', parent: 'nao-existe' })).status).toBe(400);
+  });
+
+  it('re-parents and detaches an agent, leaving the parent alone when the patch does not name it', async () => {
+    const lead = await seedAgent();
+    const sub = await seedAgent();
+    expect(await parentOf(sub.slug)).toBeNull();
+
+    await send('PATCH', `/api/agents/${sub.slug}`, { parent: lead.slug });
+    expect(await parentOf(sub.slug)).toBe(lead.slug);
+    await send('PATCH', `/api/agents/${sub.slug}`, { name: 'Renomeado' });
+    expect(await parentOf(sub.slug)).toBe(lead.slug);
+    await send('PATCH', `/api/agents/${sub.slug}`, { parent: null });
+    expect(await parentOf(sub.slug)).toBeNull();
+  });
+
+  it('refuses itself, unknown agents and cycles', async () => {
+    const a = await seedAgent();
+    const b = await seedAgent();
+    const c = await seedAgent();
+    expect((await send('PATCH', `/api/agents/${a.slug}`, { parent: a.slug })).status).toBe(400);
+    expect((await send('PATCH', `/api/agents/${a.slug}`, { parent: 'nao-existe' })).status).toBe(400);
+
+    await send('PATCH', `/api/agents/${b.slug}`, { parent: a.slug });
+    await send('PATCH', `/api/agents/${c.slug}`, { parent: b.slug });
+    const res = await send('PATCH', `/api/agents/${a.slug}`, { parent: c.slug });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toContain('ja responde');
+    expect(await parentOf(a.slug)).toBeNull();
+  });
+});

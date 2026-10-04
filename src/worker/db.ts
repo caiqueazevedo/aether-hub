@@ -119,6 +119,7 @@ function buildSummary(agent: AgentRow, activeRow: RunRow | null, lastRow: EventR
     kind: agent.kind,
     project: agent.project,
     segmentId: agent.segment_id ?? null,
+    parentSlug: agent.parent_slug ?? null,
     description: agent.description,
     controllable: agent.controllable === 1,
     desiredState: agent.desired_state,
