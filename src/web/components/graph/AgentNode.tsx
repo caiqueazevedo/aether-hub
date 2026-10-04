@@ -38,7 +38,8 @@ export function AgentNode({ agent, x, y, size, talking, selected, dim, onClick }
       data-status={status}
       data-talking={talking || undefined}
       data-dim={dim || undefined}
-      className={`graph-node group absolute flex -translate-x-1/2 transition-opacity duration-200 ${dim ? 'opacity-25' : ''}`}
+      // The hovered node comes to the front, so its name lands above the neighbouring hexes.
+      className={`graph-node group absolute flex -translate-x-1/2 transition-opacity duration-200 hover:z-30 focus-visible:z-30 ${dim ? 'opacity-25' : ''}`}
       style={{ left: x, top: y - size / 2 }}
     >
       <span className="relative inline-flex" style={{ height: size }}>
