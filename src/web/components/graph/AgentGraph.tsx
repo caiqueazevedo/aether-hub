@@ -130,6 +130,8 @@ export function AgentGraph({ agents, links, selected, onSelect, filter, insetRig
 
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || (e.target as Element).closest('button, a, input, select, textarea, aside, form')) return;
+    // Also stops the browser from starting a text selection where the drag began.
+    e.preventDefault();
     drag.current = { sx: e.clientX, sy: e.clientY, x: view.x, y: view.y, moved: false };
     setDragging(true);
     e.currentTarget.setPointerCapture?.(e.pointerId);

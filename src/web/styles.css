@@ -194,6 +194,9 @@ body::before {
 .graph-canvas {
   cursor: grab;
   touch-action: none;
+  /* Dragging the canvas must pan it, not select the names under the pointer. */
+  user-select: none;
+  -webkit-user-select: none;
 }
 .graph-canvas[data-dragging] {
   cursor: grabbing;
