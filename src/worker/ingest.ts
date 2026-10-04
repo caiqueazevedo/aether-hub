@@ -145,6 +145,12 @@ const UPSERT_TALK = `
     count = count + excluded.count
   RETURNING *`;
 
+/** One message `from` → `to` outside an ingest batch (the main Claude Code session handing work to a subagent). */
+export async function bumpTalk(db: D1Database, from: string, to: string, at: number): Promise<AgentTalk[]> {
+  const row = await db.prepare(UPSERT_TALK).bind(from, to, at, 1).first<TalkRow>();
+  return row ? [toTalk(row)] : [];
+}
+
 export async function listTalk(db: D1Database): Promise<AgentTalk[]> {
   const { results } = await db.prepare('SELECT * FROM agent_talk').all<TalkRow>();
   return results.map(toTalk);

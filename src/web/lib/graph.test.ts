@@ -82,9 +82,26 @@ describe('layoutGraph', () => {
     expect(width).toBe(2 * 138);
   });
 
-  it('places agents without a parent side by side as roots', () => {
-    const { pos } = layoutGraph([agent('a'), agent('b', { parentSlug: 'b' })]);
+  it('packs agents without any hierarchy into a honeycomb beside the trees', () => {
+    const { pos, width } = layoutGraph([
+      agent('lead'),
+      agent('sub', { parentSlug: 'lead' }),
+      ...['a', 'b', 'c', 'd'].map((s) => agent(s)),
+    ]);
+    // The tree keeps its column; the comb starts past it.
+    expect(pos.lead.x).toBe(95);
+    expect(Math.min(pos.a.x, pos.c.x)).toBeGreaterThan(190);
+    // Two rows of two, the second shifted half a cell.
     expect(pos.a.y).toBe(pos.b.y);
+    expect(pos.c.y).toBeGreaterThan(pos.a.y);
+    expect(pos.c.x - pos.a.x).toBeCloseTo((pos.b.x - pos.a.x) / 2);
+    expect(width).toBeGreaterThan(pos.d.x);
+  });
+
+  it('lays a fleet with no hierarchy at all out as one honeycomb', () => {
+    const { pos } = layoutGraph(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((s) => agent(s)));
+    const rows = new Set(Object.values(pos).map((p) => p.y));
+    expect(rows.size).toBe(3);
   });
 });
 

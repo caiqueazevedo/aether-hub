@@ -151,13 +151,48 @@ export function layoutGraph(agents: AgentSummary[]): GraphLayout {
       u += width.get(c.slug)!;
     }
   };
+  const node = dense ? 60 : 80;
+  // Trees first; agents with no superior and no subordinates form a honeycomb beside them.
+  const trees = roots.filter((r) => !isLeaf(r));
+  const loners = roots.filter(isLeaf);
   let u = 0;
-  for (const r of roots) {
+  for (const r of trees) {
     place(r, u, TOP);
     u += width.get(r.slug)!;
   }
+  let right = u * STEP;
+  if (loners.length) {
+    const comb = honeycomb(loners.length, node);
+    const x0 = trees.length ? right + STEP / 2 : 0;
+    loners.forEach((a, i) => {
+      pos[a.slug] = { x: x0 + comb.cells[i].x, y: TOP + comb.cells[i].y };
+      maxY = Math.max(maxY, pos[a.slug].y);
+    });
+    right = x0 + comb.width;
+  }
 
-  return { pos, width: Math.max(1, u) * STEP, height: maxY + BOTTOM, node: dense ? 60 : 80, dense };
+  return { pos, width: Math.max(right, STEP), height: maxY + BOTTOM, node, dense };
+}
+
+/** Gap between neighbouring hexes, room for the status badge. */
+const COMB_GAP = 28;
+
+/**
+ * Cells of a pointy-top honeycomb for `n` hexes of height `h`, close to square:
+ * odd rows shift half a cell, rows overlap by a quarter hex. Cell (0,0) has its
+ * centre half a cell in from the left, at y = 0.
+ */
+export function honeycomb(n: number, h: number): { cells: Point[]; width: number } {
+  const dx = h * 0.866 + COMB_GAP;
+  const dy = h * 0.75 + COMB_GAP * 0.866;
+  const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+  const rows = Math.ceil(n / cols);
+  const cells = Array.from({ length: n }, (_, i) => {
+    const row = Math.floor(i / cols);
+    const col = i % cols;
+    return { x: dx / 2 + col * dx + (row % 2) * (dx / 2), y: row * dy };
+  });
+  return { cells, width: cols * dx + (rows > 1 ? dx / 2 : 0) };
 }
 
 /** SVG path between two node centres: a vertical S-curve, or a bow below for nodes on the same row. */

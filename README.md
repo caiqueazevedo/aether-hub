@@ -122,6 +122,15 @@ status só apaga os outros nós; nenhum some.
   grafo, um link fica ativo (a onda de energia, de quem falou para quem
   ouviu) enquanto a última mensagem tem menos de 1 min. Quem conversou sem
   hierarquia entre si vira **par** (linha tracejada).
+- **Colmeia:** agentes sem superior e sem subordinados ficam numa colmeia de
+  hexágonos ao lado das árvores; uma frota sem hierarquia nenhuma vira só a
+  colmeia.
+- **Claude Code:** o primeiro hook de um coletor cria o agente
+  `claude-code-<projeto>` ("Claude Code · projeto"), que representa a sessão
+  principal: online por 15 min depois de cada hook. Os subagentes do projeto
+  nascem abaixo dele (os antigos sem superior são adotados uma vez), o início
+  de cada subagente conta como mensagem da sessão para ele, e o que o
+  subagente faz e responde conta como mensagem de volta.
 - **Ícone do agente:** `icon` em `POST`/`PATCH /api/agents` ou no seletor
   "Ícone" da página do agente; sem ele, robô (runtime) ou terminal (Claude Code).
 - **Visual:** segmentos se distinguem por ícone e nome, não por cor. A tela
