@@ -9,9 +9,6 @@ export type StatusFilter = 'all' | AgentStatus;
 
 const WAVE_DUR = '1.8s';
 
-/** Gap + name + status line under a hex, so a link leaves below the label instead of crossing it. */
-const LABEL_H = { normal: 50, dense: 46 };
-
 /** The energy wave running sender → receiver: a gradient whose stops slide along the link. */
 function Wave({ id, a, b, d }: { id: string; a: Point; b: Point; d: string }) {
   const stops: [number, string, number][] = [
@@ -153,12 +150,12 @@ export function AgentGraph({ agents, links, selected, onSelect, filter, insetRig
   };
 
   const { pos, node } = layout;
-  // Between rows a link runs from under the superior's label to the top of the subordinate's hex.
+  // Between rows a link runs from the bottom of the upper hex to the top of the lower one.
   const ends = (l: GraphLink): [Point, Point] => {
     const a = pos[l.from];
     const b = pos[l.to];
     if (Math.abs(a.y - b.y) < 1) return [a, b];
-    const below = node / 2 + (layout.dense ? LABEL_H.dense : LABEL_H.normal);
+    const below = node / 2;
     const [top, bottom] = a.y < b.y ? [a, b] : [b, a];
     const from = { x: top.x, y: top.y + below };
     const to = { x: bottom.x, y: bottom.y - node / 2 };

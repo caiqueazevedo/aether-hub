@@ -16,12 +16,15 @@ interface Props {
   onClick(): void;
 }
 
-/** A hex node positioned by its hex centre: status badge, paused chip, name and a status line. */
+/**
+ * A hex node positioned by its hex centre, with a status badge and a paused
+ * chip. The name shows to the right on hover or keyboard focus; the status is
+ * the badge's colour, explained by the canvas legend.
+ */
 export function AgentNode({ agent, x, y, size, talking, selected, dim, onClick }: Props) {
   const { status, paused } = agent;
   const claude = agent.kind === 'claude-code';
   const Icon = iconOf(agent);
-  const dense = size < 70;
   const edge =
     status === 'offline' ? 'hex-offline' : talking ? 'hex-talking' : status === 'working' ? 'hex-working' : claude ? 'hex-signal' : '';
   const badge = status === 'working' ? 'bg-acc pulse-ring' : status === 'online' ? 'bg-ok' : 'bg-bg border-2 border-white/30';
@@ -31,10 +34,11 @@ export function AgentNode({ agent, x, y, size, talking, selected, dim, onClick }
       type="button"
       onClick={onClick}
       aria-pressed={selected}
-      aria-label={`${agent.name}, ${LABEL[status]}${paused ? ', pausado' : ''}`}
+      aria-label={`${agent.name}, ${talking ? 'comunicando' : LABEL[status]}${paused ? ', pausado' : ''}`}
       data-status={status}
+      data-talking={talking || undefined}
       data-dim={dim || undefined}
-      className={`graph-node absolute flex -translate-x-1/2 flex-col items-center gap-2 text-center transition-opacity duration-200 ${dense ? 'w-[118px]' : 'w-[150px]'} ${dim ? 'opacity-25' : ''}`}
+      className={`graph-node group absolute flex -translate-x-1/2 transition-opacity duration-200 ${dim ? 'opacity-25' : ''}`}
       style={{ left: x, top: y - size / 2 }}
     >
       <span className="relative inline-flex" style={{ height: size }}>
@@ -57,15 +61,11 @@ export function AgentNode({ agent, x, y, size, talking, selected, dim, onClick }
           </span>
         )}
       </span>
-      <span className={`flex flex-col items-center gap-0.5 ${dense ? 'max-w-[118px]' : 'max-w-[150px]'}`}>
-        <span
-          className={`max-w-full truncate font-bold tracking-[-0.015em] ${dense ? 'text-xs' : 'text-sm'} ${selected ? 'text-acc-strong' : 'text-white'}`}
-        >
-          {agent.name}
-        </span>
-        <span className={`meta text-[11px] ${talking ? 'text-signal-cyan' : status === 'working' ? 'text-acc-strong' : 'text-white/40'}`}>
-          {talking ? 'comunicando' : paused ? 'pausado' : LABEL[status]}
-        </span>
+      <span
+        aria-hidden
+        className={`pointer-events-none absolute top-1/2 left-full z-10 ml-3 -translate-y-1/2 rounded-[9px] border border-white/10 bg-[rgb(7_8_15/0.85)] px-2.5 py-1 text-sm font-bold tracking-[-0.015em] whitespace-nowrap opacity-0 backdrop-blur-md transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 ${selected ? 'text-acc-strong' : 'text-white'}`}
+      >
+        {agent.name}
       </span>
     </button>
   );

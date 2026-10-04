@@ -224,8 +224,8 @@ describe('SegmentView', () => {
     });
     renderAt('/s/pogo');
     expect(await screen.findByText(/1 conexão ativa/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Overlay/ })).toHaveTextContent('comunicando');
-    expect(screen.getByRole('button', { name: /^Auditor/ })).not.toHaveTextContent('comunicando');
+    expect(screen.getByRole('button', { name: 'Overlay, comunicando' })).toHaveAttribute('data-talking');
+    expect(screen.getByRole('button', { name: /^Auditor/ })).not.toHaveAttribute('data-talking');
 
     await userEvent.click(screen.getByRole('button', { name: /^Auditor/ }));
     expect(within(screen.getByRole('complementary')).getByText('Overlay').closest('li')).toHaveTextContent('par');
