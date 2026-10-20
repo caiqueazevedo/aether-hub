@@ -76,7 +76,7 @@ export function SegmentView() {
   if (!loading && !loose && !segment) {
     return (
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-6 sm:px-8">
-        <Link to="/" className="meta inline-flex w-fit items-center gap-1.5 hover:text-white">
+        <Link to="/segmentos" className="meta inline-flex w-fit items-center gap-1.5 hover:text-white">
           <ArrowLeft className="size-4" strokeWidth={2} aria-hidden /> Segmentos
         </Link>
         <p className="glass px-4 py-3 text-white/80">Este segmento não existe mais.</p>
@@ -150,7 +150,7 @@ export function SegmentView() {
                 agentCount={mine.length}
                 onDone={({ deleted }) => {
                   setEditing(false);
-                  if (deleted) navigate('/');
+                  if (deleted) navigate('/segmentos');
                   else segments.reload();
                 }}
                 onCancel={() => setEditing(false)}

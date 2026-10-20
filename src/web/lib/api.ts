@@ -8,6 +8,9 @@ import type {
   DesignUpload,
   DesiredState,
   FleetService,
+  NightSummary,
+  OpsView,
+  Portfolio,
   RequestDetail,
   RequestMessage,
   Run,
@@ -88,6 +91,10 @@ export const api = {
   tasks: () => request<{ tasks: BoardTask[] }>('/api/tasks').then((r) => r.tasks),
   patchTask: (id: string, patch: { priority?: number; status?: 'backlog' }) =>
     request<{ task: BoardTask }>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then((r) => r.task),
+  portfolio: () => request<{ portfolio: Portfolio }>('/api/cockpit/portfolio').then((r) => r.portfolio),
+  ops: (source: string) => request<{ ops: OpsView }>(`/api/cockpit/ops/${source}`).then((r) => r.ops),
+  nightSummary: (source: string, since?: number) =>
+    request<{ summary: NightSummary }>(`/api/cockpit/ops/${source}/resumo${since == null ? '' : `?since=${since}`}`).then((r) => r.summary),
   services: () => request<{ services: FleetService[] }>('/api/services').then((r) => r.services),
   serviceAction: (agentSlug: string, name: string, action: 'start' | 'stop' | 'restart') =>
     request<{ service: FleetService }>(`/api/services/${agentSlug}/${name}/${action}`, { method: 'POST' }).then((r) => r.service),

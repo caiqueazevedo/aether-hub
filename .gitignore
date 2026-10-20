@@ -7,3 +7,4 @@ coverage/
 graphify-out/
 .fake-agents.json
 .worktrees/
+.cockpit-sync.json

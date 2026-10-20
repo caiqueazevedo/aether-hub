@@ -244,6 +244,31 @@ o hub e a equipe no logon e religa o que cair. No hub, ele é o agente
 - **Cartão sem relato há mais de 30 s** mostra "sem sinal do Plantão": o PC
   ou o Plantão está desligado.
 
+## Cockpit
+
+A página inicial (`/`) é o cockpit; os segmentos foram para `/segmentos`.
+
+- **Portfólio (`/`):** os apps do backlog (`G:\ai-workspace\backlog\apps\*.json`)
+  por tier.
+  - **Foco N/3:** um cartão por frente com tarefas abertas, testes pendentes,
+    próximo passo e idade do último commit. Passou de 7 dias, fica em vermelho.
+  - **Manutenção**, **Gaveta** e **Quarentena** em lista; gaveta e quarentena
+    mostram o `resume` (como retomar).
+- **Em execução (`/execucao`):** alertas, agentes trabalhando, Serviços do
+  Plantão, a árvore do painel da madrugada (`G:\affection\tools\monitor`,
+  porta 8095), os cartões Pod/GPU, ComfyUI e Processos, e a linha do tempo.
+  - Sem snapshot há mais de 90 s, mostra "Painel da madrugada desligado" com a
+    hora do último.
+- **`scripts/cockpit-sync.mjs`** alimenta as duas abas por push, como agente
+  `cockpit-sync` (segmento Operação). O Plantão o liga depois do hub.
+  - Na primeira vez se registra e guarda o token em `.cockpit-sync.json`
+    (fora do git).
+  - A cada 60 s: lê o backlog e o `git log` de cada app e manda o portfólio.
+  - A cada 15 s: lê `/api/status` do painel e manda para `/ops/madrugada`,
+    **sem** a seção de subagentes (tem trechos de transcript).
+  - `node scripts/cockpit-sync.mjs --once` roda uma vez e sai.
+  - Variáveis: `HUB_URL`, `BACKLOG_DIR`, `MONITOR_URL`.
+
 ## Desenvolvimento
 
 ```bash
