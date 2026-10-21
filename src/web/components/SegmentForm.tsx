@@ -1,6 +1,7 @@
 import { Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { SEGMENT_ICONS, type Segment, type SegmentIcon as IconName } from '../../shared/types';
+import { useToast } from '../hooks/toasts';
 import { api } from '../lib/api';
 import { ICONS } from './SegmentIcon';
 
@@ -38,6 +39,7 @@ export function SegmentForm({ segment, agentCount = 0, onDone, onCancel }: Props
   const [icon, setIcon] = useState<IconName>(segment?.icon ?? 'folder');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -48,6 +50,11 @@ export function SegmentForm({ segment, agentCount = 0, onDone, onCancel }: Props
       const saved = segment
         ? await api.updateSegment(segment.slug, { name: name.trim(), description: description.trim(), icon })
         : await api.createSegment({ name: name.trim(), description: description.trim(), icon });
+      toast(
+        segment
+          ? { tone: 'success', title: 'Salvo', subject: `Segmento ${saved.name}` }
+          : { tone: 'success', title: 'Criado', subject: `Segmento ${saved.name}`, detail: 'mova agentes para ele pela página de cada um' },
+      );
       onDone({ saved });
     } catch (err) {
       setError((err as Error).message);
@@ -62,6 +69,7 @@ export function SegmentForm({ segment, agentCount = 0, onDone, onCancel }: Props
     setBusy(true);
     try {
       await api.deleteSegment(segment.slug);
+      toast({ tone: 'info', title: 'Apagado', subject: `Segmento ${segment.name}`, detail: 'os agentes foram para sem segmento' });
       onDone({ deleted: true });
     } catch (err) {
       setError((err as Error).message);
