@@ -294,7 +294,7 @@ async function cmdDoctor() {
   const techToken = tokens[config.hub.agentSlug];
   if (techToken) {
     const reach = await fetch(`${config.hub.url}/ingest/control`, { headers: { Authorization: `Bearer ${techToken}` } }).then((r) => r.ok).catch(() => false);
-    checks.push([`hub em ${config.hub.url}`, reach, 'suba o hub (pnpm dev em G:/agent-hub)']);
+    checks.push([`hub em ${config.hub.url}`, reach, 'suba o hub (Plantão)']);
     if (reach) {
       const backlog = await fetch(`${config.hub.url}/ingest/team/requests?status=new`, { headers: { Authorization: `Bearer ${techToken}` } }).then((r) => r.status).catch(() => 0);
       checks.push(['backlog do hub', backlog === 200, backlog === 403 ? `o Tech-lead precisa estar no segmento "${config.hub.segment}" do hub` : `respondeu ${backlog}; o hub tem a migracao 0005?`]);
@@ -324,12 +324,14 @@ async function cmdDoctor() {
  * Puts the six Aetherius agents in the hub. Idempotent: an agent with a token
  * is only brought up to date (name, description, segment) — which is how the
  * phase-1 `team` becomes the Tech-lead without losing its history — and the
- * missing ones are registered. Needs the hub's API reachable (local dev skips Access).
+ * missing ones are registered. Needs the hub's API reachable and AGENT_HUB_ADMIN_TOKEN (the hub's local ADMIN_TOKEN).
  */
 async function cmdHubConnect() {
   const config = await loadConfig(join(ROOT, 'team.config.ts'));
   const tokens = hubTokens(config);
-  const json = { 'Content-Type': 'application/json; charset=utf-8' };
+  const admin = process.env.AGENT_HUB_ADMIN_TOKEN;
+  if (!admin) throw new Error('defina AGENT_HUB_ADMIN_TOKEN com o ADMIN_TOKEN do .dev.vars do hub e rode de novo');
+  const json = { 'Content-Type': 'application/json; charset=utf-8', Authorization: `Bearer ${admin}` };
   for (const agent of Object.values(teamAgents(config.hub.agentSlug))) {
     if (tokens[agent.slug]) {
       const res = await fetch(`${config.hub.url}/api/agents/${agent.slug}`, {

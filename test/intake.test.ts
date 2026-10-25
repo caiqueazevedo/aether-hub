@@ -113,10 +113,10 @@ describe('the Tech-lead reading a list', () => {
     const result = await runIntake({ file: 'G:/listas/lista.md', text: '- custo por segmento\n- CI\n- melhorar a home', project: 'agent-hub' }, deps);
 
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ role: 'tech-lead', purpose: 'intake', model: 'claude-fable-5-1', cwd: 'G:/agent-hub' });
+    expect(calls[0]).toMatchObject({ role: 'tech-lead', purpose: 'intake', model: 'claude-fable-5-1', cwd: 'G:/Aetherion2.0' });
     expect(calls[0].prompt).toContain('- custo por segmento');
     const opts = { signal: new AbortController().signal, toolUseID: 't', requestId: 'r' } as Parameters<AgentRequest['canUseTool']>[2];
-    expect(await calls[0].canUseTool('Edit', { file_path: 'G:/agent-hub/src/web/App.tsx' }, opts)).toMatchObject({ behavior: 'deny' });
+    expect(await calls[0].canUseTool('Edit', { file_path: 'G:/Aetherion2.0/plugins/agent-hub/App.tsx' }, opts)).toMatchObject({ behavior: 'deny' });
 
     expect(listTasks(join(dir, 'tasks')).map((t) => [t.meta.id, t.meta.status])).toEqual([
       ['T-001', 'backlog'],
