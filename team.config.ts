@@ -13,20 +13,22 @@ export default defineConfig({
     sonnet: 'claude-sonnet-5-5',
   },
   projects: {
+    // The hub lives inside the Aetherion: backend in services/agent-hub, UI as the agent-hub plugin.
     'agent-hub': {
-      repo: 'G:/agent-hub',
-      base: 'master',
-      setup: ['pnpm install --frozen-lockfile'],
-      verify: ['typecheck', 'test'],
+      repo: 'G:/Aetherion2.0',
+      base: 'develop',
+      setup: ['pnpm install --frozen-lockfile', 'pnpm hub:install'],
+      verify: ['lint', 'typecheck', 'test'],
       areas: {
-        'front-end': ['src/web/**', 'index.html', 'public/**'],
-        'back-end': ['src/worker/**', 'src/shared/**', 'migrations/**', 'test/worker/**', 'scripts/**'],
-        cloud: ['wrangler.jsonc', 'vite.config.ts', 'vitest.config.ts', 'tsconfig*.json', '.github/**', '.graphifyignore'],
+        'front-end': ['plugins/agent-hub/**', 'src/plugins/manifests/agentHub*'],
+        // Listed by folder, not services/agent-hub/**: ownerOf takes the first area
+        // that matches, and a catch-all here would take the cloud files away.
+        'back-end': ['services/agent-hub/src/**', 'services/agent-hub/migrations/**', 'services/agent-hub/test/**', 'services/agent-hub/scripts/**'],
+        cloud: ['services/agent-hub/wrangler.jsonc', 'services/agent-hub/vitest.config.ts', 'services/agent-hub/tsconfig*.json'],
       },
-      shared: ['package.json', 'pnpm-lock.yaml'],
-      workspace: 'G:/ai-workspace/content/projetos/agent-hub',
+      shared: ['package.json', 'pnpm-lock.yaml', 'services/agent-hub/package.json', 'services/agent-hub/pnpm-lock.yaml'],
+      workspace: 'G:/ai-workspace/content/projetos/aetherion',
       stack: 'node-ts',
-      preview: { command: 'pnpm exec vite --port {port} --strictPort' },
     },
     // The team working on its own orchestrator. The running one is always the
     // develop checkout: what the team changes arrives only through a PR.

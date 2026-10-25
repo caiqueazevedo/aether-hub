@@ -39,26 +39,26 @@ describe('globs and ownership', () => {
   });
 
   it('knows which specialist owns a file', () => {
-    expect(ownerOf('src/web/views/AgentView.tsx', map)).toBe('front-end');
-    expect(ownerOf('migrations/0004_segments.sql', map)).toBe('back-end');
-    expect(ownerOf('wrangler.jsonc', map)).toBe('cloud');
+    expect(ownerOf('plugins/agent-hub/views/AgentView.tsx', map)).toBe('front-end');
+    expect(ownerOf('services/agent-hub/migrations/0004_segments.sql', map)).toBe('back-end');
+    expect(ownerOf('services/agent-hub/wrangler.jsonc', map)).toBe('cloud');
     expect(ownerOf('README.md', map)).toBeNull();
   });
 
   it('lets a specialist write its area and the shared files only', () => {
     const front = writableFor('front-end', map);
-    expect(matchesAny('src/web/App.tsx', front)).toBe(true);
+    expect(matchesAny('plugins/agent-hub/App.tsx', front)).toBe(true);
     expect(matchesAny('package.json', front)).toBe(true);
-    expect(matchesAny('src/worker/db.ts', front)).toBe(false);
+    expect(matchesAny('services/agent-hub/src/worker/db.ts', front)).toBe(false);
   });
 
   it('sends a failing check to the owners of the files it mentions, else to the last area that worked', () => {
-    const out = 'FAIL src/web/views/views.test.tsx > AgentView\n  at src\\web\\lib\\api.ts:12:3';
+    const out = 'FAIL plugins/agent-hub/views/views.test.tsx > AgentView\n  at plugins\\agent-hub\\lib\\api.ts:12:3';
     expect(routeFailure(out, map, ['back-end', 'front-end'])).toEqual(['front-end']);
-    expect(routeFailure('FAIL test/worker/api.test.ts and src/web/App.tsx', map, ['back-end', 'front-end'])).toEqual(['back-end', 'front-end']);
+    expect(routeFailure('FAIL services/agent-hub/test/worker/api.test.ts and plugins/agent-hub/App.tsx', map, ['back-end', 'front-end'])).toEqual(['back-end', 'front-end']);
     expect(routeFailure('Error: out of memory', map, ['back-end', 'front-end'])).toEqual(['front-end']);
     // A file owned by an area that did not work on the task does not pull it in.
-    expect(routeFailure('FAIL src/web/App.tsx', map, ['back-end'])).toEqual(['back-end']);
+    expect(routeFailure('FAIL plugins/agent-hub/App.tsx', map, ['back-end'])).toEqual(['back-end']);
   });
 });
 
@@ -69,11 +69,11 @@ describe('profiles', () => {
 
   it('refuses a specialist edit outside its area, and tells it what to do', () => {
     const front = PROFILES.specialist('front-end', writableFor('front-end', map));
-    expect(judge(front, 'Edit', { file_path: `${root}/src/web/App.tsx` })).toEqual({ allow: true });
+    expect(judge(front, 'Edit', { file_path: `${root}/plugins/agent-hub/App.tsx` })).toEqual({ allow: true });
     expect(judge(front, 'Write', { file_path: 'package.json' })).toEqual({ allow: true });
-    const refused = judge(front, 'Edit', { file_path: `${root}/src/worker/db.ts` });
-    expect(refused).toMatchObject({ allow: false, reason: expect.stringContaining('fora da area front-end: src/worker/db.ts') });
-    expect(judge(front, 'Read', { file_path: `${root}/src/worker/db.ts` })).toEqual({ allow: true }); // reading is free
+    const refused = judge(front, 'Edit', { file_path: `${root}/services/agent-hub/src/worker/db.ts` });
+    expect(refused).toMatchObject({ allow: false, reason: expect.stringContaining('fora da area front-end: services/agent-hub/src/worker/db.ts') });
+    expect(judge(front, 'Read', { file_path: `${root}/services/agent-hub/src/worker/db.ts` })).toEqual({ allow: true }); // reading is free
   });
 
   it('keeps reviewers, the Tech-lead and Tasks read-only', () => {
@@ -242,15 +242,15 @@ describe('who does the work', () => {
   const finding = (file: string, area: 'front-end' | 'back-end') => ({ file, area });
 
   it('sends a finding to the owner of its file, not to the reviewer who raised it', () => {
-    expect(fixerOf(finding('src/worker/routes/api.ts', 'front-end'), map, root)).toBe('back-end');
-    expect(fixerOf(finding(`${root}/src/web/App.tsx`, 'back-end'), map, root)).toBe('front-end');
+    expect(fixerOf(finding('services/agent-hub/src/worker/routes/api.ts', 'front-end'), map, root)).toBe('back-end');
+    expect(fixerOf(finding(`${root}/plugins/agent-hub/App.tsx`, 'back-end'), map, root)).toBe('front-end');
     expect(fixerOf(finding('package.json', 'front-end'), map, root)).toBe('front-end'); // shared: the reviewer may edit it
     expect(fixerOf(finding('', 'back-end'), map, root)).toBe('back-end');
   });
 
   it('turns refused writes into requests to the owning areas', () => {
-    const { requests, unowned } = requestsFrom('front-end', ['src/shared/types.ts', 'migrations/0005.sql', 'src/shared/types.ts', 'README.md'], 'preciso do campo cost', map);
-    expect(requests).toEqual([{ from: 'front-end', to: 'back-end', paths: ['src/shared/types.ts', 'migrations/0005.sql'], note: 'preciso do campo cost' }]);
+    const { requests, unowned } = requestsFrom('front-end', ['services/agent-hub/src/shared/types.ts', 'services/agent-hub/migrations/0005.sql', 'services/agent-hub/src/shared/types.ts', 'README.md'], 'preciso do campo cost', map);
+    expect(requests).toEqual([{ from: 'front-end', to: 'back-end', paths: ['services/agent-hub/src/shared/types.ts', 'services/agent-hub/migrations/0005.sql'], note: 'preciso do campo cost' }]);
     expect(unowned).toEqual(['README.md']);
   });
 
