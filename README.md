@@ -1,3 +1,8 @@
+> **Arquivado em 2026-10-25.** O Agent Hub agora vive no Aetherion:
+> backend em [`services/agent-hub`](https://github.com/caiqueazevedo/Aetherion2.0/tree/develop/services/agent-hub)
+> e UI no plugin `agent-hub` ([PR #6](https://github.com/caiqueazevedo/Aetherion2.0/pull/6)).
+> O Worker, o D1 e o R2 de produção foram apagados; o backup está em `G:\backups\agent-hub\`.
+
 # Agent Hub
 
 Painel para listar, controlar e acompanhar em tempo real os agentes Claude do
