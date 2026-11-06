@@ -1,3 +1,4 @@
+import type { TaskStatus } from '../shared/types';
 import type { FleetRoom } from './fleet-room';
 
 export interface Bindings {
@@ -114,7 +115,7 @@ export interface TaskRow {
   parent: string | null;
   source: string | null;
   priority: number;
-  status: 'backlog' | 'in_progress' | 'done' | 'blocked' | 'split';
+  status: TaskStatus;
   branch: string | null;
   pr: string | null;
   cost_usd: number;

@@ -23,6 +23,25 @@ export const AREA_LABEL: Record<string, string> = {
   cloud: 'Cloud',
 };
 
+/** The agent that works a task's area, shown as a chip on the card. Mirrors agent-team's specialists. */
+export const AREA_AGENT: Record<string, { label: string; icon: string }> = {
+  'front-end': { label: 'Front-end', icon: 'layout-template' },
+  'back-end': { label: 'Back-end', icon: 'server' },
+  cloud: { label: 'Cloud', icon: 'cloud' },
+};
+
+/** Where a task came from, when not a plain owner request: shown as a chip. */
+export const SOURCE_AGENT: Record<string, { label: string; icon: string }> = {
+  security: { label: 'Segurança', icon: 'shield' },
+  architect: { label: 'Arquiteto', icon: 'workflow' },
+};
+
+/** Short state label for a card resting in blocked/split. */
+export const STATUS_LABEL: Record<string, string> = {
+  blocked: 'Bloqueada',
+  split: 'Dividida',
+};
+
 export type DesignKind = 'link' | 'file' | 'folder' | 'path';
 
 /** A link or a path on the team's PC: what the form accepts typed (uploads come from the buttons). */
@@ -59,18 +78,29 @@ export interface BoardColumn {
 
 const COLUMNS: { key: string; title: string; statuses: TaskStatus[] }[] = [
   { key: 'backlog', title: 'Backlog', statuses: ['backlog'] },
-  { key: 'in_progress', title: 'Em andamento', statuses: ['in_progress'] },
-  { key: 'blocked', title: 'Bloqueadas', statuses: ['blocked'] },
-  { key: 'done', title: 'Concluídas', statuses: ['done', 'split'] },
+  { key: 'todo', title: 'A fazer', statuses: ['todo'] },
+  { key: 'developing', title: 'Em desenvolvimento', statuses: ['developing'] },
+  { key: 'testing', title: 'Em testes', statuses: ['testing'] },
+  { key: 'deploy', title: 'Deploy', statuses: ['deploy'] },
+  { key: 'done', title: 'Finalizados', statuses: ['done', 'split'] },
 ];
 
-/** Backlog in the order the team takes it (priority, then id); the rest newest first. */
+/**
+ * The six pipeline columns, in order. Backlog is ordered as the team takes it
+ * (priority, then id); the rest newest first. Blocked tasks are not a column —
+ * they surface in `blockedTasks`, since the owner acts on them apart.
+ */
 export function boardColumns(tasks: BoardTask[]): BoardColumn[] {
   return COLUMNS.map(({ key, title, statuses }) => {
-    const list = tasks.filter((t) => statuses.includes(t.status));
+    const list = tasks.filter((t) => (statuses as readonly string[]).includes(t.status));
     list.sort(key === 'backlog' ? (a, b) => a.priority - b.priority || a.id.localeCompare(b.id) : (a, b) => b.updatedAt - a.updatedAt);
     return { key, title, tasks: list };
   });
+}
+
+/** Tasks the team stopped on, newest first: shown above the board for the owner to act on. */
+export function blockedTasks(tasks: BoardTask[]): BoardTask[] {
+  return tasks.filter((t) => t.status === 'blocked').sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 /** Keeps a list current with a pushed item: replaces by id, or adds it on top. Older pushes lose. */

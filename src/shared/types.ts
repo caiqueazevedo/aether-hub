@@ -175,7 +175,11 @@ export interface RequestMessage {
 }
 
 /** The team orchestrator's own task states. */
-export const TASK_STATUSES = ['backlog', 'in_progress', 'done', 'blocked', 'split'] as const;
+/**
+ * The board pipeline the owner watches. The first six are columns in order;
+ * `blocked` and `split` are states a task can rest in, shown on the card.
+ */
+export const TASK_STATUSES = ['backlog', 'todo', 'developing', 'testing', 'deploy', 'done', 'blocked', 'split'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 export interface BoardTask {
