@@ -13,7 +13,8 @@ createRoot(document.getElementById('root')!).render(
 );
 
 // Register the service worker so the hub installs as an app and opens offline.
-if ('serviceWorker' in navigator) {
+// Production only: in dev the cache would hand back stale modules after a reload.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   });

@@ -25,7 +25,10 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(fetch(request).catch(() => caches.match('/')));
     return;
   }
-  // Static assets: cache first, then network (and remember it).
+  // Only the build's hashed assets and the shell files are safe to serve cache-first:
+  // a new deploy gives them new names. Anything else goes straight to the network.
+  const cacheable = url.pathname.startsWith('/assets/') || SHELL.includes(url.pathname);
+  if (!cacheable) return;
   e.respondWith(
     caches.match(request).then(
       (hit) =>
