@@ -54,8 +54,8 @@
 	"vars": {
 		// Empty in dev: the Access check is skipped only when ENVIRONMENT is "dev".
 		"ENVIRONMENT": "production",
-		"ACCESS_TEAM_DOMAIN": "",
-		"ACCESS_AUD": "",
+		"ACCESS_TEAM_DOMAIN": "lingering-wave-60a8.cloudflareaccess.com",
+		"ACCESS_AUD": "943d7b503273e2d952b361ca9c9b09336332202d3bb62ea1a1182aff3fcc8e96",
 		// Agents of this segment (the autonomous team) read and write the backlog.
 		"TEAM_SEGMENT": "aetherius"
 	},
