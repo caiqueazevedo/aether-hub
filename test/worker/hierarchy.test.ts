@@ -84,3 +84,13 @@ describe('token rotation', () => {
     expect((await send('POST', '/api/agents/nao-existe/token')).status).toBe(404);
   });
 });
+
+describe('service token through Access', () => {
+  it('lets a service-token JWT (common_name, no email) into the dashboard API', async () => {
+    const jwt = await mintAccessJwt({ email: undefined, common_name: 'agent-team' });
+    const res = await call('/api/links', { headers: { 'Cf-Access-Jwt-Assertion': jwt } });
+    expect(res.status).toBe(200);
+    const anon = await mintAccessJwt({ email: undefined });
+    expect((await call('/api/links', { headers: { 'Cf-Access-Jwt-Assertion': anon } })).status).toBe(401);
+  });
+});
