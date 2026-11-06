@@ -183,6 +183,20 @@ apiRoutes.get('/agents/:slug', async (c) => {
   return c.json({ agent: await summarize(c.env.DB, agent) });
 });
 
+/**
+ * Issues a fresh token for an existing agent; the old one stops working at
+ * once. How a team whose saved tokens fell out of step with this database
+ * (another hub instance issued them) gets back in without losing the
+ * agent's history. Shown once, like at registration.
+ */
+apiRoutes.post('/agents/:slug/token', async (c) => {
+  const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
+  if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
+  const token = generateAgentToken();
+  await c.env.DB.prepare('UPDATE agents SET token_hash = ?, updated_at = ? WHERE id = ?').bind(await sha256Hex(token), Date.now(), agent.id).run();
+  return c.json({ token });
+});
+
 const StateBody = z.object({ state: z.enum(['online', 'paused', 'off']) });
 
 /**

@@ -67,3 +67,20 @@ describe('agent hierarchy', () => {
     expect(await icon()).toBeNull();
   });
 });
+
+describe('token rotation', () => {
+  it('issues a new token that works and retires the old one, keeping the agent', async () => {
+    const a = await seedAgent();
+    const control = (token: string) => call('/ingest/control', { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.status);
+    expect(await control(a.token)).toBe(200);
+
+    const res = await send('POST', `/api/agents/${a.slug}/token`);
+    expect(res.status).toBe(200);
+    const { token } = (await res.json()) as { token: string };
+    expect(token).toMatch(/^ah_/);
+    expect(await control(token)).toBe(200);
+    expect(await control(a.token)).toBe(401);
+    expect((await send('GET', `/api/agents/${a.slug}`)).status).toBe(200);
+    expect((await send('POST', '/api/agents/nao-existe/token')).status).toBe(404);
+  });
+});
