@@ -333,8 +333,12 @@ export async function runTask(initial: Task, deps: RunDeps): Promise<RunOutcome>
     );
     if (switchedOff) throw new Stop('blocked', `${agents[watchedRole].name} desligado durante a execucao`);
     if (result.subtype === 'error_max_budget_usd') throw budgetStop('teto de gasto atingido');
-    // First API error ends the task: an agent that never worked must not be "verified" and reviewed.
-    if (result.isError) throw new Stop('blocked', apiErrorReason(agents[role].name, result));
+    // An agent that never worked must not be "verified" and reviewed. Trouble outside the task (no credit, a rate
+    // limit, an overload, a refused key) is waited out where it stands; an error nobody knows blocks.
+    if (result.isError) {
+      const outside = result.errorKind !== null && result.errorKind in API_ERRORS;
+      throw new Stop(outside ? 'paused' : 'blocked', apiErrorReason(agents[role].name, result));
+    }
 
     const touched = await touchedSince(cwd, before);
     const outside = touched.filter((p) => !matchesAny(p, profile.writable));
@@ -897,6 +901,7 @@ const PURPOSES: Record<string, string> = {
   document: 'documentar',
 };
 
+/** The API refusals that come from outside the task and pass on their own, or once the Caique acts. */
 const API_ERRORS: Record<string, string> = {
   billing_error: 'a API recusou por falta de credito: adicione creditos no Console da Anthropic',
   authentication_failed: 'a chave de API foi recusada: confira a variavel da chave da equipe',
