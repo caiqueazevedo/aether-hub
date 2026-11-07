@@ -147,7 +147,13 @@ describe('agents and segments', () => {
     const res = await call('/api/ws', { headers: { ...auth, Upgrade: 'websocket' } });
     const ws = res.webSocket!;
     ws.accept();
-    const got = new Promise<unknown>((resolve) => ws.addEventListener('message', (e) => resolve(JSON.parse(e.data as string))));
+    // The room is shared: pushes still in flight from other tests can arrive first.
+    const got = new Promise<unknown>((resolve) =>
+      ws.addEventListener('message', (e) => {
+        const msg = JSON.parse(e.data as string) as { kind: string };
+        if (msg.kind === 'segments') resolve(msg);
+      }),
+    );
     const { segment } = await createSegment({ name: `Ao vivo ${uniq()}` });
     expect(await got).toMatchObject({ kind: 'segments', segments: expect.arrayContaining([expect.objectContaining({ slug: segment!.slug })]) });
     ws.close();

@@ -1,11 +1,16 @@
 import type {
   AgentEvent,
+  AgentIcon,
+  AgentTalk,
   AgentSummary,
   BacklogRequest,
   BoardTask,
   DesignUpload,
   DesiredState,
   FleetService,
+  NightSummary,
+  OpsView,
+  Portfolio,
   RequestDetail,
   RequestMessage,
   Run,
@@ -45,6 +50,7 @@ export const api = {
     request<{ days: Record<string, { runs: number; failures: number }> }>(`/api/agents/${slug}/days?month=${month}`).then((r) => r.days),
   events: (runId: string, after = 0) =>
     request<{ events: AgentEvent[]; hasMore: boolean }>(`/api/runs/${runId}/events?after=${after}`),
+  talk: () => request<{ talk: AgentTalk[] }>('/api/links').then((r) => r.talk),
   segments: () => request<{ segments: Segment[] }>('/api/segments').then((r) => r.segments),
   createSegment: (input: { name: string; description: string; icon: SegmentIcon }) =>
     request<{ segment: Segment }>('/api/segments', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.segment),
@@ -54,6 +60,12 @@ export const api = {
   /** `null` releases the agent to "Sem segmento". */
   moveAgent: (agentSlug: string, segmentSlug: string | null) =>
     request<{ agent: AgentSummary }>(`/api/agents/${agentSlug}`, { method: 'PATCH', body: JSON.stringify({ segment: segmentSlug }) }).then((r) => r.agent),
+  /** `null` makes the agent a top of its segment. */
+  setParent: (agentSlug: string, parentSlug: string | null) =>
+    request<{ agent: AgentSummary }>(`/api/agents/${agentSlug}`, { method: 'PATCH', body: JSON.stringify({ parent: parentSlug }) }).then((r) => r.agent),
+  /** `null` goes back to the kind's icon. */
+  setIcon: (agentSlug: string, icon: AgentIcon | null) =>
+    request<{ agent: AgentSummary }>(`/api/agents/${agentSlug}`, { method: 'PATCH', body: JSON.stringify({ icon }) }).then((r) => r.agent),
   requests: () => request<{ requests: BacklogRequest[] }>('/api/requests').then((r) => r.requests),
   request: (id: string) => request<RequestDetail>(`/api/requests/${id}`),
   createRequest: (input: { project: string; title: string; brief: string; priority: number; design: string[]; designViewports: string[] }) =>
@@ -79,6 +91,10 @@ export const api = {
   tasks: () => request<{ tasks: BoardTask[] }>('/api/tasks').then((r) => r.tasks),
   patchTask: (id: string, patch: { priority?: number; status?: 'backlog' }) =>
     request<{ task: BoardTask }>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then((r) => r.task),
+  portfolio: () => request<{ portfolio: Portfolio }>('/api/cockpit/portfolio').then((r) => r.portfolio),
+  ops: (source: string) => request<{ ops: OpsView }>(`/api/cockpit/ops/${source}`).then((r) => r.ops),
+  nightSummary: (source: string, since?: number) =>
+    request<{ summary: NightSummary }>(`/api/cockpit/ops/${source}/resumo${since == null ? '' : `?since=${since}`}`).then((r) => r.summary),
   services: () => request<{ services: FleetService[] }>('/api/services').then((r) => r.services),
   serviceAction: (agentSlug: string, name: string, action: 'start' | 'stop' | 'restart') =>
     request<{ service: FleetService }>(`/api/services/${agentSlug}/${name}/${action}`, { method: 'POST' }).then((r) => r.service),

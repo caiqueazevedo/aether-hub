@@ -19,30 +19,32 @@ export const ICONS: Record<IconName, IconComponent> = {
   globe: Globe,
 };
 
-const SIZE = {
-  sm: { hex: 'h-8', icon: 'size-4' },
-  md: { hex: 'h-11', icon: 'size-5' },
-} as const;
+const HEX_SIZE = { sm: { hex: 'h-8', icon: 'size-4' }, md: { hex: 'h-11', icon: 'size-5' } } as const;
 
 /**
- * Stroke icon in a glowing hex tile; `active` brightens the edge while someone works.
- * `icon` is a segment icon name, `null` is the "Sem segmento" pseudo-segment, or any icon component.
+ * A stroke icon in the glowing hex tile. `active` lights the edge (something is
+ * working); `signal` is the cyan edge of Claude Code agents.
  */
-export function SegmentIcon({
-  icon,
+export function HexIcon({
+  icon: Icon,
   size = 'md',
-  tone = 'accent',
   active = false,
+  tone = 'accent',
 }: {
-  icon: IconName | null | IconComponent;
-  size?: keyof typeof SIZE;
-  tone?: 'accent' | 'signal';
+  icon: IconComponent;
+  size?: keyof typeof HEX_SIZE;
   active?: boolean;
+  tone?: 'accent' | 'signal';
 }) {
-  const Icon = icon === null ? FolderOpen : typeof icon === 'string' ? ICONS[icon] : icon;
+  const d = HEX_SIZE[size];
   return (
-    <span className={`ah-hex ${SIZE[size].hex} ${tone === 'signal' ? 'ah-hex--signal' : ''} ${active ? 'ah-hex--working' : ''}`}>
-      <Icon className={`${SIZE[size].icon} text-white/80`} strokeWidth={2} aria-hidden />
+    <span className={`hex ${d.hex} ${active ? 'hex-working' : tone === 'signal' ? 'hex-signal' : ''}`}>
+      <Icon className={`${d.icon} text-white/80`} strokeWidth={2} aria-hidden />
     </span>
   );
+}
+
+/** A segment's icon in the hex tile; `null` is the "Sem segmento" pseudo-segment. */
+export function SegmentIcon({ icon, size = 'md', active = false }: { icon: IconName | null; size?: 'sm' | 'md'; active?: boolean }) {
+  return <HexIcon icon={icon ? ICONS[icon] : FolderOpen} size={size} active={active} />;
 }

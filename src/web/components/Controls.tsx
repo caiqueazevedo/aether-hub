@@ -1,6 +1,7 @@
 import { Eye, Power } from 'lucide-react';
 import { useState } from 'react';
 import type { AgentSummary, DesiredState } from '../../shared/types';
+import { useToast, type ToastInput } from '../hooks/toasts';
 import { api } from '../lib/api';
 import { Pause, Play, type IconComponent } from './glyphs';
 
@@ -12,16 +13,32 @@ interface Props {
   compact?: boolean;
 }
 
+/** What the toast says after a state change; Desfazer goes back to where the agent was. */
+function announce(agent: AgentSummary, state: DesiredState): Omit<ToastInput, 'action'> {
+  const subject = { subject: agent.name, chips: ['runtime', agent.project].filter(Boolean) };
+  if (state === 'online') return { tone: 'success', title: 'Iniciado', detail: 'liberado para aceitar trabalho', ...subject };
+  if (state === 'paused') return { tone: 'success', title: 'Pausado', detail: 'termina o passo atual e não pega o próximo', ...subject };
+  return {
+    tone: 'info',
+    title: 'Desligado',
+    detail: agent.activeRun ? 'o run aberto foi marcado para cancelar' : 'não aceita trabalho até ser iniciado',
+    ...subject,
+  };
+}
+
 export function Controls({ agent, onChange, compact = false }: Props) {
   const [busy, setBusy] = useState<DesiredState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
-  async function set(state: DesiredState) {
-    if (state === 'off' && agent.activeRun && !window.confirm('Desligar cancela o trabalho em andamento. Continuar?')) return;
+  async function set(state: DesiredState, undo = false) {
+    if (!undo && state === 'off' && agent.activeRun && !window.confirm('Desligar cancela o trabalho em andamento. Continuar?')) return;
+    const before = agent.desiredState;
     setBusy(state);
     setError(null);
     try {
       onChange(await api.setState(agent.slug, state));
+      if (!undo) toast({ ...announce(agent, state), action: { label: 'Desfazer', run: () => void set(before, true) } });
     } catch (e) {
       setError((e as Error).message);
     } finally {

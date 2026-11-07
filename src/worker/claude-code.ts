@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { sha256Hex } from './auth';
-import type { AgentRow } from './env';
+import type { AgentRow, CollectorRow } from './env';
 import type { IngestInput } from './ingest';
 
 // Translates Claude Code hook payloads (https://code.claude.com/docs/en/hooks)
@@ -181,6 +181,50 @@ export function agentSlug(agentType: string, project: string): string {
   return `${clean(agentType)}-${clean(project)}`.slice(0, 80);
 }
 
+/** How long a project's main session reads as online after its last hook. */
+export const SESSION_TTL_S = 900;
+
+/**
+ * The project's main Claude Code session as a hub agent: the one that launches
+ * the subagents, so the segment graph hangs them below it and shows it talking
+ * to them. Created on the collector's first hook; it adopts the project's
+ * subagents that have no superior yet, once, so a later choice in the hub stands.
+ */
+export async function ensureSession(db: D1Database, collector: CollectorRow, now = Date.now()): Promise<AgentRow> {
+  const slug = agentSlug('claude-code', collector.project);
+  const created = await db
+    .prepare(
+      `INSERT INTO agents (id, slug, name, kind, project, description, controllable, heartbeat_ttl_s, token_hash, segment_id, icon, last_seen_at, created_at, updated_at)
+       VALUES (?, ?, ?, 'claude-code', ?, ?, 0, ?, ?, ?, 'terminal', ?, ?, ?)
+       ON CONFLICT (slug) DO NOTHING
+       RETURNING *`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      slug,
+      `Claude Code · ${collector.project}`,
+      collector.project,
+      `Sessão principal do Claude Code no projeto ${collector.project}: lança os subagentes. Registrada pelo coletor ${collector.slug}.`,
+      SESSION_TTL_S,
+      await sha256Hex(crypto.randomUUID()),
+      collector.segment_id ?? null,
+      now,
+      now,
+      now,
+    )
+    .first<AgentRow>();
+  if (created) {
+    await db
+      .prepare(`UPDATE agents SET parent_slug = ? WHERE kind = 'claude-code' AND project = ? AND parent_slug IS NULL AND slug <> ?`)
+      .bind(slug, collector.project, slug)
+      .run();
+    return created;
+  }
+  const row = await db.prepare('UPDATE agents SET last_seen_at = ? WHERE slug = ? RETURNING *').bind(now, slug).first<AgentRow>();
+  if (!row) throw new Error(`Agente ${slug} sumiu entre o INSERT e o UPDATE`);
+  return row;
+}
+
 /**
  * The hub agent behind a subagent type, created on first sight. It is
  * watch-only and gets a token nobody holds: it reports through the collector.
@@ -191,13 +235,15 @@ export async function ensureSubagent(
   project: string,
   collectorSlug: string,
   segmentId: string | null = null,
+  /** The main session it is born below. */
+  parentSlug: string | null = null,
 ): Promise<AgentRow> {
   const slug = agentSlug(agentType, project);
   const now = Date.now();
   const created = await db
     .prepare(
-      `INSERT INTO agents (id, slug, name, kind, project, description, controllable, token_hash, segment_id, created_at, updated_at)
-       VALUES (?, ?, ?, 'claude-code', ?, ?, 0, ?, ?, ?, ?)
+      `INSERT INTO agents (id, slug, name, kind, project, description, controllable, token_hash, segment_id, parent_slug, created_at, updated_at)
+       VALUES (?, ?, ?, 'claude-code', ?, ?, 0, ?, ?, ?, ?, ?)
        ON CONFLICT (slug) DO NOTHING
        RETURNING *`,
     )
@@ -210,6 +256,7 @@ export async function ensureSubagent(
       await sha256Hex(crypto.randomUUID()),
       // Born where the collector points; moving it later is the Caique's call, not the collector's.
       segmentId,
+      parentSlug,
       now,
       now,
     )

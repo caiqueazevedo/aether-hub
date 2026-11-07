@@ -1,7 +1,12 @@
-import type { ComponentType, ReactNode, SVGProps } from 'react';
+import type { ComponentType, CSSProperties, ReactNode, SVGProps } from 'react';
 
 /** What the views need from an icon; both lucide-react icons and the glyphs below fit it. */
-export type IconComponent = ComponentType<{ className?: string; strokeWidth?: number; 'aria-hidden'?: boolean }>;
+export type IconComponent = ComponentType<{
+  className?: string;
+  style?: CSSProperties;
+  strokeWidth?: number;
+  'aria-hidden'?: boolean;
+}>;
 
 /**
  * Lucide 0.460.0 glyphs (ISC), as the design draws them. lucide-react 1.x redrew

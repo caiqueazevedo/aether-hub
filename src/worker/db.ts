@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentSummary, EventLevel, EventType, Run } from '../shared/types';
+import { AGENT_ICONS, type AgentEvent, type AgentIcon, type AgentSummary, type EventLevel, type EventType, type Run } from '../shared/types';
 import type { AgentRow, EventRow, RunRow } from './env';
 import { deriveStatus } from './status';
 import { dayRange, localDate } from './time';
@@ -119,6 +119,8 @@ function buildSummary(agent: AgentRow, activeRow: RunRow | null, lastRow: EventR
     kind: agent.kind,
     project: agent.project,
     segmentId: agent.segment_id ?? null,
+    parentSlug: agent.parent_slug ?? null,
+    icon: (AGENT_ICONS as readonly string[]).includes(agent.icon ?? '') ? (agent.icon as AgentIcon) : null,
     description: agent.description,
     controllable: agent.controllable === 1,
     desiredState: agent.desired_state,

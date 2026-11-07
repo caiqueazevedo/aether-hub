@@ -4,6 +4,7 @@ import { summarize } from '../db';
 import type { HubEnv } from '../env';
 import { pushToFleet } from '../fleet-room';
 import { IngestBody, ingest } from '../ingest';
+import { cockpitIngestRoutes } from './cockpit';
 import { serviceIngestRoutes } from './services';
 import { teamRoutes } from './team';
 
@@ -13,6 +14,7 @@ ingestRoutes.use('*', requireAgent);
 
 ingestRoutes.route('/team', teamRoutes);
 ingestRoutes.route('/services', serviceIngestRoutes);
+ingestRoutes.route('/cockpit', cockpitIngestRoutes);
 
 /**
  * The control answer rides on every ingest response, so an agent that reports
@@ -35,6 +37,7 @@ ingestRoutes.post('/events', async (c) => {
   pushToFleet(c.executionCtx, c.env, async () => [
     { kind: 'events', agentSlug: agent.slug, run: result.run, events: result.events },
     { kind: 'agent', agent: await summarize(c.env.DB, seen) },
+    ...(result.talk.length ? [{ kind: 'talk' as const, talk: result.talk }] : []),
   ]);
 
   return c.json({ runId: result.run.id, control: controlFor(agent.desired_state, result.run.cancelRequested) }, 202);

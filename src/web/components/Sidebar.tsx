@@ -1,127 +1,161 @@
-import { Inbox, Kanban, LayoutGrid, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
-import { Link, matchPath, NavLink, useLocation } from 'react-router';
-import { NO_SEGMENT, type AgentSummary, type Segment } from '../../shared/types';
-import { useAgents } from '../hooks/agents';
-import { useFleetSocket } from '../hooks/fleet-socket';
-import { useSegments } from '../hooks/segments';
+import { FolderOpen, Gauge, Inbox, LayoutGrid, PanelLeftClose, PanelLeftOpen, SquareKanban } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useLocation } from 'react-router';
+import type { AgentSummary, Segment } from '../../shared/types';
 import { groupBySegment } from '../lib/segments';
-import { SegmentIcon } from './SegmentIcon';
+import type { IconComponent } from './glyphs';
+import { ICONS } from './SegmentIcon';
 
-const COLLAPSED_KEY = 'ah-side-collapsed';
+const STORAGE_KEY = 'ah-sidebar-collapsed';
 
-/** Which sidebar item the page belongs to: the agent page highlights the agent's segment. */
-export function currentItem(pathname: string, segments: Segment[], agents: AgentSummary[]): string | null {
-  if (pathname === '/') return 'home';
-  const segment = matchPath('/s/:segment', pathname);
-  if (segment) return segment.params.segment ?? null;
-  const agent = matchPath('/agents/:slug', pathname);
-  const found = agent && agents.find((a) => a.slug === agent.params.slug);
-  if (!found) return null;
-  return segments.find((s) => s.id === found.segmentId)?.slug ?? NO_SEGMENT;
+/** Remembered per browser; a phone starts collapsed so the page keeps its width. */
+function initialCollapsed(): boolean {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored !== null) return stored === '1';
+  } catch {
+    // Storage blocked: fall back to the screen width.
+  }
+  return typeof matchMedia === 'function' && matchMedia('(max-width: 767px)').matches;
 }
 
-/** Shown only while the realtime socket is down. */
-function ConnectionBadge({ collapsed }: { collapsed: boolean }) {
-  if (collapsed) return <span role="img" aria-label="reconectando" title="reconectando" className="mx-auto size-2 rounded-full bg-err" />;
-  return (
-    <span className="meta inline-flex items-center gap-2 pl-2" title="Reconectando…">
-      <span aria-hidden className="size-2 rounded-full bg-err" />
-      reconectando
-    </span>
-  );
+interface ItemProps {
+  to: string;
+  label: string;
+  current: boolean;
+  collapsed: boolean;
+  icon: IconComponent;
+  hex?: boolean;
+  count?: number;
+  working?: number;
 }
 
-function ItemBody({ lead, label, collapsed, working = 0, count }: { lead: ReactNode; label: string; collapsed: boolean; working?: number; count?: number }) {
+function Item({ to, label, current, collapsed, icon: Icon, hex = false, count, working = 0 }: ItemProps) {
   return (
-    <>
+    <Link
+      to={to}
+      aria-current={current ? 'page' : undefined}
+      title={collapsed ? label : undefined}
+      className={`flex min-h-10 w-full items-center gap-2.5 rounded-[9px] border text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acc
+        ${collapsed ? 'justify-center p-1' : 'px-2 py-1'}
+        ${current ? 'border-acc-40 bg-acc-faint text-white' : 'border-transparent text-white/60 hover:bg-white/5 hover:text-white'}`}
+    >
       <span className="relative inline-flex">
-        {lead}
-        {collapsed && working > 0 && <span aria-hidden className="absolute top-0.5 -right-0.75 size-2 rounded-full bg-ok ring-2 ring-bg" />}
+        {hex ? (
+          <span className={`hex h-8 ${working ? 'hex-working' : ''}`}>
+            <Icon className="size-4 text-white/80" strokeWidth={2} aria-hidden />
+          </span>
+        ) : (
+          <span className="inline-flex w-7 justify-center">
+            <Icon className="size-4" strokeWidth={2} aria-hidden />
+          </span>
+        )}
+        {collapsed && working > 0 && <span aria-hidden className="absolute top-0.5 -right-[3px] size-2 rounded-full bg-ok shadow-[0_0_0_2px_var(--bg)]" />}
       </span>
-      {!collapsed && (
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="min-w-0 truncate">{label}</span>
-          {working > 0 && (
-            <span className="meta inline-flex shrink-0 items-center gap-1.5 text-2xs" title={`${working} trabalhando`}>
-              <span aria-hidden className="size-1.5 rounded-full bg-ok" />
-              ao vivo
-            </span>
-          )}
-        </span>
+      {collapsed ? (
+        <span className="sr-only">{label}</span>
+      ) : (
+        <>
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="min-w-0 truncate">{label}</span>
+            {working > 0 && (
+              <span className="meta inline-flex shrink-0 items-center gap-1.5 text-[11px]" title={`${working} trabalhando`}>
+                <span aria-hidden className="size-1.5 rounded-full bg-ok" />
+                ao vivo
+              </span>
+            )}
+          </span>
+          {count !== undefined && <span className="meta text-white/40">{count}</span>}
+        </>
       )}
-      {!collapsed && count !== undefined && <span className="meta text-white/40">{count}</span>}
-    </>
+    </Link>
   );
 }
-
-const plainIcon = (icon: ReactNode) => <span className="inline-flex w-7 justify-center">{icon}</span>;
 
 /**
- * Collapsible app sidebar: wordmark, Segmentos, one item per segment ("ao vivo"
- * while someone in it works), then the team screens. It remembers being collapsed.
+ * The app's navigation: wordmark, the team screens, then the fleet — one item
+ * per segment, with "ao vivo" while one of its agents works. Collapses to icons.
  */
-export function Sidebar() {
-  const agents = useAgents();
-  const segments = useSegments();
-  const { connected } = useFleetSocket();
+export function Sidebar({ segments, agents, connected }: { segments: Segment[]; agents: AgentSummary[]; connected: boolean }) {
   const { pathname } = useLocation();
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1');
-  useEffect(() => localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0'), [collapsed]);
+  const [collapsed, setCollapsed] = useState(initialCollapsed);
+  const groups = groupBySegment(segments, agents);
 
-  const current = currentItem(pathname, segments.data, agents.data);
-  const item = `ah-side-item ${collapsed ? 'justify-center p-1' : ''}`;
-  const toggle = collapsed ? 'Expandir menu' : 'Recolher menu';
+  function toggle() {
+    setCollapsed((c) => {
+      try {
+        localStorage.setItem(STORAGE_KEY, c ? '0' : '1');
+      } catch {
+        // Not remembered; the toggle still works.
+      }
+      return !c;
+    });
+  }
+
+  // The agent page highlights its segment.
+  const agentSlug = pathname.startsWith('/agents/') ? decodeURIComponent(pathname.split('/')[2] ?? '') : null;
+  const agent = agentSlug ? agents.find((a) => a.slug === agentSlug) : undefined;
+  const currentSegment = pathname.startsWith('/s/')
+    ? decodeURIComponent(pathname.split('/')[2] ?? '')
+    : agent
+      ? (groups.find((g) => g.agents.includes(agent))?.slug ?? null)
+      : null;
 
   return (
-    <nav aria-label="Navegação" className={`ah-side ${collapsed ? 'w-17' : 'w-62'}`}>
+    <nav
+      aria-label="Navegação"
+      className={`sticky top-0 flex h-screen shrink-0 flex-col gap-5 overflow-hidden border-r border-white/10 bg-[rgb(7_8_15/0.6)] px-3 py-5 backdrop-blur-[24px] backdrop-saturate-[1.4] transition-[width] duration-200 ease-[cubic-bezier(0.4,0,0.2,1)] ${collapsed ? 'w-[68px]' : 'w-[248px]'}`}
+    >
       <div className={`flex min-h-8 items-center gap-2 ${collapsed ? 'justify-center' : 'justify-between'}`}>
         {!collapsed && (
-          <Link to="/" className="pl-2 text-wordmark font-light tracking-logo whitespace-nowrap text-white">
+          <Link to="/" className="pl-2 text-[22px] leading-8 font-light tracking-[-0.04em] whitespace-nowrap text-white">
             Agent Hub
           </Link>
         )}
-        <button type="button" onClick={() => setCollapsed((c) => !c)} aria-label={toggle} aria-expanded={!collapsed} title={toggle} className="ah-btn ah-btn--ghost text-white/60">
+        <button
+          type="button"
+          onClick={toggle}
+          aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'}
+          aria-expanded={!collapsed}
+          title={collapsed ? 'Expandir menu' : 'Recolher menu'}
+          className="rounded-[9px] p-1.5 text-white/60 hover:bg-white/5 hover:text-white"
+        >
           {collapsed ? <PanelLeftOpen className="size-4" strokeWidth={2} aria-hidden /> : <PanelLeftClose className="size-4" strokeWidth={2} aria-hidden />}
         </button>
       </div>
 
       <div className="flex flex-col gap-0.5">
-        <Link to="/" className={item} aria-current={current === 'home' ? 'page' : undefined} title={collapsed ? 'Segmentos' : undefined}>
-          <ItemBody lead={plainIcon(<LayoutGrid className="size-4" strokeWidth={2} aria-hidden />)} label="Segmentos" collapsed={collapsed} />
-        </Link>
+        <Item to="/" label="Cockpit" icon={Gauge} current={pathname === '/' || pathname === '/execucao'} collapsed={collapsed} />
+        <Item to="/segmentos" label="Segmentos" icon={LayoutGrid} current={pathname === '/segmentos'} collapsed={collapsed} />
+        <Item to="/backlog" label="Backlog" icon={Inbox} current={pathname.startsWith('/backlog')} collapsed={collapsed} />
+        <Item to="/board" label="Quadro" icon={SquareKanban} current={pathname.startsWith('/board')} collapsed={collapsed} />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
         {!collapsed && <p className="eyebrow mb-1.5 pl-2">Frota</p>}
-        {groupBySegment(segments.data, agents.data).map((g) => {
-          const name = g.segment?.name ?? 'Sem segmento';
-          const working = g.agents.filter((a) => a.status === 'working').length;
-          return (
-            <Link key={g.slug} to={`/s/${g.slug}`} className={item} aria-current={current === g.slug ? 'page' : undefined} title={collapsed ? name : undefined}>
-              <ItemBody
-                lead={<SegmentIcon icon={g.segment?.icon ?? null} size="sm" active={working > 0} />}
-                label={name}
-                collapsed={collapsed}
-                working={working}
-                count={g.agents.length}
-              />
-            </Link>
-          );
-        })}
+        {groups.map((g) => (
+          <Item
+            key={g.slug}
+            to={`/s/${g.slug}`}
+            label={g.segment?.name ?? 'Sem segmento'}
+            icon={g.segment ? ICONS[g.segment.icon] : FolderOpen}
+            hex
+            count={g.agents.length}
+            working={g.agents.filter((a) => a.status === 'working').length}
+            current={currentSegment === g.slug}
+            collapsed={collapsed}
+          />
+        ))}
       </div>
 
-      <nav aria-label="Equipe" className="flex flex-col gap-0.5">
-        {!collapsed && <p className="eyebrow mb-1.5 pl-2">Equipe</p>}
-        <NavLink to="/backlog" className={item} title={collapsed ? 'Backlog' : undefined}>
-          <ItemBody lead={plainIcon(<Inbox className="size-4" strokeWidth={2} aria-hidden />)} label="Backlog" collapsed={collapsed} />
-        </NavLink>
-        <NavLink to="/board" className={item} title={collapsed ? 'Quadro' : undefined}>
-          <ItemBody lead={plainIcon(<Kanban className="size-4" strokeWidth={2} aria-hidden />)} label="Quadro" collapsed={collapsed} />
-        </NavLink>
-      </nav>
-
-      {!connected && <ConnectionBadge collapsed={collapsed} />}
+      {!connected && (
+        <div className={`flex ${collapsed ? 'justify-center' : 'pl-2'}`}>
+          <span className="meta inline-flex items-center gap-2" title="Reconectando…">
+            <span aria-hidden className="size-2 rounded-full bg-err" />
+            {collapsed ? <span className="sr-only">reconectando</span> : 'reconectando'}
+          </span>
+        </div>
+      )}
     </nav>
   );
 }

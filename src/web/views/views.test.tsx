@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentSummary, Segment } from '../../shared/types';
+import type { AgentSummary, AgentTalk, Segment } from '../../shared/types';
 import { FleetSocketProvider } from '../hooks/fleet-socket';
 import { groupBySegment, summarizeSegment } from '../lib/segments';
 import { AgentView } from './AgentView';
@@ -26,6 +26,8 @@ const agent = (over: Partial<AgentSummary>): AgentSummary => ({
   kind: 'runtime',
   project: 'questlog',
   segmentId: null,
+  parentSlug: null,
+  icon: null,
   description: '',
   controllable: true,
   desiredState: 'online',
@@ -69,7 +71,7 @@ interface Call {
 }
 
 /** A scripted hub API; returns the calls it saw so tests can check what the page sent. */
-function serve(opts: { agents?: AgentSummary[]; failMove?: boolean } = {}) {
+function serve(opts: { agents?: AgentSummary[]; failMove?: boolean; talk?: AgentTalk[] } = {}) {
   const agents = opts.agents ?? FLEET;
   const calls: Call[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -83,8 +85,10 @@ function serve(opts: { agents?: AgentSummary[]; failMove?: boolean } = {}) {
     if (url === '/api/segments' && method === 'POST') return json({ segment: { id: 'seg-new', slug: 'novo', description: '', ...body } }, 201);
     if (url.startsWith('/api/segments/') && method === 'DELETE') return json({ released: 3 });
     if (url === '/api/agents') return json({ agents });
+    if (url === '/api/links') return json({ talk: opts.talk ?? [] });
     if (url === '/api/agents/willow' && method === 'PATCH') {
       if (opts.failMove) return json({ error: 'segmento "aetherius" nao existe' }, 400);
+      if (body && typeof body === 'object' && 'parent' in body) return json({ agent: { ...FLEET[0], parentSlug: (body as { parent: string | null }).parent, asOf: 1 } });
       const target = SEGMENTS.find((s) => s.slug === (body as { segment: string }).segment);
       return json({ agent: { ...FLEET[0], segmentId: target?.id ?? null, asOf: 1 } });
     }
@@ -106,7 +110,7 @@ function renderAt(path: string) {
     <FleetSocketProvider url="ws://t">
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/" element={<SegmentsView />} />
+          <Route path="/segmentos" element={<SegmentsView />} />
           <Route path="/s/:segment" element={<SegmentView />} />
           <Route path="/agents/:slug" element={<AgentView />} />
         </Routes>
@@ -149,7 +153,7 @@ describe('segment helpers', () => {
 describe('SegmentsView (home)', () => {
   it('shows one card per segment with its numbers, then the loose agents', async () => {
     serve();
-    renderAt('/');
+    renderAt('/segmentos');
     const pogo = await screen.findByRole('link', { name: /Pogo/ });
     expect(pogo).toHaveAttribute('href', '/s/pogo');
     expect(within(pogo).getByText('3 agentes')).toBeInTheDocument();
@@ -165,7 +169,7 @@ describe('SegmentsView (home)', () => {
 
   it('creates a segment from the form', async () => {
     const calls = serve();
-    renderAt('/');
+    renderAt('/segmentos');
     await userEvent.click(await screen.findByRole('button', { name: /Novo segmento/ }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Nome' }), 'Laboratório');
     await userEvent.click(screen.getByRole('button', { name: 'Laboratório' })); // the flask icon
@@ -177,28 +181,61 @@ describe('SegmentsView (home)', () => {
 });
 
 describe('SegmentView', () => {
-  it('shows only the agents of the segment, keeping the status and project filters', async () => {
+  const node = (name: RegExp) => screen.getByRole('button', { name });
+
+  it('draws the agents of the segment as nodes, and the filter dims the others without hiding them', async () => {
     serve();
     renderAt('/s/pogo');
     expect(await screen.findByRole('heading', { name: 'Pogo' })).toBeInTheDocument();
-    expect(screen.getAllByRole('article').map((a) => within(a).getByRole('link').getAttribute('aria-label'))).toEqual([
-      'Abrir Willow',
-      'Abrir Auditor',
-      'Abrir Overlay',
-    ]);
+    expect(screen.getByText(/1 trabalhando · 1 online · 1 offline/)).toBeInTheDocument();
+    expect(node(/^Willow, trabalhando/)).toBeInTheDocument();
+    expect(node(/^Auditor, offline/)).toBeInTheDocument();
+    expect(node(/^Overlay, online/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Lyra/ })).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Trabalhando' }));
-    expect(screen.getAllByRole('article')).toHaveLength(1);
-    await userEvent.click(screen.getByRole('button', { name: 'Todos' }));
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filtrar por projeto' }), 'questlog-overlay');
-    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(node(/^Willow/)).not.toHaveAttribute('data-dim');
+    expect(node(/^Auditor/)).toHaveAttribute('data-dim');
+    expect(node(/^Overlay/)).toHaveAttribute('data-dim');
+  });
+
+  it('opens the detail of a clicked node, with its connections and the way to the agent page', async () => {
+    serve({ agents: [FLEET[0], { ...FLEET[2], parentSlug: 'willow' }, FLEET[1]] });
+    renderAt('/s/pogo');
+    await userEvent.click(await screen.findByRole('button', { name: /^Willow/ }));
+
+    const panel = screen.getByRole('complementary', { name: 'Detalhes de Willow' });
+    expect(within(panel).getByText('Coletando páginas')).toBeInTheDocument();
+    expect(within(panel).getByText('Overlay').closest('li')).toHaveTextContent('subordinado');
+    expect(within(panel).getByRole('link', { name: /Abrir agente/ })).toHaveAttribute('href', '/agents/willow');
+
+    await userEvent.click(within(panel).getByRole('button', { name: 'Fechar' }));
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  });
+
+  it('animates the links whose agents talked a moment ago, peers included', async () => {
+    const recent = Date.now() - 2_000;
+    serve({
+      agents: [FLEET[0], { ...FLEET[2], parentSlug: 'willow' }, FLEET[1]],
+      talk: [
+        { from: 'overlay', to: 'willow', lastAt: recent, count: 3 },
+        { from: 'auditor', to: 'overlay', lastAt: Date.now() - 3_600_000, count: 1 },
+      ],
+    });
+    renderAt('/s/pogo');
+    expect(await screen.findByText(/1 conexão ativa/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Overlay, comunicando' })).toHaveAttribute('data-talking');
+    expect(screen.getByRole('button', { name: /^Auditor/ })).not.toHaveAttribute('data-talking');
+
+    await userEvent.click(screen.getByRole('button', { name: /^Auditor/ }));
+    expect(within(screen.getByRole('complementary')).getByText('Overlay').closest('li')).toHaveTextContent('par');
   });
 
   it('lists the loose agents under sem-segmento, and says when a segment no longer exists', async () => {
     serve();
     const { unmount } = renderAt('/s/sem-segmento');
     expect(await screen.findByRole('heading', { name: 'Sem segmento' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Abrir Lyra' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Lyra, online/ })).toBeInTheDocument();
     unmount();
 
     renderAt('/s/apagado');
@@ -209,6 +246,7 @@ describe('SegmentView', () => {
     const calls = serve();
     renderAt('/s/pogo');
     await userEvent.click(await screen.findByRole('button', { name: /Editar/ }));
+    expect(screen.getByRole('button', { name: /Editar/ })).toHaveAttribute('aria-pressed', 'true');
 
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     await userEvent.click(screen.getByRole('button', { name: /Apagar segmento/ }));
@@ -217,7 +255,7 @@ describe('SegmentView', () => {
 
     confirm.mockReturnValue(true);
     await userEvent.click(screen.getByRole('button', { name: /Apagar segmento/ }));
-    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/segmentos$/));
     expect(calls.find((c) => c.method === 'DELETE')?.url).toBe('/api/segments/pogo');
   });
 });
@@ -234,6 +272,16 @@ describe('AgentView', () => {
     await userEvent.selectOptions(picker, 'aetherius');
     await waitFor(() => expect(screen.getByRole('link', { name: /Aetherius/ })).toHaveAttribute('href', '/s/aetherius'));
     expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ segment: 'aetherius' });
+  });
+
+  it('hangs the agent below another of its segment', async () => {
+    const calls = serve();
+    renderAt('/agents/willow');
+    const picker = await screen.findByRole('combobox', { name: 'Superior' });
+    await waitFor(() => expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Nenhum', 'Auditor', 'Overlay']));
+    await userEvent.selectOptions(picker, 'overlay');
+    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ parent: 'overlay' }));
+    expect(picker).toHaveValue('overlay');
   });
 
   it('snaps back and says why when the move is refused', async () => {

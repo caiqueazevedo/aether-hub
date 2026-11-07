@@ -70,6 +70,25 @@ export const SEGMENT_ICONS = [
 
 export type SegmentIcon = (typeof SEGMENT_ICONS)[number];
 
+/** An agent's icon in the segment graph: the segment set plus roles a team has. */
+export const AGENT_ICONS = [
+  ...SEGMENT_ICONS,
+  'terminal',
+  'wrench',
+  'search',
+  'server',
+  'cloud',
+  'layout-template',
+  'list-checks',
+  'file-text',
+  'eye',
+  'git-branch',
+  'radio',
+  'workflow',
+] as const;
+
+export type AgentIcon = (typeof AGENT_ICONS)[number];
+
 export interface Segment {
   id: string;
   slug: string;
@@ -89,6 +108,10 @@ export interface AgentSummary {
   project: string;
   /** null = "Sem segmento". */
   segmentId: string | null;
+  /** The agent this one answers to; the segment graph hangs it below that one. */
+  parentSlug: string | null;
+  /** null: the kind's icon (bot, or terminal for Claude Code). */
+  icon: AgentIcon | null;
   description: string;
   controllable: boolean;
   desiredState: DesiredState;
@@ -100,6 +123,17 @@ export interface AgentSummary {
   today: TodayStats;
   /** When this summary was computed; pushes can arrive out of order, so older ones are dropped. */
   asOf: number;
+}
+
+/**
+ * Messages one agent sent another (ingest events with `to`), per direction.
+ * Recent ones are what the segment graph shows as "comunicando".
+ */
+export interface AgentTalk {
+  from: string;
+  to: string;
+  lastAt: number;
+  count: number;
 }
 
 // --- Backlog ----------------------------------------------------------------
@@ -192,7 +226,106 @@ export type FleetMessage =
   | { kind: 'segments'; segments: Segment[] }
   | { kind: 'request'; request: BacklogRequest; message?: RequestMessage }
   | { kind: 'task'; task: BoardTask }
-  | { kind: 'services'; agentId: string; services: FleetService[] };
+  | { kind: 'services'; agentId: string; services: FleetService[] }
+  | { kind: 'talk'; talk: AgentTalk[] }
+  | { kind: 'portfolio'; portfolio: Portfolio }
+  | { kind: 'ops'; ops: OpsView };
+
+// --- Cockpit ----------------------------------------------------------------
+
+export const TIERS = ['foco', 'manutencao', 'gaveta', 'quarentena', 'arquivo'] as const;
+export type Tier = (typeof TIERS)[number];
+
+/** One app of the owner's backlog (G:\ai-workspace\backlog\apps), as the PC last synced it. */
+export interface PortfolioApp {
+  id: string;
+  name: string;
+  parent: string | null;
+  tier: Tier;
+  front: string | null;
+  status: string;
+  path: string;
+  docs: string | null;
+  resume: string | null;
+  openTasks: number;
+  doneTasks: number;
+  testsTotal: number;
+  testsTested: number;
+  nextTask: string | null;
+  /** YYYY-MM-DD of the newest commit in the app's path, when it is a git repo. */
+  lastCommit: string | null;
+  tierAt: string | null;
+}
+
+export interface Portfolio {
+  apps: PortfolioApp[];
+  reportedAt: number | null;
+}
+
+/** A node of the night panel's tree (G:\affection\tools\monitor), kept in its own vocabulary. */
+export interface OpsNode {
+  id: string;
+  parent: string | null;
+  kind: string;
+  name: string;
+  activity: string;
+  status: string;
+  progress: number | null;
+  started: number | null;
+  elapsed_s: number | null;
+  eta_s: number | null;
+  note: string;
+  queue: string[];
+  details: string[];
+}
+
+export interface OpsSection {
+  value: unknown;
+  error: string | null;
+  at: number | null;
+}
+
+export type OpsAlertKind = 'failed' | 'stuck' | 'gpu-idle' | 'stale';
+
+export interface OpsAlert {
+  kind: OpsAlertKind;
+  level: 'warn' | 'error';
+  nodeId: string | null;
+  message: string;
+  since: number;
+}
+
+export interface OpsEvent {
+  id: number;
+  source: string;
+  at: number;
+  level: 'info' | 'warn' | 'error';
+  kind: string;
+  nodeId: string | null;
+  message: string;
+}
+
+/** What the cockpit shows for one source: the last snapshot, what needs attention and what happened lately. */
+export interface OpsView {
+  source: string;
+  reportedAt: number | null;
+  takenAt: number | null;
+  tree: { root: string; nodes: OpsNode[] } | null;
+  sections: Record<string, OpsSection>;
+  alerts: OpsAlert[];
+  events: OpsEvent[];
+}
+
+export interface NightSummary {
+  source: string;
+  since: number;
+  finished: string[];
+  failed: string[];
+  alerts: string[];
+  events: number;
+  /** The root node's progress now, when the panel reports one. */
+  progress: number | null;
+}
 
 // --- Services (Plantão) -----------------------------------------------------
 

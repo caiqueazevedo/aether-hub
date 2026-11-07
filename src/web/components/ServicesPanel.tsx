@@ -97,7 +97,18 @@ function ServiceCard({ service, now, onChange }: { service: FleetService; now: n
  * The processes the Plantão keeps up on the PC. Control is pulled by the
  * supervisor, so a click shows as pending until its next report (≤ 5 s).
  */
-export function ServicesPanel({ services, onChange, now: fixedNow }: { services: FleetService[]; onChange(service: FleetService): void; now?: number }) {
+export function ServicesPanel({
+  services,
+  onChange,
+  now: fixedNow,
+  stacked = false,
+}: {
+  services: FleetService[];
+  onChange(service: FleetService): void;
+  now?: number;
+  /** One column whatever the screen: the panel is narrow (the graph's side panel). */
+  stacked?: boolean;
+}) {
   // A PC that went off sends nothing, so the clock, not a push, is what turns its cards stale.
   const [tick, setTick] = useState(Date.now);
   useEffect(() => {
@@ -112,7 +123,7 @@ export function ServicesPanel({ services, onChange, now: fixedNow }: { services:
         <p className="eyebrow">Serviços</p>
         <p className="meta mt-1">Ligados pelo Plantão no PC; religa o que cair.</p>
       </div>
-      <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3">
+      <ul className={`grid gap-3 ${stacked ? 'grid-cols-1' : 'grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))]'}`}>
         {services.map((s) => (
           <ServiceCard key={`${s.agentId}:${s.name}`} service={s} now={now} onChange={onChange} />
         ))}

@@ -25,6 +25,8 @@ export interface AgentRow {
   last_seen_at: number | null;
   token_hash: string;
   segment_id: string | null;
+  parent_slug: string | null;
+  icon: string | null;
   created_at: number;
   updated_at: number;
 }
