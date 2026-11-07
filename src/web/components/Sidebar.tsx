@@ -1,8 +1,9 @@
-import { FolderOpen, Gauge, Inbox, LayoutGrid, PanelLeftClose, PanelLeftOpen, SquareKanban, type LucideIcon } from 'lucide-react';
+import { FolderOpen, Gauge, Inbox, LayoutGrid, PanelLeftClose, PanelLeftOpen, SquareKanban } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { AgentSummary, Segment } from '../../shared/types';
 import { groupBySegment } from '../lib/segments';
+import type { IconComponent } from './glyphs';
 import { ICONS } from './SegmentIcon';
 
 const STORAGE_KEY = 'ah-sidebar-collapsed';
@@ -23,7 +24,7 @@ interface ItemProps {
   label: string;
   current: boolean;
   collapsed: boolean;
-  icon: LucideIcon;
+  icon: IconComponent;
   hex?: boolean;
   count?: number;
   working?: number;

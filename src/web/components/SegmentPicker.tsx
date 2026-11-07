@@ -34,12 +34,7 @@ export function SegmentPicker({ agent, segments, onChange }: { agent: AgentSumma
     <div className="flex flex-col gap-1">
       <label className="inline-flex items-center gap-2 text-sm text-white/60">
         Segmento
-        <select
-          value={current}
-          onChange={(e) => void move(e.target.value)}
-          disabled={busy}
-          className="rounded-[9px] border border-white/10 bg-black px-2 py-1 text-sm text-white/90 outline-none focus:border-acc-40 disabled:opacity-50"
-        >
+        <select value={current} onChange={(e) => void move(e.target.value)} disabled={busy} className="ah-select">
           {segments.map((s) => (
             <option key={s.id} value={s.slug}>
               {s.name}

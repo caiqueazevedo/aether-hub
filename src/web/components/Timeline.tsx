@@ -50,7 +50,7 @@ function RunCard({ run, now }: { run: Run; now: number }) {
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-4 px-4 py-3 text-left">
           <span className="meta shrink-0 text-white/80">{formatShortTime(run.startedAt)}</span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate font-semibold">{run.title || run.externalId}</span>
+            <span className="block truncate text-base font-semibold">{run.title || run.externalId}</span>
             {run.summary && <span className="block truncate text-sm text-white/60">{run.summary}</span>}
           </span>
           <span className="hidden shrink-0 flex-col items-end sm:flex">
@@ -64,7 +64,7 @@ function RunCard({ run, now }: { run: Run; now: number }) {
           <ChevronDown className={`size-4 shrink-0 text-white/40 transition-transform ${open ? 'rotate-180' : ''}`} strokeWidth={2} aria-hidden />
         </button>
         {open && (
-          <div className="border-t border-white/10 px-2 py-2">
+          <div className="border-t border-white/10 p-2">
             {error && <p className="px-3 py-2 text-sm text-err">{error}</p>}
             {!events && !error && <p className="meta px-3 py-2">carregando…</p>}
             {events && (
@@ -76,7 +76,7 @@ function RunCard({ run, now }: { run: Run; now: number }) {
                   {shown.length === 0 && <li className="meta px-3 py-2">Nenhum marco neste run.</li>}
                 </ul>
                 {events.length > shown.length || showAll ? (
-                  <button type="button" className="meta mx-3 my-1 text-acc hover:underline" onClick={() => setShowAll((s) => !s)}>
+                  <button type="button" className="ah-link mx-3 my-1" onClick={() => setShowAll((s) => !s)}>
                     {showAll ? 'mostrar só os marcos' : `ver todos os ${events.length} eventos`}
                   </button>
                 ) : null}

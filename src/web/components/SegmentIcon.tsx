@@ -1,24 +1,10 @@
-import {
-  Bot,
-  Brain,
-  Briefcase,
-  Code,
-  Database,
-  FlaskConical,
-  Folder,
-  FolderOpen,
-  Gamepad2,
-  Globe,
-  Rocket,
-  Shield,
-  Sparkles,
-  type LucideIcon,
-} from 'lucide-react';
+import { Bot, Briefcase, Code, Database, Folder, FolderOpen, Gamepad2, Globe, Shield } from 'lucide-react';
 import type { SegmentIcon as IconName } from '../../shared/types';
+import { Brain, FlaskConical, Rocket, Sparkles, type IconComponent } from './glyphs';
 
 // Explicit imports keep the bundle to these icons; a new one is a line here
 // and a name in SEGMENT_ICONS (validated by the server).
-export const ICONS: Record<IconName, LucideIcon> = {
+export const ICONS: Record<IconName, IconComponent> = {
   folder: Folder,
   'gamepad-2': Gamepad2,
   bot: Bot,
@@ -45,7 +31,7 @@ export function HexIcon({
   active = false,
   tone = 'accent',
 }: {
-  icon: LucideIcon;
+  icon: IconComponent;
   size?: keyof typeof HEX_SIZE;
   active?: boolean;
   tone?: 'accent' | 'signal';

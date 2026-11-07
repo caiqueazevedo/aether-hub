@@ -12,14 +12,14 @@ import {
   Terminal,
   Workflow,
   Wrench,
-  type LucideIcon,
 } from 'lucide-react';
 import { useState } from 'react';
 import { AGENT_ICONS, type AgentIcon, type AgentSummary } from '../../shared/types';
 import { api } from '../lib/api';
+import type { IconComponent } from './glyphs';
 import { ICONS } from './SegmentIcon';
 
-export const AGENT_ICON_COMPONENTS: Record<AgentIcon, LucideIcon> = {
+export const AGENT_ICON_COMPONENTS: Record<AgentIcon, IconComponent> = {
   ...ICONS,
   terminal: Terminal,
   wrench: Wrench,
@@ -63,7 +63,7 @@ const LABELS: Record<AgentIcon, string> = {
 };
 
 /** The agent's chosen icon, or its kind's. */
-export function iconOf(agent: Pick<AgentSummary, 'icon' | 'kind'>): LucideIcon {
+export function iconOf(agent: Pick<AgentSummary, 'icon' | 'kind'>): IconComponent {
   if (agent.icon) return AGENT_ICON_COMPONENTS[agent.icon];
   return agent.kind === 'claude-code' ? Terminal : Bot;
 }

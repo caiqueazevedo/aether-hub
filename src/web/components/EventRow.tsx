@@ -1,9 +1,10 @@
-import { AlertTriangle, Bot, ChevronRight, Flag, MessageSquare, ScrollText, ToggleRight, Wrench, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Bot, ChevronRight, ScrollText } from 'lucide-react';
 import { useState } from 'react';
 import type { AgentEvent, EventType } from '../../shared/types';
 import { formatTime, formatTokens } from '../lib/format';
+import { Flag, MessageSquare, ToggleRight, Wrench, type IconComponent } from './glyphs';
 
-const ICON: Record<EventType, LucideIcon> = {
+const ICON: Record<EventType, IconComponent> = {
   stage: Flag,
   tool_call: Wrench,
   tool_result: Wrench,
@@ -41,7 +42,7 @@ export function EventRow({ event, highlight = false }: { event: AgentEvent; high
   const usage = usageHint(event);
 
   return (
-    <li className={`rounded-[9px] px-3 py-2 ${highlight ? 'bg-acc-faint' : 'hover:bg-white/[0.03]'}`}>
+    <li className={`ah-row ${highlight ? 'ah-row--highlight' : ''}`}>
       <button
         type="button"
         className="flex w-full items-start gap-3 text-left disabled:cursor-default"
@@ -49,10 +50,10 @@ export function EventRow({ event, highlight = false }: { event: AgentEvent; high
         disabled={!hasPayload}
         aria-expanded={hasPayload ? open : undefined}
       >
-        <span className="meta w-[4.5rem] shrink-0 pt-0.5">{formatTime(event.ts)}</span>
+        <span className="meta w-18 shrink-0 pt-0.5">{formatTime(event.ts)}</span>
         <Icon className={`mt-0.5 size-4 shrink-0 ${isError ? 'text-err' : event.type === 'stage' ? 'text-acc' : 'text-white/40'}`} strokeWidth={2} aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className={`break-words text-sm ${isError ? 'text-err' : event.level === 'warn' ? 'text-white' : 'text-white/80'}`}>{event.message}</span>
+          <span className={`wrap-anywhere text-sm ${isError ? 'text-err' : event.level === 'warn' ? 'text-white' : 'text-white/80'}`}>{event.message}</span>
           <span className="meta ml-2 text-white/30">{TYPE_LABEL[event.type]}</span>
           {usage && <span className="meta ml-2 text-white/40">{usage}</span>}
         </span>
@@ -61,7 +62,7 @@ export function EventRow({ event, highlight = false }: { event: AgentEvent; high
         )}
       </button>
       {open && hasPayload && (
-        <pre className="meta mt-2 ml-[5.25rem] max-h-80 overflow-auto rounded-[9px] border border-white/10 bg-black/40 p-3 whitespace-pre-wrap break-words text-white/70">
+        <pre className="meta mt-2 ml-21 max-h-80 overflow-auto rounded-glass-sm border border-white/10 bg-black/40 p-3 whitespace-pre-wrap wrap-anywhere text-white/70">
           {JSON.stringify(event.payload, null, 2)}
         </pre>
       )}

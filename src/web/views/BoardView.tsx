@@ -1,3 +1,4 @@
+import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { BoardTask } from '../../shared/types';
@@ -30,22 +31,22 @@ function TaskCard({ task, onChange }: { task: BoardTask; onChange(task: BoardTas
         {task.complexity !== null && <span>complexidade {task.complexity}</span>}
         <span>p{task.priority}</span>
       </p>
-      <p className="break-words text-sm text-white">{task.title}</p>
+      <p className="wrap-anywhere text-sm text-white">{task.title}</p>
       {(task.areas.length > 0 || task.design.length > 0) && (
         <p className="meta flex flex-wrap items-center gap-2">
           {task.areas.length > 0 && <span>{task.areas.map((a) => AREA_LABEL[a] ?? a).join(' + ')}</span>}
           {task.design.length > 0 && (
-            <span className="rounded-full border border-acc-40 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-acc" title={task.design.join('\n')}>
+            <span className="rounded-full border border-acc-40 px-2 py-0.5 text-2xs font-semibold tracking-eyebrow text-acc-strong uppercase" title={task.design.join('\n')}>
               design
             </span>
           )}
         </p>
       )}
-      {task.status === 'blocked' && task.blockedReason && <p className="break-words text-sm text-err">{task.blockedReason}</p>}
+      {task.status === 'blocked' && task.blockedReason && <p className="wrap-anywhere text-sm text-err">{task.blockedReason}</p>}
       <p className="meta flex flex-wrap gap-x-3">
         {task.costUsd > 0 && <span>{formatCost(task.costUsd)}</span>}
         {task.pr ? (
-          <a href={task.pr} target="_blank" rel="noreferrer" className="underline hover:text-white">
+          <a href={task.pr} target="_blank" rel="noreferrer" className="text-acc hover:underline">
             PR
           </a>
         ) : (
@@ -58,12 +59,7 @@ function TaskCard({ task, onChange }: { task: BoardTask; onChange(task: BoardTas
         )}
       </p>
       {task.status === 'blocked' && (
-        <button
-          type="button"
-          onClick={() => void unblock()}
-          disabled={busy}
-          className="self-start rounded-[9px] border border-white/10 px-3 py-1.5 text-sm text-white/80 hover:border-white/25 disabled:opacity-40"
-        >
+        <button type="button" onClick={() => void unblock()} disabled={busy} className="ah-btn ah-btn--control self-start">
           Voltar para o backlog
         </button>
       )}
@@ -92,13 +88,13 @@ export function BoardView() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="eyebrow">Equipe</p>
-          <h1 className="text-3xl font-bold tracking-[-0.015em]">Quadro</h1>
+          <h1 className="text-3xl font-bold tracking-heading">Quadro</h1>
           <p className="meta mt-1">
             {tasks.data.length} {tasks.data.length === 1 ? 'tarefa' : 'tarefas'}
           </p>
         </div>
-        <Link to="/backlog" className="glass px-3 py-2 text-sm text-white/80 hover:border-white/25 hover:text-white">
-          Novo pedido
+        <Link to="/backlog" className="ah-btn ah-btn--glass">
+          <Plus className="size-4" strokeWidth={2} aria-hidden /> Novo pedido
         </Link>
       </div>
 
