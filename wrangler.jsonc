@@ -19,7 +19,7 @@
 			"binding": "DB",
 			"database_name": "agent-hub",
 			"database_id": "e54ba28a-bb1c-44e6-809c-9b30d47aeeeb",
-			"migrations_dir": "../../migrations"
+			"migrations_dir": "migrations"
 		}
 	],
 	"durable_objects": {
