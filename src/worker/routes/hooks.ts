@@ -1,10 +1,10 @@
 import { Hono } from 'hono';
 import { requireCollector } from '../auth';
-import { claimTask, ensureSubagent, HookPayload, mapHook, rememberTask } from '../claude-code';
+import { claimTask, ensureSession, ensureSubagent, HookPayload, mapHook, rememberTask } from '../claude-code';
 import { summarize } from '../db';
 import type { HubEnv } from '../env';
 import { pushToFleet } from '../fleet-room';
-import { ingest } from '../ingest';
+import { bumpTalk, ingest } from '../ingest';
 
 export const hookRoutes = new Hono<HubEnv>();
 
@@ -24,23 +24,33 @@ hookRoutes.post('/claude-code', async (c) => {
   if (action.kind === 'ignore') return c.body(null, 204);
 
   const collector = c.get('collector');
+  const now = Date.now();
+  // Every hook is a sign of life from the project's main session.
+  const session = await ensureSession(c.env.DB, collector, now);
   if (action.kind === 'pending') {
     await rememberTask(c.env.DB, action.sessionId, action.agentType, action.description);
+    pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'agent', agent: await summarize(c.env.DB, session) }]);
     return c.body(null, 204);
   }
 
-  const agent = await ensureSubagent(c.env.DB, action.agentType, collector.project, collector.slug, collector.segment_id ?? null);
+  const agent = await ensureSubagent(c.env.DB, action.agentType, collector.project, collector.slug, collector.segment_id ?? null, session.slug);
   const input = action.input;
+  // The subagent works for the main session: what it does and says goes back to it.
+  input.events = input.events.map((e) => (e.type === 'state' ? e : { ...e, to: session.slug }));
+  // Its start is the main session handing it the work.
+  const handoff = action.claimTitle ? await bumpTalk(c.env.DB, session.slug, agent.slug, now) : [];
   if (action.claimTitle) {
     input.run.title = (await claimTask(c.env.DB, action.sessionId, action.agentType)) ?? action.agentType;
   }
 
-  const now = Date.now();
   const result = await ingest(c.env.DB, agent, input, now);
   const seen = { ...agent, last_seen_at: now };
+  const talk = [...handoff, ...result.talk];
   pushToFleet(c.executionCtx, c.env, async () => [
     { kind: 'events', agentSlug: agent.slug, run: result.run, events: result.events },
     { kind: 'agent', agent: await summarize(c.env.DB, seen) },
+    { kind: 'agent', agent: await summarize(c.env.DB, session) },
+    ...(talk.length ? [{ kind: 'talk' as const, talk }] : []),
   ]);
   return c.body(null, 204);
 });

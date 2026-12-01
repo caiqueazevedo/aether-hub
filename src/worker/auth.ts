@@ -28,14 +28,18 @@ function b64urlDecode(part: string): Uint8Array {
   return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 }
 
-/** Verifies an Access JWT and returns its email, or null when it is not valid for this app. */
+/**
+ * Verifies an Access JWT and returns who it is for, or null when it is not valid
+ * for this app: a person's email, or `service:<name>` for a service token (the
+ * team's), whose JWT carries `common_name` instead of `email`.
+ */
 export async function verifyAccessJwt(token: string, domain: string, aud: string, now = Date.now()): Promise<string | null> {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [h, p, s] = parts;
 
   let header: { alg?: string; kid?: string };
-  let claims: { aud?: string | string[]; exp?: number; nbf?: number; iss?: string; email?: string };
+  let claims: { aud?: string | string[]; exp?: number; nbf?: number; iss?: string; email?: string; common_name?: string };
   try {
     header = JSON.parse(new TextDecoder().decode(b64urlDecode(h)));
     claims = JSON.parse(new TextDecoder().decode(b64urlDecode(p)));
@@ -59,7 +63,7 @@ export async function verifyAccessJwt(token: string, domain: string, aud: string
   // A minute of skew between Access and this isolate is tolerated.
   if (typeof claims.nbf === 'number' && claims.nbf * 1000 > now + 60_000) return null;
   if (claims.iss !== `https://${domain}`) return null;
-  return claims.email ?? null;
+  return claims.email ?? (claims.common_name ? `service:${claims.common_name}` : null);
 }
 
 /**

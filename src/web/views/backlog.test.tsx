@@ -144,8 +144,10 @@ describe('backlog helpers', () => {
     ]);
     expect(cols.map((c) => [c.key, c.tasks.map((t) => t.id)])).toEqual([
       ['backlog', ['T-002', 'T-003', 'T-001']],
-      ['in_progress', []],
-      ['blocked', []],
+      ['todo', []],
+      ['developing', []],
+      ['testing', []],
+      ['deploy', []],
       ['done', ['T-005', 'T-004']],
     ]);
   });
@@ -301,7 +303,7 @@ describe('BoardView', () => {
     const calls = serve({
       tasks: [
         task({ id: 'T-001', title: 'Na fila' }),
-        task({ id: 'T-002', title: 'Rodando', status: 'in_progress' }),
+        task({ id: 'T-002', title: 'Rodando', status: 'developing' }),
         task({ id: 'T-003', title: 'Parada', status: 'blocked', blockedReason: 'Front-end desligado' }),
         task({ id: 'T-004', title: 'Entregue', status: 'done', costUsd: 0.31, pr: 'https://github.com/x/y/pull/1' }),
       ],
@@ -309,8 +311,8 @@ describe('BoardView', () => {
     renderAt('/board');
     const blocked = await screen.findByRole('region', { name: 'Bloqueadas' });
     expect(within(await screen.findByRole('region', { name: 'Backlog' })).getByText('Na fila')).toBeInTheDocument();
-    expect(within(screen.getByRole('region', { name: 'Em andamento' })).getByText('Rodando')).toBeInTheDocument();
-    expect(within(screen.getByRole('region', { name: 'Concluídas' })).getByRole('link', { name: 'PR' })).toHaveAttribute('href', 'https://github.com/x/y/pull/1');
+    expect(within(screen.getByRole('region', { name: 'Em desenvolvimento' })).getByText('Rodando')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Finalizados' })).getByRole('link', { name: 'PR' })).toHaveAttribute('href', 'https://github.com/x/y/pull/1');
     expect(within(blocked).getByText('Front-end desligado')).toBeInTheDocument();
 
     await userEvent.click(within(blocked).getByRole('button', { name: 'Voltar para o backlog' }));
@@ -331,7 +333,7 @@ describe('BoardView', () => {
     serve({ tasks: [task({ id: 'T-001', title: 'Na fila' })] });
     renderAt('/board');
     await within(await screen.findByRole('region', { name: 'Backlog' })).findByText('Na fila');
-    FakeSocket.last!.push({ kind: 'task', task: task({ id: 'T-001', title: 'Na fila', status: 'in_progress', updatedAt: 2 }) });
-    expect(within(screen.getByRole('region', { name: 'Em andamento' })).getByText('Na fila')).toBeInTheDocument();
+    FakeSocket.last!.push({ kind: 'task', task: task({ id: 'T-001', title: 'Na fila', status: 'developing', updatedAt: 2 }) });
+    expect(within(screen.getByRole('region', { name: 'Em desenvolvimento' })).getByText('Na fila')).toBeInTheDocument();
   });
 });

@@ -1,8 +1,11 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { AGENT_ICONS } from '../../shared/types';
+import { listTalk } from '../ingest';
 import { generateAgentToken, requireAccess, sha256Hex } from '../auth';
 import { agentBySlug, summarize, summarizeAll, toEvent, toRun } from '../db';
 import type { AgentRow, EventRow, HubEnv, RunRow } from '../env';
+import { parentError, ParentRef } from '../hierarchy';
 import { resolveSegment, SegmentRef } from '../segments';
 import { fleetRoom, pushToFleet, ROOM_TAG_HEADER } from '../fleet-room';
 import { dayRange, localDate, monthRange } from '../time';
@@ -23,6 +26,11 @@ apiRoutes.get('/agents', async (c) => {
   return c.json({ agents: await summarizeAll(c.env.DB) });
 });
 
+/** Who has talked to whom, ever; the graph decides what is recent from `lastAt`. */
+apiRoutes.get('/links', async (c) => {
+  return c.json({ talk: await listTalk(c.env.DB) });
+});
+
 const NewAgent = z.object({
   slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,48}$/),
   name: z.string().min(1).max(80),
@@ -31,6 +39,9 @@ const NewAgent = z.object({
   description: z.string().max(500).default(''),
   heartbeatTtlS: z.number().int().positive().nullable().default(null),
   segment: SegmentRef,
+  /** Slug of the agent this one answers to (an orchestrator over its subagents). */
+  parent: ParentRef,
+  icon: z.enum(AGENT_ICONS).nullable().optional(),
   /**
    * Whether start/pause/off apply. Defaults to runtime-only; a runtime agent
    * that is driven by another (a team's subagent) registers with `false`.
@@ -45,12 +56,14 @@ apiRoutes.post('/agents', async (c) => {
   const a = parsed.data;
   const segment = await resolveSegment(c.env.DB, a.segment);
   if (!segment.ok) return c.json({ error: segment.error }, 400);
+  const parent = await parentError(c.env.DB, a.slug, a.parent);
+  if (parent) return c.json({ error: parent }, 400);
 
   const token = generateAgentToken();
   const now = Date.now();
   const row = await c.env.DB.prepare(
-    `INSERT INTO agents (id, slug, name, kind, project, description, controllable, heartbeat_ttl_s, token_hash, segment_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO agents (id, slug, name, kind, project, description, controllable, heartbeat_ttl_s, token_hash, segment_id, parent_slug, icon, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (slug) DO NOTHING
      RETURNING *`,
   )
@@ -66,6 +79,8 @@ apiRoutes.post('/agents', async (c) => {
       a.heartbeatTtlS,
       await sha256Hex(token),
       segment.id ?? null,
+      a.parent ?? null,
+      a.icon ?? null,
       now,
       now,
     )
@@ -120,13 +135,17 @@ const AgentPatch = z
   .object({
     /** A slug moves the agent; `null` releases it to "Sem segmento"; absent leaves it where it is. */
     segment: z.string().min(1).nullable().optional(),
+    /** A slug hangs the agent below that one; `null` makes it a top of its segment. */
+    parent: ParentRef,
+    /** null goes back to the kind's icon. */
+    icon: z.enum(AGENT_ICONS).nullable().optional(),
     name: z.string().trim().min(1).max(80).optional(),
     description: z.string().trim().max(500).optional(),
   })
   .refine((p) => Object.keys(p).length > 0, { message: 'nada para alterar' });
 
 /**
- * Moves or renames an agent. Renaming keeps the slug, token and history — how
+ * Moves, re-parents or renames an agent. Renaming keeps the slug, token and history — how
  * the team's orchestrator became "Tech-lead" without losing its runs.
  */
 apiRoutes.patch('/agents/:slug', async (c) => {
@@ -137,17 +156,21 @@ apiRoutes.patch('/agents/:slug', async (c) => {
   const p = parsed.data;
   const segment = await resolveSegment(c.env.DB, p.segment);
   if (!segment.ok) return c.json({ error: segment.error }, 400);
+  const parent = await parentError(c.env.DB, agent.slug, p.parent);
+  if (parent) return c.json({ error: parent }, 400);
 
   const now = Date.now();
   const row = await c.env.DB.prepare(
     `UPDATE agents SET
        segment_id = CASE WHEN ? THEN ? ELSE segment_id END,
+       parent_slug = CASE WHEN ? THEN ? ELSE parent_slug END,
+       icon = CASE WHEN ? THEN ? ELSE icon END,
        name = COALESCE(?, name),
        description = COALESCE(?, description),
        updated_at = ?
      WHERE id = ? RETURNING *`,
   )
-    .bind(segment.id !== undefined ? 1 : 0, segment.id ?? null, p.name ?? null, p.description ?? null, now, agent.id)
+    .bind(segment.id !== undefined ? 1 : 0, segment.id ?? null, p.parent !== undefined ? 1 : 0, p.parent ?? null, p.icon !== undefined ? 1 : 0, p.icon ?? null, p.name ?? null, p.description ?? null, now, agent.id)
     .first<AgentRow>();
   const summary = await summarize(c.env.DB, row!);
   pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'agent', agent: summary }]);
@@ -158,6 +181,20 @@ apiRoutes.get('/agents/:slug', async (c) => {
   const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
   if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
   return c.json({ agent: await summarize(c.env.DB, agent) });
+});
+
+/**
+ * Issues a fresh token for an existing agent; the old one stops working at
+ * once. How a team whose saved tokens fell out of step with this database
+ * (another hub instance issued them) gets back in without losing the
+ * agent's history. Shown once, like at registration.
+ */
+apiRoutes.post('/agents/:slug/token', async (c) => {
+  const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
+  if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
+  const token = generateAgentToken();
+  await c.env.DB.prepare('UPDATE agents SET token_hash = ?, updated_at = ? WHERE id = ?').bind(await sha256Hex(token), Date.now(), agent.id).run();
+  return c.json({ token });
 });
 
 const StateBody = z.object({ state: z.enum(['online', 'paused', 'off']) });

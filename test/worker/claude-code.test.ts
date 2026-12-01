@@ -99,6 +99,40 @@ describe('POST /hooks/claude-code', () => {
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM cc_pending_tasks WHERE session_id = ?').bind(session).first()).toEqual({ n: 0 });
   });
 
+  it('puts the project main session above its subagents and records who talked to whom', async () => {
+    const { send, project } = await seedCollector('hierarquia');
+    const main = agentSlug('claude-code', project);
+    // A subagent from before the main session existed is adopted when it appears.
+    await env.DB.prepare(
+      `INSERT INTO agents (id, slug, name, kind, project, controllable, token_hash, created_at, updated_at) VALUES (?, ?, 'old', 'claude-code', ?, 0, 'x', 0, 0)`,
+    )
+      .bind(crypto.randomUUID(), `old-${project}`, project)
+      .run();
+
+    const sub = { ...common('s1'), agent_id: 'a1', agent_type: 'Explore' };
+    await send({ ...sub, hook_event_name: 'SubagentStart' });
+    await send({ ...sub, hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: { file_path: 'x.ts' } });
+    await send({ ...sub, hook_event_name: 'SubagentStop', last_assistant_message: 'Pronto' });
+
+    const session = await env.DB.prepare('SELECT * FROM agents WHERE slug = ?').bind(main).first<Record<string, unknown>>();
+    expect(session).toMatchObject({ kind: 'claude-code', icon: 'terminal', name: `Claude Code · ${project}`, heartbeat_ttl_s: 900 });
+    const parents = await env.DB.prepare('SELECT slug, parent_slug FROM agents WHERE project = ? AND slug <> ? ORDER BY slug')
+      .bind(project, main)
+      .all();
+    expect(parents.results).toEqual([
+      { slug: agentSlug('Explore', project), parent_slug: main },
+      { slug: `old-${project}`, parent_slug: main },
+    ]);
+
+    const talk = await env.DB.prepare('SELECT from_slug, to_slug, count FROM agent_talk WHERE from_slug = ? OR to_slug = ? ORDER BY from_slug')
+      .bind(main, main)
+      .all();
+    expect(talk.results).toEqual([
+      { from_slug: agentSlug('Explore', project), to_slug: main, count: 2 },
+      { from_slug: main, to_slug: agentSlug('Explore', project), count: 1 },
+    ].sort((a, b) => a.from_slug.localeCompare(b.from_slug)));
+  });
+
   it('pairs parallel launches of the same type with their tasks in order', async () => {
     const { send, project } = await seedCollector('paralelo');
     const session = `sess-${crypto.randomUUID()}`;

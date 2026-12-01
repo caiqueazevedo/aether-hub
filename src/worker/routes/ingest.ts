@@ -35,6 +35,7 @@ ingestRoutes.post('/events', async (c) => {
   pushToFleet(c.executionCtx, c.env, async () => [
     { kind: 'events', agentSlug: agent.slug, run: result.run, events: result.events },
     { kind: 'agent', agent: await summarize(c.env.DB, seen) },
+    ...(result.talk.length ? [{ kind: 'talk' as const, talk: result.talk }] : []),
   ]);
 
   return c.json({ runId: result.run.id, control: controlFor(agent.desired_state, result.run.cancelRequested) }, 202);
