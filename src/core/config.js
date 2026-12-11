@@ -1,0 +1,89 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
+export const DEFAULT_CATEGORY_WEIGHTS = {
+  seo: 12,
+  security: 12,
+  performance: 12,
+  accessibility: 10,
+  technical: 10,
+  privacy: 8,
+  mobile: 8,
+  images: 7,
+  code: 7,
+  usability: 7,
+  text: 7
+};
+
+export const DEFAULT_CONFIG = {
+  url: 'http://localhost:3000',
+  start: null,
+  crawl: {
+    maxPages: 20,
+    include: [],
+    exclude: [],
+    keepQuery: false,
+    useSitemap: true
+  },
+  browser: {
+    enabled: true,
+    executablePath: null,
+    headless: true
+  },
+  lighthouse: {
+    enabled: true,
+    pages: 3,
+    formFactor: 'mobile'
+  },
+  links: {
+    checkExternal: true,
+    maxExternal: 100,
+    timeoutMs: 8000,
+    concurrency: 8
+  },
+  ai: {
+    enabled: 'auto',
+    model: 'claude-opus-5-5',
+    maxPages: 5
+  },
+  project: {
+    dir: null,
+    npmAudit: true
+  },
+  categories: null,
+  weights: DEFAULT_CATEGORY_WEIGHTS,
+  output: {
+    dir: 'reports',
+    formats: ['html', 'json']
+  }
+};
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function mergeDeep(base, override) {
+  if (!isObject(override)) return override === undefined ? base : override;
+  const result = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    result[key] = isObject(value) && isObject(base?.[key]) ? mergeDeep(base[key], value) : value;
+  }
+  return result;
+}
+
+export async function loadConfig(configPath, overrides = {}) {
+  let fileConfig = {};
+  let baseDir = process.cwd();
+  if (configPath) {
+    const absolute = path.resolve(configPath);
+    fileConfig = JSON.parse(await readFile(absolute, 'utf8'));
+    baseDir = path.dirname(absolute);
+  }
+  const config = mergeDeep(mergeDeep(DEFAULT_CONFIG, fileConfig), overrides);
+  if (config.start?.cwd) config.start.cwd = path.resolve(baseDir, config.start.cwd);
+  if (config.project?.dir) config.project.dir = path.resolve(baseDir, config.project.dir);
+  else if (config.start?.cwd) config.project.dir = config.start.cwd;
+  config.output.dir = path.resolve(configPath ? baseDir : process.cwd(), config.output.dir);
+  config.url = new URL(config.url).href;
+  return config;
+}

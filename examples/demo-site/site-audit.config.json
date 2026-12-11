@@ -1,0 +1,7 @@
+{
+  "url": "http://localhost:4310",
+  "start": { "command": "node server.js", "cwd": "." },
+  "crawl": { "maxPages": 10 },
+  "links": { "checkExternal": false },
+  "output": { "dir": "../../reports" }
+}
