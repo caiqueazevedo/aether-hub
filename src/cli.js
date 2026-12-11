@@ -20,6 +20,7 @@ program
   .option('-p, --max-pages <n>', 'máximo de páginas a navegar', (value) => Number.parseInt(value, 10))
   .option('--only <ids>', `categorias separadas por vírgula (${AUDITS.map((audit) => audit.id).join(', ')})`)
   .option('-o, --out <dir>', 'pasta dos relatórios')
+  .option('--chrome-path <file>', 'executável do Chrome/Chromium a usar (padrão: CHROME_PATH, o Chromium do Playwright e depois o Chrome instalado)')
   .option('--no-browser', 'não usar navegador (modo estático)')
   .option('--no-lighthouse', 'não rodar o Lighthouse')
   .option('--no-ai', 'não usar IA em Texto e Usabilidade')
@@ -35,7 +36,8 @@ program
     if (options.maxPages) overrides.crawl = { maxPages: options.maxPages };
     if (options.only) overrides.categories = options.only.split(',').map((id) => id.trim()).filter(Boolean);
     if (options.out) overrides.output = { dir: path.resolve(options.out) };
-    if (options.browser === false) overrides.browser = { enabled: false };
+    if (options.chromePath) overrides.browser = { executablePath: path.resolve(options.chromePath) };
+    if (options.browser === false) overrides.browser = { ...overrides.browser, enabled: false };
     if (options.lighthouse === false) overrides.lighthouse = { enabled: false };
     if (options.ai === false) overrides.ai = { enabled: false };
     if (options.externalLinks === false) overrides.links = { checkExternal: false };

@@ -6,9 +6,9 @@ export async function createVisitor(config, outputDir, log) {
   if (config.browser.enabled) {
     try {
       const { createBrowserVisitor } = await import('./browser.js');
-      return await createBrowserVisitor(config, outputDir);
+      return await createBrowserVisitor(config, outputDir, log);
     } catch (error) {
-      log(`Navegador indisponível (${error.message.split('\n')[0]}). Seguindo em modo estático, sem JavaScript. Para o modo completo, rode: npx playwright install chromium`);
+      log(`Navegador indisponível (${error.message.split('\n')[0]}). Seguindo em modo estático, sem JavaScript. Para o modo completo, rode npx playwright install chromium ou indique o Chrome instalado com --chrome-path.`);
     }
   }
   return createStaticVisitor(config);

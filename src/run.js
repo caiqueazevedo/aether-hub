@@ -40,7 +40,7 @@ export async function runAudit(config, { log = console.log } = {}) {
       log('Rodando Lighthouse…');
       try {
         const { runLighthouse } = await import('./tools/lighthouse.js');
-        lighthouse = await runLighthouse(pages.slice(0, config.lighthouse.pages).map((page) => page.finalUrl), config, visitor.executablePath, log);
+        lighthouse = await runLighthouse(pages.slice(0, config.lighthouse.pages).map((page) => page.finalUrl), config, [visitor.executablePath, ...(visitor.fallbackExecutablePaths ?? [])], log);
       } catch (error) {
         note(`Lighthouse não rodou: ${error.message.split('\n')[0]}`);
       }

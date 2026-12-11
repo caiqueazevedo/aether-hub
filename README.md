@@ -29,7 +29,24 @@ npm install
 npx playwright install chromium
 ```
 
-Sem o Chromium a ferramenta roda em modo estático: sem JavaScript, sem Lighthouse, sem axe e sem medidas de layout. As verificações que dependem disso aparecem como "não avaliado" e não contam na nota.
+### Qual navegador é usado
+
+A ferramenta tenta, nesta ordem, e usa o primeiro que abrir:
+
+1. o caminho passado em `--chrome-path` ou em `browser.executablePath` (ou `browser.chromePath`) na configuração; se ele for informado, só ele é tentado;
+2. a variável de ambiente `CHROME_PATH`;
+3. o Chromium baixado pelo Playwright;
+4. o Chrome, Chromium ou Edge instalado no sistema, nos caminhos padrão do Windows, macOS e Linux.
+
+O Lighthouse usa o mesmo navegador e, se ele não abrir, tenta os outros da lista. No Windows, se o Chromium do Playwright falhar (por exemplo com erro de configuração lado a lado, "SxS"), a ferramenta passa sozinha para o Chrome instalado. Para fixar um navegador:
+
+```powershell
+npx auditor http://localhost:3000 --chrome-path "C:\Program Files\Google\Chrome\Application\chrome.exe"
+```
+
+Configurações só da sua máquina podem ficar em arquivos `*.local.json`, que o git ignora.
+
+Sem nenhum navegador a ferramenta roda em modo estático: sem JavaScript, sem Lighthouse, sem axe e sem medidas de layout. As verificações que dependem disso aparecem como "não avaliado" e não contam na nota.
 
 Para Texto e Usabilidade com IA, faça login com `ant auth login` ou defina `ANTHROPIC_API_KEY`. Sem credenciais, essas categorias usam só as heurísticas.
 
@@ -57,6 +74,7 @@ npm run demo
 {
   "url": "http://localhost:3000",
   "start": { "command": "npm run dev", "cwd": ".", "timeoutMs": 120000, "env": {} },
+  "browser": { "enabled": true, "executablePath": null, "headless": true },
   "crawl": { "maxPages": 20, "include": ["/precos"], "exclude": ["/admin"], "useSitemap": true },
   "lighthouse": { "enabled": true, "pages": 3, "formFactor": "mobile" },
   "links": { "checkExternal": true, "maxExternal": 100 },
