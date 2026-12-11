@@ -1,9 +1,9 @@
 const CATEGORIES = ['performance', 'accessibility', 'best-practices', 'seo'];
 
-export async function runLighthouse(urls, config, executablePath, log) {
+export async function runLighthouse(urls, config, executablePaths, log) {
   const [{ default: lighthouse }, chromeLauncher] = await Promise.all([import('lighthouse'), import('chrome-launcher')]);
   const desktopConfig = config.lighthouse.formFactor === 'desktop' ? (await import('lighthouse/core/config/desktop-config.js')).default : undefined;
-  const chrome = await chromeLauncher.launch({ chromePath: executablePath, chromeFlags: ['--headless=new', '--no-sandbox', '--disable-gpu'] });
+  const chrome = await launchChrome(chromeLauncher, [executablePaths].flat().filter(Boolean), log);
   const results = [];
   try {
     for (const url of urls) {
@@ -19,6 +19,21 @@ export async function runLighthouse(urls, config, executablePath, log) {
     await chrome.kill();
   }
   return results;
+}
+
+async function launchChrome(chromeLauncher, paths, log) {
+  const failures = [];
+  for (const chromePath of paths) {
+    try {
+      const chrome = await chromeLauncher.launch({ chromePath, chromeFlags: ['--headless=new', '--no-sandbox', '--disable-gpu'] });
+      if (failures.length) log(`  Lighthouse usando ${chromePath}.`);
+      return chrome;
+    } catch (error) {
+      failures.push(`${chromePath}: ${error.message.split('\n')[0]}`);
+      if (paths.length > 1) log(`  Lighthouse não abriu ${chromePath}; tentando o próximo navegador.`);
+    }
+  }
+  throw new Error(`nenhum Chrome abriu para o Lighthouse (${failures.join(' | ') || 'nenhum caminho encontrado'})`);
 }
 
 function simplify(url, lhr) {

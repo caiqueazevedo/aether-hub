@@ -81,6 +81,8 @@ export async function loadConfig(configPath, overrides = {}) {
   }
   const config = mergeDeep(mergeDeep(DEFAULT_CONFIG, fileConfig), overrides);
   if (config.start?.cwd) config.start.cwd = path.resolve(baseDir, config.start.cwd);
+  const chromePath = config.browser.executablePath || config.browser.chromePath;
+  config.browser.executablePath = chromePath ? path.resolve(baseDir, chromePath) : null;
   if (config.project?.dir) config.project.dir = path.resolve(baseDir, config.project.dir);
   else if (config.start?.cwd) config.project.dir = config.start.cwd;
   config.output.dir = path.resolve(configPath ? baseDir : process.cwd(), config.output.dir);

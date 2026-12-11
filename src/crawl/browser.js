@@ -2,12 +2,26 @@ import { chromium, devices } from 'playwright';
 import axe from 'axe-core';
 import { extractDom, extractMobile, extractRendered } from './extract.js';
 import { isThirdParty } from './urls.js';
+import { browserCandidates, describeCandidate } from './chrome.js';
 
-export async function createBrowserVisitor(config, outputDir) {
-  const browser = await chromium.launch({
-    headless: config.browser.headless,
-    executablePath: config.browser.executablePath || undefined
-  });
+export async function launchBrowser(config, log = () => {}) {
+  const candidates = browserCandidates(config);
+  const failures = [];
+  for (const candidate of candidates) {
+    try {
+      const browser = await chromium.launch({ headless: config.browser.headless, executablePath: candidate.executablePath ?? undefined });
+      if (failures.length) log(`Navegador aberto com ${describeCandidate(candidate)}.`);
+      return { browser, executablePath: candidate.executablePath ?? chromium.executablePath(), fallbacks: candidates.filter((item) => item !== candidate && item.executablePath).map((item) => item.executablePath) };
+    } catch (error) {
+      failures.push(`${describeCandidate(candidate)}: ${error.message.split('\n')[0]}`);
+      if (candidates.length > 1) log(`Não abriu ${describeCandidate(candidate)}; tentando o próximo navegador.`);
+    }
+  }
+  throw new Error(`nenhum navegador abriu (${failures.join(' | ')})`);
+}
+
+export async function createBrowserVisitor(config, outputDir, log) {
+  const { browser, executablePath, fallbacks } = await launchBrowser(config, log);
   const desktop = await browser.newContext({ viewport: { width: 1366, height: 900 }, bypassCSP: true, ignoreHTTPSErrors: true });
   const mobileDevice = devices['iPhone 13'] || { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
   const mobile = await browser.newContext({ ...mobileDevice, bypassCSP: true, ignoreHTTPSErrors: true });
@@ -15,7 +29,8 @@ export async function createBrowserVisitor(config, outputDir) {
 
   return {
     mode: 'browser',
-    executablePath: config.browser.executablePath || chromium.executablePath(),
+    executablePath,
+    fallbackExecutablePaths: fallbacks,
     async visit(url) {
       visited += 1;
       const snapshot = await visitDesktop(desktop, url, config, outputDir, visited);
