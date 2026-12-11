@@ -1,1 +1,85 @@
 # auditor
+
+Audita um site e dá uma nota de 0 a 100 para cada categoria, mais uma nota geral ponderada e uma lista de melhorias ordenada pelo que mais vale a pena fazer primeiro.
+
+Se o site não estiver no ar, a ferramenta roda o comando de start, espera ele responder, navega pelas páginas (links internos e sitemap), audita e desliga o servidor no final.
+
+## Categorias
+
+| Categoria | O que verifica | Ferramentas |
+|---|---|---|
+| SEO | título, description, H1, hierarquia, canonical, idioma, Open Graph, JSON-LD, noindex | próprio + Lighthouse |
+| Segurança | cabeçalhos (CSP, HSTS, framing, nosniff), cookies, conteúdo misto, formulários, arquivos expostos (.env, .git), source maps, CORS | próprio |
+| Velocidade | LCP, CLS, TBT, FCP, Speed Index, TTFB, peso, compressão, cache, scripts bloqueantes | Lighthouse + próprio |
+| Acessibilidade | regras WCAG | axe-core + Lighthouse |
+| Técnico | robots.txt, sitemap, status, links quebrados, redirects e cadeias, soft 404, charset, hreflang | próprio |
+| Privacidade/LGPD | rastreadores, aviso de consentimento, rastreio antes do aceite, política de privacidade, terceiros, cookies de terceiros | próprio |
+| Mobile | viewport, zoom, rolagem lateral, áreas de toque, fonte mínima | Playwright + Lighthouse |
+| Imagens | alt, quebradas, peso, formato, dimensões, lazy loading, width/height | próprio + Lighthouse |
+| Código | erros e avisos no console, requisições falhando, dependências vulneráveis | Playwright + npm audit + Lighthouse |
+| Usabilidade | navegação, CTA, texto de links, página 404, favicon, rodapé, formulários longos, revisão visual por IA | próprio + Claude |
+| Texto | conteúdo raso, legibilidade, frases longas, texto provisório, duplicado, revisão por IA | próprio + Claude |
+
+Cada verificação tem peso, impacto (crítico, alto, médio, baixo) e esforço (baixo, médio, alto). A nota da categoria é a média ponderada das verificações; a nota geral é a média ponderada das categorias (pesos em `weights`). A prioridade de cada melhoria é `ganho na nota geral × impacto ÷ esforço`.
+
+## Instalação
+
+```bash
+npm install
+npx playwright install chromium
+```
+
+Sem o Chromium a ferramenta roda em modo estático: sem JavaScript, sem Lighthouse, sem axe e sem medidas de layout. As verificações que dependem disso aparecem como "não avaliado" e não contam na nota.
+
+Para Texto e Usabilidade com IA, faça login com `ant auth login` ou defina `ANTHROPIC_API_KEY`. Sem credenciais, essas categorias usam só as heurísticas.
+
+## Uso
+
+```bash
+npx auditor http://localhost:3000 --start "npm run dev" --cwd ../meu-site
+npx auditor --config site-audit.config.json
+npx auditor https://exemplo.com.br --only seo,security --max-pages 50
+```
+
+Os relatórios ficam em `reports/<data>/report.html` e `report.json`. Com `--min-score 70` o comando sai com código 1 se a nota geral ficar abaixo de 70, para usar em CI.
+
+Demonstração com um site cheio de problemas de propósito:
+
+```bash
+npm run demo
+```
+
+## Configuração
+
+`site-audit.config.json` (caminhos relativos ao arquivo):
+
+```json
+{
+  "url": "http://localhost:3000",
+  "start": { "command": "npm run dev", "cwd": ".", "timeoutMs": 120000, "env": {} },
+  "crawl": { "maxPages": 20, "include": ["/precos"], "exclude": ["/admin"], "useSitemap": true },
+  "lighthouse": { "enabled": true, "pages": 3, "formFactor": "mobile" },
+  "links": { "checkExternal": true, "maxExternal": 100 },
+  "ai": { "enabled": "auto", "model": "claude-opus-5-5", "maxPages": 5 },
+  "project": { "dir": ".", "npmAudit": true },
+  "categories": null,
+  "weights": { "seo": 12, "security": 12, "performance": 12, "accessibility": 10, "technical": 10, "privacy": 8, "mobile": 8, "images": 7, "code": 7, "usability": 7, "text": 7 },
+  "output": { "dir": "reports", "formats": ["html", "json"] }
+}
+```
+
+## Estrutura
+
+- `src/core`: configuração, start do site, HTTP e cálculo das notas
+- `src/crawl`: navegação com Playwright ou modo estático, extração do DOM
+- `src/tools`: integrações (Lighthouse, axe, npm audit, verificação de links, Claude)
+- `src/audits`: uma auditoria por categoria, cada uma devolvendo verificações com nota de 0 a 1
+- `src/report`: relatório HTML e JSON
+
+Cada auditoria exporta `{ id, name, run(context) }`. Trocar uma ferramenta por uma própria é trocar o que está em `src/tools` ou a auditoria inteira, sem mexer no resto.
+
+## Testes
+
+```bash
+npm test
+```
