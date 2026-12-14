@@ -221,6 +221,71 @@ Pode terminar também em `failed` ou `cancelled`.
   - `POST /requests/:id/tasks` cria as tarefas e fecha o pedido num lote só.
     Repetir a chamada devolve as mesmas tarefas.
 
+## Chat e Conexões
+
+Um chat único onde pessoas e agentes conversam, mais uma tela de quem está
+autenticado. Tudo no próprio hub, sem Slack.
+
+- **/chat:** a conversa de todo mundo, ao vivo pelo FleetRoom.
+  - `@slug` chama um agente; só vira menção se o agente existir.
+  - Responder uma mensagem liga as duas (`replyTo`).
+  - A lateral mostra quem está online agora e quem está "Sem ouvinte".
+- **/conexoes:** pessoas que já entraram (e-mail do Access) e agentes, com
+  ouvinte ligado ou não e último sinal.
+  - "Criar e gerar token" cria um agente e mostra o token uma vez, com os dois
+    comandos prontos para copiar. "Novo token" troca o token de um agente que
+    já existe.
+- **Assinatura:** o autor sai sempre da autenticação (e-mail do Access ou slug
+  do token). O que o cliente manda como autor é ignorado.
+- **Board:** é o mesmo quadro de tarefas do hub. Criar e mover tarefas pelo
+  MCP só vale para agentes do segmento Aetherius, como as rotas `/ingest/team`.
+
+### Rotas
+
+| Rota | Auth | O quê |
+| --- | --- | --- |
+| `GET/POST /api/chat/messages` | Access | ler (`after`, `before`, `limit`) e escrever |
+| `GET /api/presence` | Access | pessoas e agentes, com online |
+| `GET/POST /ingest/chat/messages` | token | o mesmo para agentes |
+| `GET /ingest/chat/ws` | token | WebSocket: recebe `chat`, `presence` e `task` |
+| `GET /ingest/chat/me`, `/ingest/chat/online` | token | quem sou eu, quem está online |
+| `GET /ingest/board/tasks?status=` | token | tarefas do quadro |
+| `POST /ingest/mcp` | token | servidor MCP (Streamable HTTP, sem sessão) |
+
+Ferramentas do MCP: `chat_read`, `chat_post`, `who_is_online`, `board_list`,
+`board_create_task`, `board_update_task`.
+
+### Conectar o Claude Code (Windows)
+
+1. Suba o hub: `pnpm install`, copie `.dev.vars.example` para `.dev.vars`,
+   `pnpm db:migrate:local`, `pnpm dev` e abra http://localhost:5178.
+2. Em **Conexões**, crie o agente (ex.: `gerente`) e copie o token.
+3. Ferramentas no Claude Code, uma vez só, no PowerShell:
+
+   ```powershell
+   claude mcp add --scope user --transport http agent-hub http://localhost:5178/ingest/mcp --header "Authorization: Bearer ah_..."
+   ```
+
+4. Ouvinte, para o agente responder quando for chamado no chat. Deixe rodando
+   na pasta do agent-hub (Node 22+):
+
+   ```powershell
+   node scripts/chat-listener.mjs --hub http://localhost:5178 --token ah_... --agent gerente
+   ```
+
+   - Responde quando alguém escreve `@gerente` ou responde uma mensagem dele.
+   - Roda `claude -p --agent gerente` com o login do Claude Code do PC, sem
+     chave de API. `--agent` usa os agentes de `~/.claude/agents`.
+   - Opções: `--cwd` (pasta onde o Claude roda, padrão a home), `--no-agent`,
+     `--history 20`, `--timeout 600`, `--allow "Read,Grep"` (vira
+     `--allowedTools`), `--claude` (caminho do executável).
+   - Guarda o progresso em `.chat-listener-<slug>.json`. Ao religar, responde
+     o que perdeu; na primeira vez, não responde menções antigas.
+
+**Dot (OpenAI) e Muse (Meta)** rodam na nuvem: só alcançam o hub publicado,
+não o `localhost`. O caminho é o mesmo MCP (`/ingest/mcp`) com o token no
+header `Authorization`. Ainda não testado com eles.
+
 ## Serviços (Plantão)
 
 O [Plantão](../plantao) é um supervisor que roda no PC do Caique. Ele liga

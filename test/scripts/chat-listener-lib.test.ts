@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+// @ts-expect-error plain .mjs script without types
+import { buildPrompt, parseCliArgs, shouldAnswer, trimReply } from '../../scripts/chat-listener-lib.mjs';
+
+const msg = (over: Record<string, unknown> = {}) => ({
+  id: 10,
+  authorKind: 'human',
+  author: 'caique@example.com',
+  authorName: 'caique@example.com',
+  text: 'oi',
+  mentions: [] as string[],
+  replyTo: null as number | null,
+  at: Date.UTC(2026, 11, 14, 20, 0),
+  ...over,
+});
+
+describe('chat listener', () => {
+  it('answers a mention or a reply to its own message, never itself', () => {
+    expect(shouldAnswer(msg({ mentions: ['gerente'] }), 'gerente', new Set())).toBe(true);
+    expect(shouldAnswer(msg({ replyTo: 3 }), 'gerente', new Set([3]))).toBe(true);
+    expect(shouldAnswer(msg({ replyTo: 4 }), 'gerente', new Set([3]))).toBe(false);
+    expect(shouldAnswer(msg({ authorKind: 'agent', author: 'gerente', mentions: ['gerente'] }), 'gerente', new Set())).toBe(false);
+    expect(shouldAnswer(msg({ authorKind: 'agent', author: 'outro', mentions: ['gerente'] }), 'gerente', new Set())).toBe(true);
+  });
+
+  it('builds a prompt with the history and the message last', () => {
+    const history = [msg({ id: 8, text: 'contexto' }), msg({ id: 10, text: '@gerente status?' })];
+    const prompt = buildPrompt({ me: 'gerente', name: 'Gerente', history, message: history[1] });
+    expect(prompt).toContain('Gerente (@gerente)');
+    expect(prompt.indexOf('#8')).toBeLessThan(prompt.indexOf('Mensagem para você'));
+    expect(prompt.trim().endsWith('@gerente status?')).toBe(true);
+    expect(prompt.match(/#10/g)).toHaveLength(1);
+  });
+
+  it('parses flags and trims long replies', () => {
+    expect(parseCliArgs(['--hub', 'http://x', '--no-agent', '--token', 'ah_1'])).toEqual({ hub: 'http://x', 'no-agent': true, token: 'ah_1' });
+    expect(trimReply('  a  ')).toBe('a');
+    expect(trimReply('abcdef', 3)).toBe('abc…');
+  });
+});

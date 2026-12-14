@@ -3,6 +3,7 @@ import type { Bindings, HubEnv } from './env';
 import { sweep } from './maintenance';
 import { apiRoutes } from './routes/api';
 import { backlogRoutes } from './routes/backlog';
+import { chatApiRoutes } from './routes/chat';
 import { hookRoutes } from './routes/hooks';
 import { ingestRoutes } from './routes/ingest';
 import { segmentRoutes } from './routes/segments';
@@ -17,6 +18,7 @@ app.route('/hooks', hookRoutes);
 app.route('/api/segments', segmentRoutes);
 app.route('/api/services', serviceRoutes);
 app.route('/api', backlogRoutes);
+app.route('/api', chatApiRoutes);
 app.route('/api', apiRoutes);
 app.notFound((c) => c.json({ error: 'Rota nao encontrada' }, 404));
 app.onError((err, c) => {
