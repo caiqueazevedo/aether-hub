@@ -59,6 +59,23 @@ program
     }
   });
 
+program
+  .command('serve')
+  .description('abre a interface local para rodar auditorias e ver os relatórios, o blog e a página Sobre')
+  .option('--port <n>', 'porta', (value) => Number.parseInt(value, 10), 4400)
+  .option('--reports <dir>', 'pasta dos relatórios', 'reports')
+  .action(async (options) => {
+    const { startWebServer } = await import('./web/server.js');
+    try {
+      await startWebServer({ reportsDir: path.resolve(options.reports), port: options.port });
+      console.log(`Interface do auditor em http://localhost:${options.port}`);
+      console.log(`Relatórios em ${path.resolve(options.reports)}. Ctrl+C para sair.`);
+    } catch (error) {
+      console.error(`Erro ao abrir a interface: ${error.message}`);
+      process.exitCode = 2;
+    }
+  });
+
 function printSummary(report, files) {
   const pad = Math.max(...report.categories.map((category) => category.name.length));
   console.log(`\nNota geral: ${report.overall.score ?? '–'}/100 (${report.overall.grade})\n`);
