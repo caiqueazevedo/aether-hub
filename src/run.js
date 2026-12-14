@@ -10,6 +10,7 @@ import { runNpmAudit } from './tools/npm-audit.js';
 import { createAi } from './tools/ai.js';
 import { selectAudits } from './audits/index.js';
 import { check } from './core/check.js';
+import { explainCategory } from './core/explain.js';
 
 export async function runAudit(config, { log = console.log } = {}) {
   const startedAt = new Date();
@@ -34,6 +35,22 @@ export async function runAudit(config, { log = console.log } = {}) {
     const allPages = await crawl(config, visitor, discovery, log);
     const pages = allPages.filter((page) => page.dom && page.status < 400);
     if (!pages.length) throw new Error('Nenhuma página HTML válida foi encontrada.');
+
+    let responsive = { results: [], reason: null };
+    const wantsResponsive = audits.some((audit) => audit.id === 'responsive');
+    if (wantsResponsive && config.responsive.enabled && visitor.mode === 'browser') {
+      log('Medindo responsividade (telas, orientações e zoom)…');
+      try {
+        const { runResponsive } = await import('./responsive/runner.js');
+        const urls = pages.slice(0, config.responsive.pages).map((page) => page.finalUrl);
+        responsive = { ...(await runResponsive(visitor.browser, urls, config, outputDir, log)), reason: null };
+      } catch (error) {
+        responsive = { results: [], reason: `A medição de responsividade falhou: ${error.message.split('\n')[0]}` };
+        note(responsive.reason);
+      }
+    } else if (wantsResponsive) {
+      responsive.reason = config.responsive.enabled ? 'Precisa do navegador para medir o layout em cada tela.' : 'Medição de responsividade desligada na configuração.';
+    }
 
     let lighthouse = [];
     if (config.lighthouse.enabled && visitor.mode === 'browser') {
@@ -66,6 +83,7 @@ export async function runAudit(config, { log = console.log } = {}) {
       allPages,
       pages,
       lighthouse,
+      responsive,
       links,
       notFound,
       npmAudit,
@@ -77,19 +95,23 @@ export async function runAudit(config, { log = console.log } = {}) {
     for (const audit of audits) {
       log(`Auditando ${audit.name}…`);
       let checks;
+      let data = null;
       try {
-        checks = await audit.run(context);
+        const output = await audit.run(context);
+        checks = Array.isArray(output) ? output : output.checks;
+        data = Array.isArray(output) ? null : output.data ?? null;
       } catch (error) {
         checks = [check({ id: `${audit.id}-error`, title: `Falha ao auditar ${audit.name}`, score: null, details: error.message })];
         note(`Erro em ${audit.name}: ${error.message}`);
       }
       const score = scoreCategory(checks);
-      categories.push({ id: audit.id, name: audit.name, score, grade: grade(score), checks });
+      categories.push({ id: audit.id, name: audit.name, score, grade: grade(score), checks, data });
     }
     const overall = scoreOverall(categories, config.weights);
+    for (const category of categories) Object.assign(category, explainCategory(category, categories, config.weights));
     const improvements = buildImprovements(categories, config.weights);
     return {
-      tool: { name: 'auditor', version: '0.1.0' },
+      tool: { name: 'auditor', version: '0.2.0' },
       url: config.url,
       startedAt: startedAt.toISOString(),
       finishedAt: new Date().toISOString(),

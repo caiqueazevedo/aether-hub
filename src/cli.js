@@ -21,6 +21,7 @@ program
   .option('--only <ids>', `categorias separadas por vírgula (${AUDITS.map((audit) => audit.id).join(', ')})`)
   .option('-o, --out <dir>', 'pasta dos relatórios')
   .option('--chrome-path <file>', 'executável do Chrome/Chromium a usar (padrão: CHROME_PATH, o Chromium do Playwright e depois o Chrome instalado)')
+  .option('-r, --responsive <preset>', 'telas da responsividade: full (todas), quick (principais) ou off')
   .option('--no-browser', 'não usar navegador (modo estático)')
   .option('--no-lighthouse', 'não rodar o Lighthouse')
   .option('--no-ai', 'não usar IA em Texto e Usabilidade')
@@ -37,6 +38,7 @@ program
     if (options.only) overrides.categories = options.only.split(',').map((id) => id.trim()).filter(Boolean);
     if (options.out) overrides.output = { dir: path.resolve(options.out) };
     if (options.chromePath) overrides.browser = { executablePath: path.resolve(options.chromePath) };
+    if (options.responsive) overrides.responsive = options.responsive === 'off' ? { enabled: false } : { preset: options.responsive };
     if (options.browser === false) overrides.browser = { ...overrides.browser, enabled: false };
     if (options.lighthouse === false) overrides.lighthouse = { enabled: false };
     if (options.ai === false) overrides.ai = { enabled: false };
@@ -53,6 +55,23 @@ program
       if (Number.isFinite(options.minScore) && (report.overall.score ?? 0) < options.minScore) process.exitCode = 1;
     } catch (error) {
       console.error(`\nErro: ${error.message}`);
+      process.exitCode = 2;
+    }
+  });
+
+program
+  .command('serve')
+  .description('abre a interface local para rodar auditorias e ver os relatórios, o blog e a página Sobre')
+  .option('--port <n>', 'porta', (value) => Number.parseInt(value, 10), 4400)
+  .option('--reports <dir>', 'pasta dos relatórios', 'reports')
+  .action(async (options) => {
+    const { startWebServer } = await import('./web/server.js');
+    try {
+      await startWebServer({ reportsDir: path.resolve(options.reports), port: options.port });
+      console.log(`Interface do auditor em http://localhost:${options.port}`);
+      console.log(`Relatórios em ${path.resolve(options.reports)}. Ctrl+C para sair.`);
+    } catch (error) {
+      console.error(`Erro ao abrir a interface: ${error.message}`);
       process.exitCode = 2;
     }
   });

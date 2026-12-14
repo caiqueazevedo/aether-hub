@@ -1,6 +1,6 @@
 {
   "name": "auditor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local website audit platform: scored categories and prioritized improvements",
   "type": "module",
   "bin": {
@@ -13,6 +13,7 @@
   "scripts": {
     "audit": "node src/cli.js",
     "demo": "node src/cli.js --config examples/demo-site/site-audit.config.json",
+    "ui": "node src/cli.js serve",
     "test": "node --test"
   },
   "license": "UNLICENSED",
