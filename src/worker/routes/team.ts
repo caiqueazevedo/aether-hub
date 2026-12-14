@@ -21,7 +21,8 @@ import {
   updateTask,
 } from '../backlog';
 import type { HubEnv, RequestMessageRow, RequestRow, TaskRow } from '../env';
-import { fleetRoom, pushToFleet, ROOM_TAG_HEADER, TEAM_TAG } from '../fleet-room';
+import { joinRoom, pushToFleet, TEAM_TAG } from '../fleet-room';
+import { isTeamAgent } from '../team-access';
 
 /**
  * The team's side of the backlog, under /ingest/team: the agent token already
@@ -31,13 +32,7 @@ import { fleetRoom, pushToFleet, ROOM_TAG_HEADER, TEAM_TAG } from '../fleet-room
 export const teamRoutes = new Hono<HubEnv>();
 
 const requireTeam: MiddlewareHandler<HubEnv> = async (c, next) => {
-  const agent = c.get('agent');
-  const segment = agent.segment_id
-    ? await c.env.DB.prepare('SELECT slug FROM segments WHERE id = ?').bind(agent.segment_id).first<{ slug: string }>()
-    : null;
-  if (!c.env.TEAM_SEGMENT || segment?.slug !== c.env.TEAM_SEGMENT) {
-    return c.json({ error: 'Este agente nao faz parte da equipe' }, 403);
-  }
+  if (!(await isTeamAgent(c.env, c.get('agent')))) return c.json({ error: 'Este agente nao faz parte da equipe' }, 403);
   return next();
 };
 
@@ -46,9 +41,8 @@ teamRoutes.use('*', requireTeam);
 /** The team's notification channel: new requests, answers and unblocked tasks arrive here. */
 teamRoutes.get('/ws', async (c) => {
   if (c.req.header('Upgrade') !== 'websocket') return c.json({ error: 'Esperado WebSocket' }, 426);
-  const upgrade = new Request(c.req.raw);
-  upgrade.headers.set(ROOM_TAG_HEADER, TEAM_TAG);
-  return fleetRoom(c.env).fetch(upgrade);
+  const agent = c.get('agent');
+  return joinRoom(c.env, c.req.raw, { kind: 'agent', id: agent.slug, name: agent.name }, TEAM_TAG);
 });
 
 const statusFilter = (raw: string | undefined, allowed: readonly string[]) =>

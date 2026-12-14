@@ -10,6 +10,8 @@ import { ToastProvider, useToast } from './hooks/toasts';
 import { AgentView } from './views/AgentView';
 import { BacklogView } from './views/BacklogView';
 import { BoardView } from './views/BoardView';
+import { ChatView } from './views/ChatView';
+import { ConnectionsView } from './views/ConnectionsView';
 import { RequestView } from './views/RequestView';
 import { SegmentsView } from './views/SegmentsView';
 import { SegmentView } from './views/SegmentView';
@@ -57,6 +59,8 @@ function Shell() {
           <Route path="/backlog" element={<Page><BacklogView /></Page>} />
           <Route path="/backlog/:id" element={<Page><RequestView /></Page>} />
           <Route path="/board" element={<Page><BoardView /></Page>} />
+          <Route path="/chat" element={<Page><ChatView /></Page>} />
+          <Route path="/conexoes" element={<Page><ConnectionsView /></Page>} />
           <Route path="*" element={<Page><p className="meta">Página não encontrada.</p></Page>} />
         </Routes>
       </main>

@@ -1,18 +1,53 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { FleetMessage } from '../shared/types';
+import type { FleetMessage, OnlineClient } from '../shared/types';
 import type { Bindings } from './env';
 
-/** Header the Worker sets on the upgrade it forwards; the room never reads it from a client. */
+/** Headers the Worker sets on the upgrade it forwards; the room never reads them from a client. */
 export const ROOM_TAG_HEADER = 'X-Room-Tag';
+export const ROOM_IDENTITY_HEADER = 'X-Room-Identity';
 
 /** The team's socket: it only hears about the backlog, not every agent event. */
 export const TEAM_TAG = 'team';
 
-const BACKLOG_KINDS: ReadonlySet<FleetMessage['kind']> = new Set(['request', 'task']);
+/** An agent's chat listener: the conversation, who is online and the board. */
+export const CHAT_TAG = 'chat';
+
+const TAG_KINDS: Record<string, ReadonlySet<FleetMessage['kind']>> = {
+  [TEAM_TAG]: new Set(['request', 'task']),
+  [CHAT_TAG]: new Set(['chat', 'presence', 'task']),
+};
+
+export interface SocketIdentity {
+  kind: 'human' | 'agent';
+  id: string;
+  name: string;
+}
+
+interface Attachment extends SocketIdentity {
+  since: number;
+}
+
+export function identityHeader(identity: SocketIdentity): string {
+  return encodeURIComponent(JSON.stringify(identity));
+}
+
+function parseIdentity(raw: string | null): SocketIdentity | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(decodeURIComponent(raw)) as Partial<SocketIdentity>;
+    if ((v.kind === 'human' || v.kind === 'agent') && typeof v.id === 'string' && typeof v.name === 'string') {
+      return { kind: v.kind, id: v.id, name: v.name };
+    }
+  } catch {
+    // An upgrade without a readable identity is just not counted as online.
+  }
+  return null;
+}
 
 /**
  * One instance for the whole fleet: it only fans out what the Worker already
- * wrote to D1. Hibernatable sockets, so an idle dashboard costs nothing.
+ * wrote to D1, and knows who has a socket open. Hibernatable sockets, so an
+ * idle dashboard costs nothing; identities ride on each socket's attachment.
  */
 export class FleetRoom extends DurableObject<Bindings> {
   async fetch(request: Request): Promise<Response> {
@@ -22,15 +57,21 @@ export class FleetRoom extends DurableObject<Bindings> {
     const { 0: client, 1: server } = new WebSocketPair();
     const tag = request.headers.get(ROOM_TAG_HEADER);
     this.ctx.acceptWebSocket(server, tag ? [tag] : []);
+    const identity = parseIdentity(request.headers.get(ROOM_IDENTITY_HEADER));
+    if (identity) {
+      server.serializeAttachment({ ...identity, since: Date.now() } satisfies Attachment);
+      this.broadcastPresence({ skip: server });
+    }
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  broadcast(message: FleetMessage): number {
+  broadcast(message: FleetMessage, skip?: WebSocket): number {
     const data = JSON.stringify(message);
-    const forTeam = BACKLOG_KINDS.has(message.kind);
     let sent = 0;
     for (const ws of this.ctx.getWebSockets()) {
-      if (!forTeam && this.ctx.getTags(ws).includes(TEAM_TAG)) continue;
+      if (ws === skip) continue;
+      const tag = this.ctx.getTags(ws).find((t) => t in TAG_KINDS);
+      if (tag && !TAG_KINDS[tag].has(message.kind)) continue;
       try {
         ws.send(data);
         sent++;
@@ -39,6 +80,30 @@ export class FleetRoom extends DurableObject<Bindings> {
       }
     }
     return sent;
+  }
+
+  /** Everyone with a socket open, one entry per person or agent however many tabs. */
+  online(exclude?: WebSocket): OnlineClient[] {
+    const byKey = new Map<string, OnlineClient>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === exclude || ws.readyState !== WebSocket.OPEN) continue;
+      const a = ws.deserializeAttachment() as Attachment | null;
+      if (!a) continue;
+      const key = `${a.kind}:${a.id}`;
+      const current = byKey.get(key);
+      if (current) {
+        current.connections++;
+        current.since = Math.min(current.since, a.since);
+      } else {
+        byKey.set(key, { kind: a.kind, id: a.id, name: a.name, connections: 1, since: a.since });
+      }
+    }
+    return [...byKey.values()].sort((x, y) => x.kind.localeCompare(y.kind) || x.name.localeCompare(y.name));
+  }
+
+  /** A socket that just joined reads the list itself; one that left is no longer in it. */
+  private broadcastPresence({ skip, gone }: { skip?: WebSocket; gone?: WebSocket }) {
+    this.broadcast({ kind: 'presence', online: this.online(gone) }, skip ?? gone);
   }
 
   webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
@@ -53,6 +118,11 @@ export class FleetRoom extends DurableObject<Bindings> {
     } catch {
       // Already closed by the runtime's auto-reply.
     }
+    if (ws.deserializeAttachment()) this.broadcastPresence({ gone: ws });
+  }
+
+  webSocketError(ws: WebSocket): void {
+    if (ws.deserializeAttachment()) this.broadcastPresence({ gone: ws });
   }
 }
 
@@ -72,4 +142,14 @@ export function pushToFleet(ctx: { waitUntil(promise: Promise<unknown>): void },
       for (const message of await build()) await room.broadcast(message);
     })().catch((err) => console.error('[agent-hub] broadcast falhou', err)),
   );
+}
+
+/** Forwards an authenticated upgrade to the room, with the tag and identity only the Worker may set. */
+export function joinRoom(env: Bindings, raw: Request, identity: SocketIdentity, tag?: string): Promise<Response> {
+  const upgrade = new Request(raw);
+  upgrade.headers.delete(ROOM_TAG_HEADER);
+  upgrade.headers.delete(ROOM_IDENTITY_HEADER);
+  if (tag) upgrade.headers.set(ROOM_TAG_HEADER, tag);
+  upgrade.headers.set(ROOM_IDENTITY_HEADER, identityHeader(identity));
+  return fleetRoom(env).fetch(upgrade);
 }

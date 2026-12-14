@@ -1,4 +1,4 @@
-import { FolderOpen, Inbox, LayoutGrid, PanelLeftClose, PanelLeftOpen, SquareKanban, type LucideIcon } from 'lucide-react';
+import { FolderOpen, Inbox, LayoutGrid, MessagesSquare, PanelLeftClose, PanelLeftOpen, PlugZap, SquareKanban, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { AgentSummary, Segment } from '../../shared/types';
@@ -127,6 +127,8 @@ export function Sidebar({ segments, agents, connected }: { segments: Segment[]; 
         <Item to="/" label="Segmentos" icon={LayoutGrid} current={pathname === '/'} collapsed={collapsed} />
         <Item to="/backlog" label="Backlog" icon={Inbox} current={pathname.startsWith('/backlog')} collapsed={collapsed} />
         <Item to="/board" label="Quadro" icon={SquareKanban} current={pathname.startsWith('/board')} collapsed={collapsed} />
+        <Item to="/chat" label="Chat" icon={MessagesSquare} current={pathname.startsWith('/chat')} collapsed={collapsed} />
+        <Item to="/conexoes" label="Conexões" icon={PlugZap} current={pathname.startsWith('/conexoes')} collapsed={collapsed} />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
