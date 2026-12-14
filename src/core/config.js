@@ -9,6 +9,7 @@ export const DEFAULT_CATEGORY_WEIGHTS = {
   technical: 10,
   privacy: 8,
   mobile: 8,
+  responsive: 10,
   images: 7,
   code: 7,
   usability: 7,
@@ -34,6 +35,19 @@ export const DEFAULT_CONFIG = {
     enabled: true,
     pages: 3,
     formFactor: 'mobile'
+  },
+  responsive: {
+    enabled: true,
+    preset: 'full',
+    classes: null,
+    only: null,
+    pages: 3,
+    concurrency: 4,
+    timeoutMs: 30000,
+    settleMs: 400,
+    longWordMin: 25,
+    minFontPx: 12,
+    screenshots: true
   },
   links: {
     checkExternal: true,

@@ -29,6 +29,7 @@ export async function createBrowserVisitor(config, outputDir, log) {
 
   return {
     mode: 'browser',
+    browser,
     executablePath,
     fallbackExecutablePaths: fallbacks,
     async visit(url) {
