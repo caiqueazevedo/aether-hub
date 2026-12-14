@@ -88,9 +88,12 @@ test('only accepts local requests with the form token', async () => {
   await withServer(async ({ base, token, started }) => {
     const foreign = await new Promise((resolve, reject) => http.get(base, { headers: { host: 'evil.example' } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject));
     assert.equal(foreign, 403);
+    const home = await fetch(base);
+    assert.equal(home.headers.get('referrer-policy'), 'same-origin');
     const post = (body, headers = {}) => fetch(`${base}/auditorias`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: new URLSearchParams(body) });
     assert.equal((await post({ url: 'http://localhost:3000' })).status, 403);
     assert.equal((await post({ token, url: 'http://localhost:3000' }, { origin: 'https://evil.example' })).status, 403);
+    assert.equal((await post({ token, url: 'http://localhost:3000' }, { origin: 'null' })).status, 403);
     const ok = await post({ token, url: 'http://localhost:3000' }, { origin: base });
     assert.equal(ok.status, 303);
     assert.equal(ok.headers.get('location'), '/auditorias/job-1');
