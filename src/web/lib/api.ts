@@ -5,6 +5,7 @@ import type {
   AgentSummary,
   BacklogRequest,
   BoardTask,
+  ChatAttachment,
   ChatMessage,
   DesignUpload,
   DesiredState,
@@ -104,8 +105,17 @@ export const api = {
     const qs = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]));
     return request<{ messages: ChatMessage[]; hasMore: boolean }>(`/api/chat/messages?${qs}`);
   },
-  sendChat: (text: string, replyTo?: number) =>
-    request<{ message: ChatMessage }>('/api/chat/messages', { method: 'POST', body: JSON.stringify({ text, replyTo }) }).then((r) => r.message),
+  sendChat: (text: string, replyTo?: number, attachments: string[] = []) =>
+    request<{ message: ChatMessage }>('/api/chat/messages', { method: 'POST', body: JSON.stringify({ text, replyTo, attachments }) }).then((r) => r.message),
+  uploadChatFile: async (file: File): Promise<ChatAttachment> => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    // Not through `request`: the browser sets the multipart boundary itself.
+    const res = await fetch('/api/chat/uploads', { method: 'POST', body: form, credentials: 'same-origin' });
+    const body = (await res.json().catch(() => null)) as { attachment?: ChatAttachment; error?: string } | null;
+    if (!res.ok || !body?.attachment) throw new ApiError(res.status, body?.error ?? `HTTP ${res.status}`);
+    return body.attachment;
+  },
   presence: () => request<Presence>('/api/presence'),
   connectAgent: (input: { slug: string; name: string; description: string }) =>
     request<{ agent: AgentSummary; token: string }>('/api/agents', {

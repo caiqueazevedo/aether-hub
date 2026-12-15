@@ -23,6 +23,13 @@ describe('chat listener', () => {
     expect(shouldAnswer(msg({ authorKind: 'agent', author: 'outro', mentions: ['gerente'] }), 'gerente', new Set())).toBe(true);
   });
 
+  it('describes attachments so the agent can open them', () => {
+    const message = msg({ text: '', mentions: ['gerente'], attachments: [{ key: 'chat/x/foto.png', name: 'foto.png', type: 'image/png', size: 4, kind: 'image' }] });
+    const prompt = buildPrompt({ me: 'gerente', name: 'Gerente', history: [message], message });
+    expect(prompt).toContain('[imagem: foto.png, chave chat/x/foto.png]');
+    expect(prompt).toContain('chat_file');
+  });
+
   it('builds a prompt with the history and the message last', () => {
     const history = [msg({ id: 8, text: 'contexto' }), msg({ id: 10, text: '@gerente status?' })];
     const prompt = buildPrompt({ me: 'gerente', name: 'Gerente', history, message: history[1] });

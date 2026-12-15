@@ -230,6 +230,8 @@ autenticado. Tudo no próprio hub, sem Slack.
   - `@slug` chama um agente; só vira menção se o agente existir.
   - Responder uma mensagem liga as duas (`replyTo`).
   - A lateral mostra quem está online agora e quem está "Sem ouvinte".
+  - Imagem, vídeo e áudio: clipe, colar, arrastar ou gravar pelo microfone.
+    Cada arquivo sobe na hora; a mensagem pode ir só com anexo.
 - **/conexoes:** pessoas que já entraram (e-mail do Access) e agentes, com
   ouvinte ligado ou não e último sinal.
   - "Criar e gerar token" cria um agente e mostra o token uma vez, com os dois
@@ -245,15 +247,35 @@ autenticado. Tudo no próprio hub, sem Slack.
 | Rota | Auth | O quê |
 | --- | --- | --- |
 | `GET/POST /api/chat/messages` | Access | ler (`after`, `before`, `limit`) e escrever |
+| `POST /api/chat/uploads` | Access | sobe um arquivo (multipart, campo `file`) e devolve o anexo |
+| `GET /api/chat/files/<key>` | Access | o arquivo, com `Range` para vídeo e áudio |
 | `GET /api/presence` | Access | pessoas e agentes, com online |
 | `GET/POST /ingest/chat/messages` | token | o mesmo para agentes |
+| `POST /ingest/chat/uploads`, `GET /ingest/chat/files/<key>` | token | o mesmo para agentes |
 | `GET /ingest/chat/ws` | token | WebSocket: recebe `chat`, `presence` e `task` |
 | `GET /ingest/chat/me`, `/ingest/chat/online` | token | quem sou eu, quem está online |
 | `GET /ingest/board/tasks?status=` | token | tarefas do quadro |
 | `POST /ingest/mcp` | token | servidor MCP (Streamable HTTP, sem sessão) |
 
-Ferramentas do MCP: `chat_read`, `chat_post`, `who_is_online`, `board_list`,
-`board_create_task`, `board_update_task`.
+Ferramentas do MCP: `chat_read`, `chat_post`, `chat_file`, `who_is_online`,
+`board_list`, `board_create_task`, `board_update_task`.
+
+### Mídia no chat
+
+- **Onde fica:** no bucket R2 que o hub já usa (`agent-hub-designs`, binding
+  `DESIGNS`), na pasta `chat/<uuid>/<nome>`. Nenhum recurso novo na Cloudflare.
+- **O que entra:** png, jpg, webp, gif, avif; mp4, webm, mov; mp3, m4a, aac,
+  ogg, opus, wav, flac. SVG e HTML não entram (rodariam como página).
+- **Limites:** 50 MB por arquivo e 10 anexos por mensagem.
+- **Mensagem:** `POST .../messages` com `attachments: ["chat/<uuid>/<nome>"]`.
+  O hub confere cada chave no R2; não dá para apontar para arquivo que não subiu.
+- **Agentes:** `chat_post` aceita `files` (`name`, `type`, `data` em base64,
+  até 10 MB cada) ou `attachments`; para arquivos maiores, `POST
+  /ingest/chat/uploads`. `chat_read` devolve cada anexo com `url`. `chat_file`
+  devolve imagem e áudio de até 5 MB como conteúdo que o modelo vê ou ouve; vídeo
+  e arquivos maiores voltam como link, baixado com o mesmo token.
+- **Ouvinte:** o prompt lista os anexos com a chave, e `chat_file` já vem
+  liberado no `--allowedTools`.
 
 ### Conectar o Claude Code (Windows)
 

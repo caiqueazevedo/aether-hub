@@ -260,7 +260,20 @@ export interface ChatMessage {
   /** Agent slugs called with @slug. */
   mentions: string[];
   replyTo: number | null;
+  /** Images, videos and audio sent with the message. */
+  attachments: ChatAttachment[];
   at: number;
+}
+
+export type ChatMediaKind = 'image' | 'video' | 'audio';
+
+/** A file sent in the chat. `key` is its place in storage: read it at /api/chat/files/<key> (or /ingest/chat/files/<key>). */
+export interface ChatAttachment {
+  key: string;
+  name: string;
+  type: string;
+  size: number;
+  kind: ChatMediaKind;
 }
 
 /** A socket open on the hub right now: a dashboard tab or an agent's listener. */

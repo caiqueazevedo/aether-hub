@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import { TASK_STATUSES } from '../../shared/types';
 import { requireAccess } from '../auth';
 import { listTasks } from '../backlog';
-import { ChatQuery, listChat, NewChatMessage, postChat } from '../chat';
+import { ChatQuery, listChat, NewChatMessage, sendChat } from '../chat';
+import { serveMedia, storeUpload } from '../chat-media';
 import type { HubEnv } from '../env';
 import { CHAT_TAG, fleetRoom, joinRoom, pushToFleet } from '../fleet-room';
 import { handleMcp } from '../mcp';
@@ -24,11 +25,21 @@ chatApiRoutes.post('/chat/messages', async (c) => {
   if (!parsed.success) return c.json({ error: 'Corpo invalido', issues: parsed.error.issues }, 400);
   const email = c.get('userEmail');
   const now = Date.now();
-  const message = await postChat(c.env.DB, { kind: 'human', id: email, name: email }, parsed.data, now);
+  const sent = await sendChat(c.env, { kind: 'human', id: email, name: email }, parsed.data, now);
+  if ('error' in sent) return c.json({ error: sent.error }, 400);
+  const { message } = sent;
   await touchMember(c.env.DB, email, now);
   pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'chat', message }]);
   return c.json({ message }, 201);
 });
+
+/** One image, video or audio, uploaded before the message that carries it. */
+chatApiRoutes.post('/chat/uploads', async (c) => {
+  const plan = await storeUpload(c.env.DESIGNS, c.req.raw);
+  return plan.ok ? c.json({ attachment: plan.attachment }, 201) : c.json({ error: plan.error }, plan.status);
+});
+
+chatApiRoutes.get('/chat/files/:key{.+}', (c) => serveMedia(c.env.DESIGNS, c.req.param('key'), c.req.header('Range') ?? null));
 
 chatApiRoutes.get('/presence', async (c) => {
   const email = c.get('userEmail');
@@ -50,11 +61,20 @@ chatIngestRoutes.post('/messages', async (c) => {
   if (!parsed.success) return c.json({ error: 'Corpo invalido', issues: parsed.error.issues }, 400);
   const agent = c.get('agent');
   const now = Date.now();
-  const message = await postChat(c.env.DB, { kind: 'agent', id: agent.slug, name: agent.name }, parsed.data, now);
+  const sent = await sendChat(c.env, { kind: 'agent', id: agent.slug, name: agent.name }, parsed.data, now);
+  if ('error' in sent) return c.json({ error: sent.error }, 400);
+  const { message } = sent;
   await touchAgent(c.env.DB, agent.id, now);
   pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'chat', message }]);
   return c.json({ message }, 201);
 });
+
+chatIngestRoutes.post('/uploads', async (c) => {
+  const plan = await storeUpload(c.env.DESIGNS, c.req.raw);
+  return plan.ok ? c.json({ attachment: plan.attachment }, 201) : c.json({ error: plan.error }, plan.status);
+});
+
+chatIngestRoutes.get('/files/:key{.+}', (c) => serveMedia(c.env.DESIGNS, c.req.param('key'), c.req.header('Range') ?? null));
 
 /** The listener's socket: the conversation, who is online and the board, nothing of the fleet's events. */
 chatIngestRoutes.get('/ws', async (c) => {
@@ -87,7 +107,7 @@ export const mcpIngestRoutes = new Hono<HubEnv>();
 
 mcpIngestRoutes.post('/', async (c) => {
   const body = await c.req.json().catch(() => null);
-  const out = await handleMcp(body, { env: c.env, ctx: c.executionCtx, agent: c.get('agent') });
+  const out = await handleMcp(body, { env: c.env, ctx: c.executionCtx, agent: c.get('agent'), origin: new URL(c.req.url).origin });
   if (out.body === undefined) return c.body(null, 202);
   return c.json(out.body as object, out.status as 200);
 });

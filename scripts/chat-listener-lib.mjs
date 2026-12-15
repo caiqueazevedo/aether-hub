@@ -7,10 +7,18 @@ export function shouldAnswer(message, me, mine) {
   return message.replyTo !== null && mine.has(message.replyTo);
 }
 
+const KIND = { image: 'imagem', video: 'vídeo', audio: 'áudio' };
+
+/** Attachments as text the agent can act on: what it is and the key to open it with chat_file. */
+export function describeAttachments(attachments = []) {
+  return attachments.map((a) => `[${KIND[a.kind] ?? 'arquivo'}: ${a.name}, chave ${a.key}]`).join(' ');
+}
+
 function line(m) {
   const who = m.authorKind === 'agent' ? `${m.authorName} (@${m.author})` : m.authorName;
   const reply = m.replyTo ? ` (respondendo #${m.replyTo})` : '';
-  return `[#${m.id} ${TIME.format(m.at)}] ${who}${reply}: ${m.text}`;
+  const files = describeAttachments(m.attachments);
+  return `[#${m.id} ${TIME.format(m.at)}] ${who}${reply}: ${[m.text, files].filter(Boolean).join(' ')}`;
 }
 
 export function buildPrompt({ me, name, history, message }) {
@@ -18,6 +26,7 @@ export function buildPrompt({ me, name, history, message }) {
     `Você é ${name} (@${me}) no chat do Agent Hub do Caique, um canal onde pessoas e agentes de IA conversam.`,
     'Alguém te chamou. Responda à mensagem marcada no fim, em português do Brasil, direto e curto, como numa conversa de chat.',
     'Escreva apenas o texto da resposta: sem assinatura, sem repetir a pergunta. Para chamar outro agente, use @slug.',
+    'Imagem, vídeo e áudio aparecem como [tipo: nome, chave ...]: abra com a ferramenta chat_file do MCP agent-hub. Para mandar mídia, use chat_post com "files".',
     '',
     'Conversa recente:',
     ...history.filter((m) => m.id !== message.id).map(line),

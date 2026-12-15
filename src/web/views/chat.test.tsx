@@ -33,6 +33,7 @@ const msg = (over: Partial<ChatMessage>): ChatMessage => ({
   text: 'oi',
   mentions: [],
   replyTo: null,
+  attachments: [],
   at: 1_700_000_000_000,
   ...over,
 });
@@ -54,11 +55,19 @@ function serve(messages: ChatMessage[] = []) {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body;
     calls.push({ method, url, body });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
     if (url.startsWith('/api/chat/messages') && method === 'GET') return json({ messages, hasMore: false });
-    if (url === '/api/chat/messages' && method === 'POST') return json({ message: msg({ id: 99, text: (body as { text: string }).text }) }, 201);
+    if (url === '/api/chat/messages' && method === 'POST') {
+      const sent = body as { text: string; attachments: string[] };
+      const attachments = sent.attachments.map((key) => ({ key, name: key.split('/').pop()!, type: 'image/png', size: 4, kind: 'image' as const }));
+      return json({ message: msg({ id: 99, text: sent.text, attachments }) }, 201);
+    }
+    if (url === '/api/chat/uploads' && method === 'POST') {
+      const file = (body as FormData).get('file') as File;
+      return json({ attachment: { key: `chat/00000000-0000-4000-8000-000000000001/${file.name}`, name: file.name, type: file.type, size: file.size, kind: file.type.split('/')[0] } }, 201);
+    }
     if (url === '/api/presence') return json(presence);
     if (url === '/api/agents' && method === 'POST') return json({ agent: { slug: 'muse' }, token: 'ah_secret' }, 201);
     return json({}, 404);
@@ -104,7 +113,7 @@ describe('ChatView', () => {
     expect(await screen.findByRole('complementary', { name: 'Online agora' })).toHaveTextContent('Gerente');
 
     await userEvent.type(screen.getByLabelText('Mensagem'), '@gerente status?{Enter}');
-    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: '@gerente status?' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: '@gerente status?', attachments: [] }));
     expect(await within(list).findByText('status?', { exact: false })).toBeInTheDocument();
 
     FakeSocket.last!.push({ kind: 'chat', message: msg({ id: 100, authorKind: 'agent', author: 'gerente', authorName: 'Gerente', text: 'tudo certo', replyTo: 99 }) });
@@ -127,6 +136,52 @@ describe('Composer', () => {
     expect(field).toHaveValue('Segunda');
     expect(screen.getByText('Primeira')).toBeInTheDocument();
     await userEvent.clear(field);
+  });
+});
+
+describe('Chat media', () => {
+  const att = (kind: 'image' | 'video' | 'audio', name: string) => ({
+    key: `chat/00000000-0000-4000-8000-00000000000${kind.length}/${name}`, name, type: `${kind}/x`, size: 2048, kind,
+  });
+
+  it('shows images, videos and audio a message carries', async () => {
+    serve([msg({ id: 1, text: '', attachments: [att('image', 'foto.png'), att('video', 'demo.mp4'), att('audio', 'nota.webm')] })]);
+    renderView(<ChatView />);
+    const img = await screen.findByRole('img', { name: 'foto.png' });
+    expect(img).toHaveAttribute('src', expect.stringMatching(/^\/api\/chat\/files\/chat\/.+\/foto\.png$/));
+    expect(screen.getByLabelText('Vídeo demo.mp4').tagName).toBe('VIDEO');
+    expect(screen.getByLabelText('Áudio nota.webm').tagName).toBe('AUDIO');
+    expect(screen.getByText('nota.webm · 2 KB')).toBeInTheDocument();
+  });
+
+  it('uploads a picked image and sends it without text', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
+    const calls = serve([msg({ text: 'Mensagem recebida' })]);
+    renderView(<ChatView />);
+    await screen.findByText('Mensagem recebida');
+    const send = screen.getByRole('button', { name: /Enviar/ });
+    expect(send).toBeDisabled();
+    const input = document.querySelector('input[type=file]') as HTMLInputElement;
+    await userEvent.upload(input, new File(['png!'], 'tela.png', { type: 'image/png' }));
+    expect(await screen.findByText('Imagem · 4 B')).toBeInTheDocument();
+    await waitFor(() => expect(send).toBeEnabled());
+    await userEvent.click(send);
+    await waitFor(() =>
+      expect(calls.find((c) => c.url === '/api/chat/messages' && c.method === 'POST')?.body).toEqual({
+        text: '', attachments: ['chat/00000000-0000-4000-8000-000000000001/tela.png'],
+      }),
+    );
+    expect(await screen.findByRole('img', { name: 'tela.png' })).toBeInTheDocument();
+  });
+
+  it('refuses what is not image, video or audio before uploading', async () => {
+    const calls = serve([msg({ text: 'Mensagem recebida' })]);
+    renderView(<ChatView />);
+    await screen.findByText('Mensagem recebida');
+    const input = document.querySelector('input[type=file]') as HTMLInputElement;
+    await userEvent.upload(input, new File(['<svg/>'], 'logo.svg', { type: 'image/svg+xml' }), { applyAccept: false });
+    expect(await screen.findByText('logo.svg: SVG não é aceito.')).toBeInTheDocument();
+    expect(calls.some((c) => c.url === '/api/chat/uploads')).toBe(false);
   });
 });
 

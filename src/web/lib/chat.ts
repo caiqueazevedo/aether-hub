@@ -1,4 +1,4 @@
-import type { ChatMessage } from '../../shared/types';
+import type { ChatAttachment, ChatMediaKind, ChatMessage } from '../../shared/types';
 
 export function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
   const byId = new Map(current.map((m) => [m.id, m]));
@@ -35,4 +35,42 @@ export function mcpCommand(origin: string, token: string): string {
 
 export function listenerCommand(origin: string, token: string, agent: string): string {
   return `node scripts/chat-listener.mjs --hub ${origin} --token ${token} --agent ${agent}`;
+}
+
+export const MAX_CHAT_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_CHAT_FILES = 10;
+export const CHAT_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,audio/*';
+
+export const fileUrl = (a: Pick<ChatAttachment, 'key'>) => `/api/chat/files/${a.key.split('/').map(encodeURIComponent).join('/')}`;
+
+const KIND_LABEL: Record<ChatMediaKind, string> = { image: 'Imagem', video: 'Vídeo', audio: 'Áudio' };
+export const kindLabel = (kind: ChatMediaKind) => KIND_LABEL[kind];
+
+/** A line that stands for a message where there is no room for it: a reply, a notice. */
+export function previewText(m: Pick<ChatMessage, 'text' | 'attachments'>): string {
+  if (m.text) return m.text;
+  const files = m.attachments ?? [];
+  if (!files.length) return '';
+  return files.length === 1 ? `[${kindLabel(files[0].kind)}]` : `[${files.length} anexos]`;
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
+}
+
+/** Checks a picked file before it goes up, so the person hears at once what the hub would refuse. */
+export function checkChatFile(file: File): string | null {
+  const kind = file.type.split('/')[0];
+  if (kind !== 'image' && kind !== 'video' && kind !== 'audio') return `${file.name}: só imagem, vídeo ou áudio.`;
+  if (file.type === 'image/svg+xml') return `${file.name}: SVG não é aceito.`;
+  if (file.size > MAX_CHAT_FILE_BYTES) return `${file.name}: passa de 50 MB.`;
+  return null;
+}
+
+/** The recording format this browser can make: webm in Chrome and Firefox, mp4 in Safari. */
+export function recorderType(): string | undefined {
+  if (typeof MediaRecorder === 'undefined') return undefined;
+  return ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported?.(t));
 }

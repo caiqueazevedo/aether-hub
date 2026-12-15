@@ -136,6 +136,7 @@ describe('mcp', () => {
     expect(list.body?.result.tools.map((t: { name: string }) => t.name)).toEqual([
       'chat_read',
       'chat_post',
+      'chat_file',
       'who_is_online',
       'board_list',
       'board_create_task',
