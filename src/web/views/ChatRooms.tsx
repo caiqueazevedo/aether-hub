@@ -167,8 +167,8 @@ export function ChatRooms({ children }: {
   </div>;
   const toolbar = <>
     {collapsed && <button ref={openSidebarButton} type="button" className="nw-control nw-conversations-toggle"
-      aria-expanded={false} aria-controls={sidebarId} aria-label="Mostrar conversas" onClick={toggleSidebar}>
-      <PanelLeftOpen className="size-4" aria-hidden /> Conversas
+      aria-expanded={false} aria-controls={sidebarId} aria-label="Mostrar conversas" title="Mostrar conversas" onClick={toggleSidebar}>
+      <PanelLeftOpen className="size-4" aria-hidden />
     </button>}
     <button type="button" className="nw-control nw-conversations-trigger" aria-haspopup="dialog"
       onClick={() => setMobileList(true)}><MessageSquare className="size-4" aria-hidden /> Conversas</button>
