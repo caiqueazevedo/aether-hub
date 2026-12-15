@@ -39,6 +39,16 @@ ${error ? `<p class="pill fail">${escapeHtml(error)}</p>` : ''}
   <label><input type="checkbox" name="ai" checked> IA em Texto e Usabilidade</label>
 </fieldset>
 <fieldset><legend class="muted">Categorias</legend>${categories}</fieldset>
+<fieldset><legend class="muted">Prontidão para o AdSense</legend>
+  <label><input type="checkbox" name="adsense"${values.adsense === 'on' ? ' checked' : ''}> Avaliar requisitos do AdSense (vetos, 9 critérios e veredito)</label>
+  <label>Fase<select name="adsensePhase">
+    <option value="1">Fase 1</option>
+    <option value="2">Fase 2</option>
+    <option value="3">Fase 3 (com smoke test)</option>
+  </select></label>
+  <label>Export do Search Console (opcional)<input type="text" name="searchConsole" placeholder="C:\\exports\\search-console" value="${escapeHtml(values.searchConsole ?? '')}"></label>
+  <label>Decisões da revisão humana (opcional)<input type="text" name="adsenseReview" placeholder="adsense-review.json" value="${escapeHtml(values.adsenseReview ?? '')}"></label>
+</fieldset>
 <button type="submit">Auditar</button>
 </form>
 </section>

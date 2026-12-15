@@ -32,6 +32,16 @@ export function overridesFromForm(form, reportsDir) {
   if (form.get('ai') !== 'on') overrides.ai = { enabled: false };
   const chromePath = form.get('chromePath')?.trim();
   if (chromePath) overrides.browser = { ...overrides.browser, executablePath: path.resolve(chromePath) };
+  if (form.get('adsense') === 'on') {
+    const adsense = { enabled: true };
+    const phase = Number.parseInt(form.get('adsensePhase') ?? '', 10);
+    if ([1, 2, 3].includes(phase)) adsense.phase = phase;
+    const searchConsole = form.get('searchConsole')?.trim();
+    if (searchConsole) adsense.searchConsole = path.resolve(searchConsole);
+    const review = form.get('adsenseReview')?.trim();
+    if (review) adsense.review = path.resolve(review);
+    overrides.adsense = adsense;
+  }
   return overrides;
 }
 

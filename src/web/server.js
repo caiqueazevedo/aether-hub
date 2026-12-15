@@ -6,7 +6,7 @@ import { listReports, loadReport, resolveReportFile } from './reports.js';
 import { createJobs } from './jobs.js';
 import { loadPosts } from './content.js';
 import { homePage, jobPage } from './views/audits.js';
-import { reportPage, categoryPage } from './views/report.js';
+import { reportPage, categoryPage, adsensePage } from './views/report.js';
 import { blogIndexPage, postPage, aboutPage } from './views/content.js';
 import { layout, escapeHtml } from './ui.js';
 
@@ -123,6 +123,11 @@ export function createWebServer({ reportsDir, port = 4400, jobs = createJobs(rep
         if (!report) return notFound(res);
         if (parts.length === 2) {
           send(res, 200, reportPage(report));
+          return;
+        }
+        if (parts.length === 3 && parts[2] === 'adsense') {
+          if (!report.adsense) return notFound(res);
+          send(res, 200, adsensePage(report));
           return;
         }
         const category = parts.length === 3 && report.categories.find((item) => item.id === parts[2]);

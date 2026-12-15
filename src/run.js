@@ -110,6 +110,15 @@ export async function runAudit(config, { log = console.log } = {}) {
     const overall = scoreOverall(categories, config.weights);
     for (const category of categories) Object.assign(category, explainCategory(category, categories, config.weights));
     const improvements = buildImprovements(categories, config.weights);
+    let adsense;
+    if (config.adsense.enabled) {
+      try {
+        const { runAdsense } = await import('./adsense/index.js');
+        adsense = await runAdsense(config, { categories, ai, log, launch: async (settings, logger) => (await import('./crawl/browser.js')).launchBrowser(settings, logger) });
+      } catch (error) {
+        note(`Avaliação AdSense falhou: ${error.message.split('\n')[0]}`);
+      }
+    }
     return {
       tool: { name: 'auditor', version: '0.2.0' },
       url: config.url,
@@ -122,6 +131,7 @@ export async function runAudit(config, { log = console.log } = {}) {
       weights: config.weights,
       categories,
       improvements,
+      ...(adsense ? { adsense } : {}),
       notes,
       outputDir
     };

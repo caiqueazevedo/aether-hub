@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { renderAdsense, verdictTone } from '../adsense/render.js';
 
 const IMPACT_LABEL = { critical: 'Crítico', high: 'Alto', medium: 'Médio', low: 'Baixo' };
 const EFFORT_LABEL = { low: 'Baixo', medium: 'Médio', high: 'Alto' };
@@ -38,7 +39,9 @@ function checkRow(item) {
 export function renderHtml(report) {
   const date = new Date(report.finishedAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   const top = report.improvements.slice(0, 25);
-  const cards = report.categories.map((category) => `<a class="card" href="#${category.id}">${gauge(category.score, 84)}<span>${escape(category.name)}</span></a>`).join('');
+  const adsenseCard = report.adsense ? `<a class="card" href="#adsense">${gauge(report.adsense.verdict.score, 84)}<span>AdSense${report.adsense.verdict.provisional ? ' (provisória)' : ''}<br><span class="pill ${verdictTone(report.adsense.verdict)}">${escape(report.adsense.verdict.blocked ? 'bloqueado' : report.adsense.verdict.status.replace(/-/g, ' '))}</span></span></a>` : '';
+  const cards = adsenseCard + report.categories.map((category) => `<a class="card" href="#${category.id}">${gauge(category.score, 84)}<span>${escape(category.name)}</span></a>`).join('');
+  const adsense = report.adsense ? renderAdsense(report.adsense, { escape, panel: '' }) : '';
   const improvementRows = top.map((item, index) => `<tr>
   <td>${index + 1}</td>
   <td><strong>${escape(item.title)}</strong><p class="rec">${escape(item.recommendation ?? '')}</p></td>
@@ -78,7 +81,7 @@ details{margin-top:6px;color:var(--muted)}details ul{margin:6px 0;padding-left:1
 .pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600;white-space:nowrap;background:var(--line)}
 .pill.pass{background:color-mix(in srgb,var(--good) 18%,transparent);color:var(--good)}.pill.warn{background:color-mix(in srgb,var(--fair) 20%,transparent);color:var(--fair)}
 .pill.fail,.impact-critical{background:color-mix(in srgb,var(--poor) 18%,transparent);color:var(--poor)}.impact-high{background:color-mix(in srgb,var(--fair) 22%,transparent);color:var(--fair)}
-tr.skip{opacity:.6}
+tr.skip{opacity:.6}.num{text-align:right}.pill.skip{color:var(--muted)}code{font-size:12px;color:var(--muted)}
 .gauge .track{fill:none;stroke:var(--line);stroke-width:9}.gauge .value{fill:none;stroke-width:9;stroke-linecap:round}
 .gauge.good .value{stroke:var(--good)}.gauge.fair .value{stroke:var(--fair)}.gauge.poor .value{stroke:var(--poor)}.gauge.none .value{stroke:var(--none)}
 .gauge text{fill:var(--text);font-weight:700;font-size:26px}.card .gauge text{font-size:20px}section header .gauge text{font-size:17px}
@@ -100,6 +103,7 @@ tr.skip{opacity:.6}
   <p class="muted">Ordenadas pelo ganho na nota geral, ponderado pelo impacto e dividido pelo esforço.</p>
   <table><thead><tr><th>#</th><th>O que fazer</th><th>Categoria</th><th>Impacto</th><th>Esforço</th><th>Ganho</th></tr></thead><tbody>${improvementRows || '<tr><td colspan="6">Nada a melhorar.</td></tr>'}</tbody></table>
 </section>
+${adsense}
 ${sections}
 <section><h2>Páginas analisadas</h2><ul>${report.pagesAudited.map((page) => `<li>${escape(page.finalUrl)} <span class="muted">(${page.status})</span></li>`).join('')}</ul></section>
 ${notes}

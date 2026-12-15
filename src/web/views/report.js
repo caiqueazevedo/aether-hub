@@ -1,6 +1,7 @@
 import { escapeHtml, formatDate, gauge, layout, points, shown, tone, IMPACT_LABEL, EFFORT_LABEL, SOURCE_LABEL, checkStatus } from '../ui.js';
 import { fileUrl } from '../reports.js';
 import { DEVICE_CLASSES } from '../../responsive/scenarios.js';
+import { renderAdsense, verdictTone } from '../../adsense/render.js';
 
 const reportLink = (report, suffix = '') => `/relatorios/${encodeURIComponent(report.id)}${suffix}`;
 
@@ -50,6 +51,7 @@ export function reportPage(report) {
   <div class="table-wrap"><table><thead><tr><th>Categoria</th><th></th><th class="num">Pontos perdidos</th></tr></thead><tbody>${lossRows}</tbody></table></div>`}
   ${skippedCategories.length ? `<p class="muted">Não avaliadas, fora da conta: ${skippedCategories.map((category) => escapeHtml(category.name)).join(', ')}.</p>` : ''}
 </section>
+${report.adsense ? `<section class="panel"><h2>Prontidão para o AdSense</h2><a class="card" href="${reportLink(report, '/adsense')}">${gauge(report.adsense.verdict.score, 64)}<span><strong>${escapeHtml(report.adsense.verdict.label)}</strong><small>${report.adsense.verdict.provisional ? `nota provisória, teto ${report.adsense.verdict.cap}` : 'nota final'}${report.adsense.review.pending.length ? ` · ${report.adsense.review.pending.length} pendente(s) de revisão humana` : ''} · <span class="pill ${verdictTone(report.adsense.verdict)}">${report.adsense.vetoes.filter((veto) => veto.status === 'fail').length} veto(s)</span></small></span></a></section>` : ''}
 <section class="panel"><h2>Categorias</h2><div class="grid">${cards}</div></section>
 <section class="panel">
   <h2>O que fazer primeiro</h2>
@@ -137,4 +139,12 @@ ${category.id === 'responsive' ? responsiveSection(category, report) : ''}
 </section>
 <nav class="panel" aria-label="Categorias"><div class="grid">${report.categories.map((item) => `<a class="card" href="${reportLink(report, `/${item.id}`)}"${item.id === category.id ? ' aria-current="page"' : ''}>${gauge(item.score, 44)}<span>${escapeHtml(item.name)}</span></a>`).join('')}</div></nav>`;
   return layout({ title: `${category.name} · ${report.url}`, body });
+}
+
+export function adsensePage(report) {
+  const body = `
+<p><a href="${reportLink(report)}">← ${escapeHtml(report.url)}</a></p>
+${renderAdsense(report.adsense, { escape: escapeHtml, panel: 'panel' })}
+<p class="muted"><a href="/sobre#adsense">Como a prontidão para o AdSense é calculada</a></p>`;
+  return layout({ title: `AdSense · ${report.url}`, body });
 }
