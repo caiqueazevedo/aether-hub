@@ -486,3 +486,25 @@ it.each([false, true])('salva decisões na mensagem e atualiza a aba Caique (mú
   await user.click(within(area).getByRole('tab', { name: 'Caique' }));
   expect(await within(area).findByText('Nenhuma pergunta pendente.')).toBeInTheDocument();
 });
+
+it('exibe a escolha já salva e mantém as opções não escolhidas visíveis após reabrir o chat', async () => {
+  const question = {
+    id: 'q-anterior', question: 'Qual acesso?', options: ['Exportar CSV', 'Conta de leitura', 'Decidir depois'], multiple: false,
+    selection: [1], questionMessageId: 41, issue: null, askedBy: { slug: 'gerente', name: 'Gerente' },
+    createdAt: 1, answeredAt: 2, answerMessageId: 42,
+  };
+  const calls = serve([msg({ id: 41, authorKind: 'agent', text: 'Qual acesso?' })], undefined,
+    { blockers: [], questions: [question] });
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  const card = await screen.findByRole('group', { name: question.question });
+  expect(card).toHaveAttribute('data-answered', 'true');
+  for (const [i, option] of question.options.entries()) {
+    const button = within(card).getByRole('button', { name: option, pressed: i === 1 });
+    expect(button).toBeVisible();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button.querySelector('svg') !== null).toBe(i === 1);
+    await user.click(button);
+  }
+  expect(calls.some(call => call.url.includes('/answer'))).toBe(false);
+});

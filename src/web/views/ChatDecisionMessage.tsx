@@ -33,7 +33,7 @@ export function ChatDecisionMessage({ item, onAnswer }: {
     }
   }
 
-  return <div className="chat-inline-decision" role="group" aria-labelledby={label} aria-busy={busy}>
+  return <div className="chat-inline-decision" role="group" aria-labelledby={label} aria-busy={busy} data-answered={answered}>
     {item.issue && <p className="nw-note">Decisão para <IssueText text={'#ISS-' + item.issue.id} /></p>}
     <p id={label} className="font-semibold"><IssueText text={item.question} /></p>
     {item.multiple && !answered && <p className="nw-note">Selecione as opções e confirme.</p>}
