@@ -1,3 +1,4 @@
+import { IssueDraftReferences, IssueText } from './IssueReferences';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatAgentPlan, ChatPlanTaskStatus } from '../../shared/types';
 import { useFleetSignal, useFleetSocket } from '../hooks/fleet-socket';
@@ -65,12 +66,13 @@ function PlanDetails({ plan, initialOpen }: { plan: ChatAgentPlan; initialOpen: 
       <strong>{plan.title}</strong>
       <span className="nw-note block">@{plan.agent.slug} · {progress}</span>
     </summary>
+    <IssueDraftReferences text={plan.title} />
     <div className="mt-2">
       <progress className="block h-2 w-full accent-acc-strong" value={counts.done} max={plan.tasks.length} aria-label={`Progresso de ${plan.title}`} aria-valuetext={progress} />
       <p className="nw-note my-1 break-words">{counts.in_progress} em progresso · {counts.waiting} aguardando</p>
       <ul aria-label={`Tarefas de ${plan.title}`} className="mt-1 space-y-1">
         {plan.tasks.map((task) => <li key={task.id} className="break-words text-sm">
-          <span className="block">{task.title}</span>
+          <span className="block"><IssueText text={task.title} /></span>
           <span className={`text-xs ${color[task.status]}`}>{label[task.status]}</span>
         </li>)}
       </ul>

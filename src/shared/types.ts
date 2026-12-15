@@ -244,6 +244,7 @@ export type FleetMessage =
   | { kind: 'chat'; message: ChatMessage }
   | { kind: 'chat-card'; messageId: number; roomId?: string }
   | { kind: 'chat-plans'; roomId?: string }
+  | { kind: 'chat-decisions'; roomId?: string }
   | { kind: 'presence'; online: OnlineClient[] }
   | { kind: 'portfolio'; portfolio: Portfolio }
   | { kind: 'ops'; ops: OpsView }
@@ -278,6 +279,68 @@ export interface ChatAgentPlan {
   tasks: ChatPlanTask[];
   createdAt: number;
   updatedAt: number;
+}
+
+export interface ChatDecision {
+  id: string;
+  roomId?: string;
+  question: string;
+  options: string[];
+  multiple: boolean;
+  selection: number[] | null;
+  issue: { id: number; title: string } | null;
+  askedBy: { slug: string; name: string };
+  createdAt: number;
+  answeredAt: number | null;
+  answerMessageId: number | null;
+}
+
+export interface ChatDecisionBlocker {
+  issueId: number;
+  title: string;
+  agentSlug: string;
+  pending: number;
+}
+
+export interface ChatDecisionPanel {
+  questions: ChatDecision[];
+  blockers: ChatDecisionBlocker[];
+}
+
+export const CHAT_ISSUE_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;
+export const CHAT_ISSUE_TYPES = ['task', 'bug', 'improvement', 'feature'] as const;
+export type ChatIssuePriority = typeof CHAT_ISSUE_PRIORITIES[number];
+export type ChatIssueType = typeof CHAT_ISSUE_TYPES[number];
+
+export interface NewChatIssueInput {
+  title: string;
+  description: string;
+  priority: ChatIssuePriority;
+  type: ChatIssueType;
+  assignee: string | null;
+  projectId: string | null;
+  dueAt?: number | null;
+}
+
+export interface ChatIssueAttachment {
+  id: string;
+  name: string;
+  size: number;
+  contentType: string;
+  createdAt: number;
+}
+
+export interface ChatIssue extends Omit<NewChatIssueInput, 'projectId' | 'dueAt'> {
+  id: number;
+  roomId?: string;
+  status: 'open' | 'in_progress' | 'done' | 'blocked';
+  blockingDecisions?: number;
+  project: { id: string; name: string } | null;
+  author: { kind: 'human' | 'agent'; name: string };
+  createdAt: number;
+  updatedAt: number;
+  dueAt: number | null;
+  attachments: ChatIssueAttachment[];
 }
 
 export type ChatCardDraft =

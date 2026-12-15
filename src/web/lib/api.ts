@@ -17,6 +17,11 @@ import type {
   ChatCardAction,
   ChatCardDraft,
   ChatCardState,
+  ChatDecision,
+  ChatDecisionPanel,
+  ChatIssue,
+  ChatIssueAttachment,
+  NewChatIssueInput,
   ChatRoom,
   DesignUpload,
   DesiredState,
@@ -112,6 +117,30 @@ export const api = {
   services: () => request<{ services: FleetService[] }>('/api/services').then((r) => r.services),
   serviceAction: (agentSlug: string, name: string, action: 'start' | 'stop' | 'restart') =>
     request<{ service: FleetService }>(`/api/services/${agentSlug}/${name}/${action}`, { method: 'POST' }).then((r) => r.service),
+  chatDecisions: (roomId?: string, signal?: AbortSignal) => request<ChatDecisionPanel>(
+    '/api/chat/decisions' + (roomId ? '?roomId=' + encodeURIComponent(roomId) : ''), { signal },
+  ),
+  answerChatDecision: (id: string, selection: number[], roomId?: string) =>
+    request<{ decision: ChatDecision; message?: ChatMessage }>('/api/chat/decisions/' + encodeURIComponent(id) + '/answer', {
+      method: 'POST', body: JSON.stringify({ selection, roomId }),
+    }),
+  issueProjects: () => request<{ projects: { id: string; name: string }[] }>('/api/chat/issues/projects').then((r) => r.projects),
+  chatIssue: (id: number, roomId?: string, signal?: AbortSignal) => request<{ issue: ChatIssue }>(
+    '/api/chat/issues/' + id + (roomId ? '?roomId=' + encodeURIComponent(roomId) : ''), { signal },
+  ).then((r) => r.issue),
+  createChatIssue: (input: NewChatIssueInput, roomId?: string) => request<{ issue: ChatIssue }>('/api/chat/issues', {
+    method: 'POST', body: JSON.stringify({ ...input, roomId }),
+  }).then((r) => r.issue),
+  uploadIssueFile: async (id: number, file: File, roomId?: string): Promise<ChatIssueAttachment> => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    const res = await fetch('/api/chat/issues/' + id + '/files' + (roomId ? '?roomId=' + encodeURIComponent(roomId) : ''), {
+      method: 'POST', credentials: 'same-origin', body: form,
+    });
+    const result = (await res.json().catch(() => null)) as { attachment?: ChatIssueAttachment; error?: string } | null;
+    if (!res.ok || !result?.attachment) throw new ApiError(res.status, result?.error ?? 'Não foi possível anexar o arquivo.');
+    return result.attachment;
+  },
   chatPlans: (roomId?: string, signal?: AbortSignal) =>
     request<{ plans: ChatAgentPlan[] }>(
       '/api/chat/plans' + (roomId ? '?roomId=' + encodeURIComponent(roomId) : ''), { signal },

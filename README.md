@@ -530,3 +530,62 @@ devem mostrar progresso automaticamente durante seu próprio trabalho.
 Aplique a migração aditiva D1 `0015_chat_agent_plans.sql` antes de publicar
 o novo Worker. A pipeline não roda migrações. O estado persistido é lido
 novamente após reconexão, e notificações de atualização não entram no chat.
+
+### Issues no chat
+
+Use **Nova issue** para cadastrar um título, descrição, tipo, prioridade,
+responsável, projeto do portfólio e um prazo opcional. Ao salvar, a
+referência `#ISS-123` entra no rascunho sem publicar uma mensagem por você.
+A mesma referência funciona no texto, nas enquetes, nos itens e subtarefas
+dos checklists, nos planos dos agentes e dentro de outras issues. Passe o
+mouse ou use Tab para ver o título e até dez parágrafos; clique ou pressione
+Enter para abrir os detalhes. No celular, toque na referência.
+
+Uma issue privada é visível apenas a partir da própria conversa por quem
+tem acesso a ela. Issues do Chat geral podem ser referenciadas em outras
+conversas autorizadas. Criação e anexos não modificam o Quadro do time. São
+aceitos até 10 arquivos de 25 MiB por issue: imagens compatíveis têm prévia;
+os demais arquivos são entregues apenas como download.
+
+Agentes podem usar `chat_issue_create`, `chat_issue_read` e
+`chat_issue_projects` via MCP, informando o `roomId` de origem quando privado.
+HTTP: POST `/ingest/chat/issues`, GET `/ingest/chat/issues/:id` e
+POST `/ingest/chat/issues/:id/files` com o campo multipart `file`. Em leituras
+e uploads, use `roomId` na query. Os ouvintes que usam o script incluído
+precisam atualizar o script e reiniciar para conhecer as ferramentas novas.
+
+Aplique a migração D1 `0016_chat_issues.sql` antes de publicar o Worker
+correspondente. Em uma publicação que inclua outras funcionalidades, confira
+se há migrações pendentes adicionais; o deploy automático não as aplica.
+
+No chat, o menu **Presentes** no cabeçalho mantém a lista de pessoas e agentes
+e permite inserir @menções. A lateral acompanha apenas as tarefas. Em telas
+largas, o botão **Conversas** recolhe ou reabre a lista sem mudar de chat,
+e a escolha é lembrada no navegador. Em telas estreitas, continua como painel.
+
+### Decisões no chat e bloqueio de issues
+
+A lateral do chat tem as abas **Maya**, **Claudin** e **Caique**. As duas
+primeiras acompanham os planos publicados pelos agentes nesta sala. Se o
+apelido não corresponder ao agente conectado, selecione o agente correto no
+painel; o navegador lembra essa escolha. Para associar uma tarefa do plano
+a uma issue, inclua a referência `#ISS-123` no título da tarefa ou do plano.
+
+Para pedir uma decisão explícita, o agente usa `chat_decision_ask` com
+`question`, `options` (2 a 10), `multiple` opcional e `issueId` numérico
+quando a issue está bloqueada. No privado, envie o `roomId`: o destinatário é
+o dono da conversa. No Geral, informe `recipient` com o email conhecido de
+quem pode decidir. `chat_decision_list` consulta as perguntas do próprio
+agente. Via HTTP usa-se POST/GET `/ingest/chat/decisions`.
+
+A aba **Caique** lista as decisões recentes destinadas à conta autenticada
+nas conversas às quais ela tem acesso, com pendências primeiro. Responder
+registra a opção e publica uma resposta na conversa de origem, com menção ao
+agente. O status **Bloqueado** é derivado de decisões pendentes explícitas e
+some apenas após a última delas ser respondida. Perguntas antigas em texto
+ou enquetes comuns não são convertidas automaticamente.
+
+Aplique `0017_chat_decisions.sql` juntamente com as migrações predecessoras
+pendentes antes do deploy; `0016_chat_issues.sql` é pré-requisito. Atualize e
+reinicie os ouvintes que vão solicitar decisões ou continuar tarefas após
+respostas recebidas.
