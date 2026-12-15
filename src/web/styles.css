@@ -1,6 +1,27 @@
 @import 'tailwindcss';
 @import './accessibility.css';
 
+/* Keep native width, touch scrolling and system high-contrast colors. */
+@media (forced-colors: none) {
+  :root {
+    --scroll-thumb: #8173a8;
+    --scroll-track: #141724;
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+  }
+
+  :root[data-ah-a11y~="contrast"] {
+    --scroll-thumb: #f0e8ff;
+    --scroll-track: #000;
+  }
+
+  @supports not (scrollbar-color: auto) {
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: var(--scroll-track); }
+    ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--acc-strong); }
+    :root[data-ah-a11y~="contrast"] ::-webkit-scrollbar-thumb:hover { background: #fff; }
+  }
+}
+
 /*
  * Nebula: the Aetherion identity (glass, one accent, stroke not fill) on a
  * navy-black field with a violet halo. Glows, never drop shadows.
