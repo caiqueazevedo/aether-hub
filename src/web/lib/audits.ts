@@ -1,0 +1,173 @@
+import type { AuditCategory, AuditCheck, AuditReport, AuditRun, AuditRunStatus, AuditSite } from '../../shared/types';
+
+export const RUN_STATUS: Record<AuditRunStatus, string> = {
+  queued: 'Na fila',
+  running: 'Rodando',
+  done: 'Concluída',
+  failed: 'Falhou',
+  cancelled: 'Cancelada',
+};
+
+export const IMPACT_LABEL: Record<string, string> = { critical: 'Crítico', high: 'Alto', medium: 'Médio', low: 'Baixo' };
+export const EFFORT_LABEL: Record<string, string> = { low: 'Baixo', medium: 'Médio', high: 'Alto' };
+export const SOURCE_LABEL: Record<string, string> = {
+  heuristic: 'heurística',
+  lighthouse: 'Lighthouse',
+  axe: 'axe-core',
+  playwright: 'navegador',
+  ai: 'IA',
+  skipped: 'não avaliado',
+  'npm-audit': 'npm audit',
+};
+
+/** Seen as "online" while it claimed something in the last minute (it polls every few seconds). */
+export const RUNNER_ONLINE_MS = 60_000;
+
+export type Tone = 'good' | 'fair' | 'poor' | 'none';
+
+export function scoreTone(score: number | null | undefined): Tone {
+  if (score === null || score === undefined) return 'none';
+  if (score >= 90) return 'good';
+  if (score >= 60) return 'fair';
+  return 'poor';
+}
+
+export const TONE_TEXT: Record<Tone, string> = { good: 'text-ok', fair: 'text-signal', poor: 'text-err', none: 'text-white/50' };
+
+export const shownScore = (score: number | null | undefined) => (score === null || score === undefined ? '–' : String(Math.round(score)));
+
+export const points = (value: number | null | undefined) => (Math.round((value ?? 0) * 10) / 10).toLocaleString('pt-BR');
+
+export function checkStatus(check: Pick<AuditCheck, 'score'>): { key: 'skip' | 'pass' | 'warn' | 'fail'; label: string } {
+  if (check.score === null) return { key: 'skip', label: 'Não avaliado' };
+  if (check.score >= 1) return { key: 'pass', label: 'OK' };
+  if (check.score >= 0.5) return { key: 'warn', label: 'Atenção' };
+  return { key: 'fail', label: 'Falhou' };
+}
+
+/** Share of the overall score a category holds in this report: its weight over the weights of the scored ones. */
+export function categoryShare(report: AuditReport, category: AuditCategory): number {
+  if (category.score === null) return 0;
+  if (typeof category.share === 'number') return category.share / 100;
+  const weights = report.weights ?? {};
+  const weightOf = (c: AuditCategory) => (typeof c.weight === 'number' ? c.weight : (weights[c.id] ?? 0));
+  const total = report.categories.filter((c) => c.score !== null).reduce((sum, c) => sum + weightOf(c), 0);
+  return total ? weightOf(category) / total : 0;
+}
+
+/** Points of the overall score each category failed to add, biggest first. */
+export function overallLosses(report: AuditReport): { category: AuditCategory; lost: number }[] {
+  return report.categories
+    .filter((c) => c.score !== null)
+    .map((category) => ({ category, lost: Math.round((100 - (category.score ?? 0)) * categoryShare(report, category) * 10) / 10 }))
+    .filter((item) => item.lost > 0)
+    .sort((a, b) => b.lost - a.lost);
+}
+
+export interface ExplainedCheck extends AuditCheck {
+  lost: number;
+  lostOverall: number;
+  weightShare: number;
+  toReach100: string;
+}
+
+function toReach100(check: AuditCheck): string {
+  if (check.score === null) return 'Não entrou na nota: a verificação não pôde ser feita nesta execução.';
+  if (check.score >= 1) return 'Nada a fazer: passou.';
+  const parts: string[] = [];
+  if (check.details) parts.push(check.details.trim().replace(/\.?$/, '.'));
+  parts.push(check.recommendation ? check.recommendation.trim().replace(/\.?$/, '.') : `Corrija o que fez "${check.title}" falhar nas páginas e itens listados.`);
+  return parts.join(' ');
+}
+
+/**
+ * What each check cost the category and the overall score. Reports from
+ * auditor 0.2 carry these numbers; older ones get them computed the same way.
+ */
+export function explainChecks(report: AuditReport, category: AuditCategory): ExplainedCheck[] {
+  const scored = category.checks.filter((c) => c.score !== null);
+  const total = scored.reduce((sum, c) => sum + c.weight, 0);
+  const share = categoryShare(report, category);
+  const round = (v: number) => Math.round(v * 10) / 10;
+  return category.checks
+    .map((check): ExplainedCheck => {
+      const lost = check.lost ?? (check.score === null || !total ? 0 : round((100 * check.weight * (1 - check.score)) / total));
+      return {
+        ...check,
+        lost,
+        lostOverall: check.lostOverall ?? round(lost * share),
+        weightShare: check.weightShare ?? (check.score === null || !total ? 0 : round((100 * check.weight) / total)),
+        toReach100: check.toReach100 ?? toReach100(check),
+      };
+    })
+    .sort((a, b) => b.lost - a.lost || (a.score ?? 2) - (b.score ?? 2));
+}
+
+/** Per-category change against an earlier run; null where either side has no score. */
+export function scoreDelta(current: number | null | undefined, previous: number | null | undefined): number | null {
+  if (current === null || current === undefined || previous === null || previous === undefined) return null;
+  return Math.round(current) - Math.round(previous);
+}
+
+export function formatDelta(delta: number | null): string {
+  if (delta === null) return '';
+  if (delta === 0) return '=';
+  return delta > 0 ? `+${delta}` : `−${Math.abs(delta)}`;
+}
+
+export function isOpen(run: Pick<AuditRun, 'status'> | null | undefined): boolean {
+  return run?.status === 'queued' || run?.status === 'running';
+}
+
+/** Sites with something open first, then worst score first, so what needs attention leads. */
+export function sortSites(sites: AuditSite[]): AuditSite[] {
+  return [...sites].sort((a, b) => {
+    const open = Number(isOpen(b.lastRun)) - Number(isOpen(a.lastRun));
+    if (open) return open;
+    const sa = a.lastScored?.score ?? Number.POSITIVE_INFINITY;
+    const sb = b.lastScored?.score ?? Number.POSITIVE_INFINITY;
+    return sa - sb || a.name.localeCompare(b.name, 'pt-BR');
+  });
+}
+
+export function upsertRun(runs: AuditRun[], run: AuditRun, limit = 30): AuditRun[] {
+  const rest = runs.filter((r) => r.id !== run.id);
+  return [run, ...rest].sort((a, b) => b.createdAt - a.createdAt).slice(0, limit);
+}
+
+/** Applies a pushed run to the site cards: it becomes the last run, and the last scored one when done. */
+export function applyRunToSites(sites: AuditSite[], run: AuditRun): AuditSite[] {
+  return sites.map((site) => {
+    if (site.slug !== run.siteSlug) return site;
+    const lastRun = !site.lastRun || site.lastRun.id === run.id || run.createdAt >= site.lastRun.createdAt ? run : site.lastRun;
+    const lastScored =
+      run.status === 'done' && (!site.lastScored || site.lastScored.id === run.id || (run.finishedAt ?? 0) >= (site.lastScored.finishedAt ?? 0))
+        ? run
+        : site.lastScored;
+    return { ...site, lastRun, lastScored };
+  });
+}
+
+/** Reads a report.json the owner picked: the whole object, or `{ report }` as the API returns it. */
+export function parseReportFile(text: string): AuditReport {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error('O arquivo não é um JSON válido.');
+  }
+  const candidate = (value && typeof value === 'object' && 'report' in value ? (value as { report: unknown }).report : value) as Partial<AuditReport> | null;
+  if (!candidate || typeof candidate.url !== 'string' || !candidate.overall || !Array.isArray(candidate.categories)) {
+    throw new Error('Não parece um report.json do auditor: faltam url, overall ou categories.');
+  }
+  return candidate as AuditReport;
+}
+
+/** The command that starts the PC runner, with a placeholder for the token the owner keeps. */
+export function runnerCommand(origin: string, auditorPath = 'G:\\auditor'): string {
+  return `node scripts/audit-runner.mjs --hub ${origin} --token <token do agente> --auditor ${auditorPath}`;
+}
+
+export function isRunnerOnline(seenAt: number, now = Date.now()): boolean {
+  return now - seenAt < RUNNER_ONLINE_MS;
+}

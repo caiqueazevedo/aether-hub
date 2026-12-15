@@ -246,7 +246,8 @@ export type FleetMessage =
   | { kind: 'chat-plans'; roomId?: string }
   | { kind: 'presence'; online: OnlineClient[] }
   | { kind: 'portfolio'; portfolio: Portfolio }
-  | { kind: 'ops'; ops: OpsView };
+  | { kind: 'ops'; ops: OpsView }
+  | { kind: 'audit'; run: AuditRun };
 
 // --- Chat and connections ---------------------------------------------------
 
@@ -472,4 +473,179 @@ export interface FleetService {
   desiredAt: number;
   restartRequestedAt: number | null;
   reportedAt: number;
+}
+
+// --- Site audits --------------------------------------------------------------
+
+export const AUDIT_CATEGORIES = [
+  { id: 'seo', name: 'SEO' },
+  { id: 'security', name: 'Segurança' },
+  { id: 'performance', name: 'Velocidade' },
+  { id: 'accessibility', name: 'Acessibilidade' },
+  { id: 'technical', name: 'Técnico' },
+  { id: 'privacy', name: 'Privacidade/LGPD' },
+  { id: 'mobile', name: 'Mobile' },
+  { id: 'responsive', name: 'Responsividade' },
+  { id: 'images', name: 'Imagens' },
+  { id: 'code', name: 'Código' },
+  { id: 'usability', name: 'Usabilidade' },
+  { id: 'text', name: 'Texto' },
+] as const;
+export type AuditCategoryId = (typeof AUDIT_CATEGORIES)[number]['id'];
+
+export const AUDIT_RUN_STATUSES = ['queued', 'running', 'done', 'failed', 'cancelled'] as const;
+export type AuditRunStatus = (typeof AUDIT_RUN_STATUSES)[number];
+
+export const RESPONSIVE_PRESETS = ['full', 'quick', 'off'] as const;
+export type ResponsivePreset = (typeof RESPONSIVE_PRESETS)[number];
+
+/** What the runner passes to the auditor CLI; anything left out keeps the CLI's default. */
+export interface AuditOptions {
+  maxPages?: number;
+  responsive?: ResponsivePreset;
+  categories?: AuditCategoryId[];
+  lighthouse?: boolean;
+  ai?: boolean;
+  externalLinks?: boolean;
+}
+
+export interface AuditCategoryScore {
+  id: string;
+  name: string;
+  score: number | null;
+  grade: string;
+  weight: number | null;
+}
+
+export interface AuditRun {
+  id: string;
+  siteSlug: string;
+  status: AuditRunStatus;
+  /** `hub`: queued here and run by the PC; `import`: a report.json sent by hand. */
+  origin: 'hub' | 'import';
+  requestedBy: string;
+  options: AuditOptions;
+  cancelRequested: boolean;
+  runner: string | null;
+  logTail: string[];
+  error: string | null;
+  score: number | null;
+  grade: string | null;
+  mode: string | null;
+  pages: number | null;
+  categories: AuditCategoryScore[];
+  createdAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+export interface AuditSite {
+  slug: string;
+  name: string;
+  url: string;
+  startCommand: string | null;
+  cwd: string | null;
+  options: AuditOptions;
+  createdAt: number;
+  updatedAt: number;
+  lastRun: AuditRun | null;
+  /** The newest finished run with a score, for the card's grade. */
+  lastScored: AuditRun | null;
+}
+
+export interface AuditRunner {
+  slug: string;
+  name: string;
+  seenAt: number;
+}
+
+export interface AuditOverview {
+  sites: AuditSite[];
+  runs: AuditRun[];
+  runners: AuditRunner[];
+}
+
+export type AuditImpact = 'critical' | 'high' | 'medium' | 'low';
+export type AuditEffort = 'low' | 'medium' | 'high';
+
+/** One check of report.json, as the auditor writes it (v0.2 adds `lost`, `weightShare` and `toReach100`). */
+export interface AuditCheck {
+  id: string;
+  title: string;
+  weight: number;
+  score: number | null;
+  impact?: AuditImpact;
+  effort?: AuditEffort;
+  details?: string;
+  recommendation?: string;
+  pages?: string[];
+  items?: unknown[];
+  source?: string;
+  lost?: number;
+  lostOverall?: number;
+  weightShare?: number;
+  toReach100?: string;
+}
+
+export interface AuditResponsiveData {
+  kind: 'responsive';
+  checkIds: { id: string; title: string }[];
+  classes: Record<string, { name: string; scenarios: number; passed: number; portrait: number; landscape: number }>;
+  scenarios: {
+    id?: string;
+    label: string;
+    deviceClass: string;
+    viewport: { width: number; height: number };
+    dpr?: number;
+    pages: { url?: string; error?: string | null; checks?: Record<string, 'pass' | 'fail' | string> }[];
+  }[];
+  errors?: string[];
+}
+
+export interface AuditCategory {
+  id: string;
+  name: string;
+  score: number | null;
+  grade?: string;
+  weight?: number;
+  share?: number;
+  checks: AuditCheck[];
+  data?: AuditResponsiveData | Record<string, unknown> | null;
+}
+
+export interface AuditImprovement {
+  category: string;
+  categoryName: string;
+  id: string;
+  title: string;
+  impact: AuditImpact;
+  effort: AuditEffort;
+  details?: string;
+  recommendation?: string;
+  pages?: string[];
+  overallGain: number;
+  categoryGain?: number;
+  priority?: number;
+}
+
+export interface AuditReport {
+  tool?: { name: string; version: string };
+  url: string;
+  startedAt?: string;
+  finishedAt?: string;
+  mode?: string;
+  pagesAudited?: { url: string; finalUrl?: string; status?: number; title?: string }[];
+  overall: { score: number | null; grade: string };
+  weights?: Record<string, number>;
+  categories: AuditCategory[];
+  improvements?: AuditImprovement[];
+  notes?: string[];
+}
+
+export interface AuditRunDetail {
+  run: AuditRun;
+  site: AuditSite;
+  report: AuditReport | null;
+  /** The site's run finished just before this one, to show what changed. */
+  previous: AuditRun | null;
 }
