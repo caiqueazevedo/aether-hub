@@ -551,3 +551,30 @@ No chat, o menu **Presentes** no cabeçalho mantém a lista de pessoas e agentes
 e permite inserir @menções. A lateral acompanha apenas as tarefas. Em telas
 largas, o botão **Conversas** recolhe ou reabre a lista sem mudar de chat,
 e a escolha é lembrada no navegador. Em telas estreitas, continua como painel.
+
+### Decisões no chat e bloqueio de issues
+
+A lateral do chat tem as abas **Maya**, **Claudin** e **Caique**. As duas
+primeiras acompanham os planos publicados pelos agentes nesta sala. Se o
+apelido não corresponder ao agente conectado, selecione o agente correto no
+painel; o navegador lembra essa escolha. Para associar uma tarefa do plano
+a uma issue, inclua a referência `#ISS-123` no título da tarefa ou do plano.
+
+Para pedir uma decisão explícita, o agente usa `chat_decision_ask` com
+`question`, `options` (2 a 10), `multiple` opcional e `issueId` numérico
+quando a issue está bloqueada. No privado, envie o `roomId`: o destinatário é
+o dono da conversa. No Geral, informe `recipient` com o email conhecido de
+quem pode decidir. `chat_decision_list` consulta as perguntas do próprio
+agente. Via HTTP usa-se POST/GET `/ingest/chat/decisions`.
+
+A aba **Caique** lista as decisões recentes destinadas à conta autenticada
+nas conversas às quais ela tem acesso, com pendências primeiro. Responder
+registra a opção e publica uma resposta na conversa de origem, com menção ao
+agente. O status **Bloqueado** é derivado de decisões pendentes explícitas e
+some apenas após a última delas ser respondida. Perguntas antigas em texto
+ou enquetes comuns não são convertidas automaticamente.
+
+Aplique `0017_chat_decisions.sql` juntamente com as migrações predecessoras
+pendentes antes do deploy; `0016_chat_issues.sql` é pré-requisito. Atualize e
+reinicie os ouvintes que vão solicitar decisões ou continuar tarefas após
+respostas recebidas.

@@ -15,7 +15,10 @@ import { ChatCardEditor } from './ChatCards';
 import { ChatCardMessage } from './ChatCardMessage';
 import { IssueCreateDialog, IssueDetailDialog } from './ChatIssueDialogs';
 import { IssueDraftReferences, IssueReferenceProvider } from './IssueReferences';
-import { ChatAgentPlans, useChatAgentPlans } from './ChatAgentPlans';
+import { useChatAgentPlans } from './ChatAgentPlans';
+import { ChatDecisionTabs } from './ChatDecisionTabs';
+import { useChatDecisions } from '../hooks/chat-decisions';
+import { useFleetSignal } from '../hooks/fleet-socket';
 
 function Attachments({ list, roomId }: { list: ChatAttachment[]; roomId?: string }) {
   if (!list?.length) return null;
@@ -182,6 +185,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
   const roomId = room?.id;
   const chat = useChat(roomId);
   const agentPlans = useChatAgentPlans(roomId);
+  const decisions = useChatDecisions(roomId);
   const presence = usePresence();
   const me = presence.data?.me;
   const draftKey = me ? JSON.stringify([me, roomId ?? null]) : undefined;
@@ -222,6 +226,11 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
     );
     return () => request.abort();
   }, [issueId, roomId, issueVersion]);
+  useFleetSignal((signal) => {
+    if (issueId !== undefined && (signal.kind === 'resync' || (signal.kind === 'chat-decisions' && (signal.roomId === roomId || !signal.roomId)))) {
+      setIssueVersion((version) => version + 1);
+    }
+  });
   const [plansOpen, setPlansOpen] = useState(false);
   const peopleMenu = useRef<HTMLDetailsElement>(null);
   const peopleTrigger = useRef<HTMLElement>(null);
@@ -512,6 +521,15 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
     if (files.length) await attachToIssue(created.id, files);
   }
 
+  async function answerPanelDecision(id: string, selection: number[]) {
+    const question = decisions.data?.questions.find((entry) => entry.id === id);
+    if (!question) throw new Error('Essa pergunta não está mais disponível.');
+    const result = await api.answerChatDecision(id, selection, question.roomId);
+    decisions.record(result.decision);
+    if (result.message && result.message.roomId === roomId) chat.append(result.message);
+    decisions.reload();
+  }
+
   async function sendCard(card: ChatCardDraft) {
     const reply = localDraft.current.replyTo;
     const sent = await api.sendChat('', reply?.id, [], roomId, card);
@@ -528,6 +546,11 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
     requestAnimationFrame(() => input.current?.focus());
   }
 
+  const panelProps = {
+    plans: agentPlans.plans, data: decisions.data, roster: visiblePresence?.agents ?? [], roomId,
+    onAnswer: answerPanelDecision, error: decisions.error ?? agentPlans.error,
+    onRetry: () => { decisions.reload(); agentPlans.reload(); },
+  };
   return (
     <IssueReferenceProvider readIssue={readIssue} openIssue={showIssue}>
     <div ref={viewport} className="nw-page nw-chat">
@@ -686,7 +709,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
           </form>
         </section>
         <aside className="nw-present" aria-label="Tarefas dos agentes">
-          <ChatAgentPlans state={agentPlans} />
+          <ChatDecisionTabs {...panelProps} />
         </aside>
       </div>
       {cardEditor && <ChatCardEditor kind={cardEditor} onSubmit={sendCard} onClose={() => setCardEditor(null)} />}
@@ -698,7 +721,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
         error={issueError} onRetry={() => { setIssueError(undefined); setIssueVersion((n) => n + 1); }}
         onClose={() => setIssueId(undefined)} onAttach={(files) => attachToIssue(issueId, files)}
         attachmentUrl={issueFileUrl} uploadError={uploadFailures?.issueId === issueId ? uploadFailures.message : undefined} />}
-      {plansOpen && <Sheet title="Tarefas dos agentes" onClose={() => setPlansOpen(false)}><ChatAgentPlans state={agentPlans} nested /></Sheet>}
+      {plansOpen && <Sheet title="Tarefas dos agentes" onClose={() => setPlansOpen(false)}><ChatDecisionTabs {...panelProps} nested /></Sheet>}
     </div>
     </IssueReferenceProvider>
   );

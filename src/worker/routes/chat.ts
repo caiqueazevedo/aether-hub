@@ -6,11 +6,12 @@ import { listTasks } from '../backlog';
 import { ChatQuery, listChat, NewChatMessage, sendChat } from '../chat';
 import { applyCardAction, CardAction, cardActor, getCard, getCardState } from '../chat-cards';
 import { RoomId, canUseRoom, createRoom, isPerson, listRooms, NewRoom, renameRoom, RoomTitle } from '../chat-rooms';
+import { AnswerChatDecision, answerChatDecision, askChatDecision, listAgentDecisions, NewChatDecision, readDecisionPanel } from '../chat-decisions';
 import { ChangeChatPlanTask, changeChatPlanTask, createChatPlan, listChatPlans, NewChatPlan } from '../chat-plans';
 import { addIssueFile, createIssue, findIssue, IssueNumber, listIssueProjects, NewChatIssue, serveIssueFile } from '../chat-issues';
 import { serveMedia, storeUpload } from '../chat-media';
 import type { HubEnv } from '../env';
-import { CHAT_TAG, MULTICHAT_TAG, fleetRoom, joinRoom, pushChat, pushChatCard, pushChatPlans } from '../fleet-room';
+import { CHAT_TAG, MULTICHAT_TAG, fleetRoom, joinRoom, pushChat, pushChatCard, pushChatPlans, pushChatDecisions } from '../fleet-room';
 import { handleMcp } from '../mcp';
 import { buildPresence, touchAgent, touchMember } from '../presence';
 
@@ -84,6 +85,33 @@ export const chatApiRoutes = new Hono<HubEnv>();
 
 chatApiRoutes.use('*', requireAccess);
 chatApiRoutes.get('/chat/plans', (c) => readPlans(c, { kind: 'human', id: c.get('userEmail') }));
+chatApiRoutes.get('/chat/decisions', async (c) => {
+  c.header('Cache-Control', 'private, no-store');
+  const id = c.get('userEmail');
+  if (!isPerson(id)) return c.json({ error: 'Apenas pessoas podem consultar decisões destinadas a elas' }, 403);
+  const roomId = await issueRoom(c, { kind: 'human', id }, c.req.query('roomId'));
+  if (roomId instanceof Response) return roomId;
+  return c.json(await readDecisionPanel(c.env.DB, id, roomId));
+});
+
+chatApiRoutes.post('/chat/decisions/:id/answer', async (c) => {
+  c.header('Cache-Control', 'private, no-store');
+  const id = c.get('userEmail');
+  if (!isPerson(id)) return c.json({ error: 'Apenas o destinatário pode responder' }, 403);
+  const raw: unknown = await c.req.json().catch(() => null);
+  const parsed = AnswerChatDecision.safeParse({ ...(raw && typeof raw === 'object' ? raw : {}), id: c.req.param('id') });
+  if (!parsed.success) return c.json({ error: 'Informe opções válidas para a pergunta' }, 400);
+  const roomId = await issueRoom(c, { kind: 'human', id }, parsed.data.roomId);
+  if (roomId instanceof Response) return roomId;
+  const result = await answerChatDecision(c.env.DB, id, parsed.data);
+  if ('error' in result) return c.json({ error: result.error }, result.status);
+  if (result.message) {
+    pushChat(c.executionCtx, c.env, result.message);
+    pushChatDecisions(c.executionCtx, c.env, roomId);
+  }
+  return c.json(result);
+});
+
 chatApiRoutes.get('/chat/issues/projects', async (c) => c.json({ projects: await listIssueProjects(c.env.DB) }));
 chatApiRoutes.post('/chat/issues', (c) => {
   const name = c.get('userEmail');
@@ -164,6 +192,27 @@ chatIngestRoutes.on(['GET', 'PATCH'], '/messages/:id/card', (c) =>
   handleCard(c, { kind: 'agent', id: c.get('agent').id }));
 
 chatIngestRoutes.get('/plans', (c) => readPlans(c, { kind: 'agent', id: c.get('agent').id }));
+chatIngestRoutes.get('/decisions', async (c) => {
+  c.header('Cache-Control', 'private, no-store');
+  const id = c.get('agent').id;
+  const roomId = await issueRoom(c, { kind: 'agent', id }, c.req.query('roomId'));
+  if (roomId instanceof Response) return roomId;
+  return c.json({ questions: await listAgentDecisions(c.env.DB, id, roomId) });
+});
+
+chatIngestRoutes.post('/decisions', async (c) => {
+  const parsed = NewChatDecision.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Informe uma pergunta e de 2 a 10 opções diferentes' }, 400);
+  const agent = c.get('agent');
+  const roomId = await issueRoom(c, { kind: 'agent', id: agent.id }, parsed.data.roomId);
+  if (roomId instanceof Response) return roomId;
+  const result = await askChatDecision(c.env.DB, agent, parsed.data);
+  if ('error' in result) return c.json({ error: result.error }, result.status);
+  pushChat(c.executionCtx, c.env, result.message);
+  pushChatDecisions(c.executionCtx, c.env, roomId);
+  return c.json({ decision: result.decision }, 201);
+});
+
 chatIngestRoutes.get('/issues/projects', async (c) => c.json({ projects: await listIssueProjects(c.env.DB) }));
 chatIngestRoutes.post('/issues', (c) => {
   const agent = c.get('agent');

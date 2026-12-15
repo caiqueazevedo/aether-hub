@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatAgentPlan, ChatIssue, ChatMessage, ChatRoom, FleetMessage, Presence } from '../../shared/types';
+import type { ChatAgentPlan, ChatDecisionPanel, ChatIssue, ChatMessage, ChatRoom, FleetMessage, Presence } from '../../shared/types';
 import { FleetSocketProvider } from '../hooks/fleet-socket';
 import { mcpCommand, mergeMessages, splitMentions } from '../lib/chat';
 import { api } from '../lib/api';
@@ -58,7 +58,7 @@ const simulatedIssue: ChatIssue = {
   project: { id: 'portal', name: 'Portal' }, attachments: [],
 };
 
-function serve(messages: ChatMessage[] = [], plans: () => ChatAgentPlan[] = () => []) {
+function serve(messages: ChatMessage[] = [], plans: () => ChatAgentPlan[] = () => [], decisions: ChatDecisionPanel = { questions: [], blockers: [] }) {
   const calls: Call[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
@@ -66,6 +66,16 @@ function serve(messages: ChatMessage[] = [], plans: () => ChatAgentPlan[] = () =
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body;
     calls.push({ method, url, body });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+    if (url.startsWith('/api/chat/decisions?') || url === '/api/chat/decisions') return json(decisions);
+    if (url.startsWith('/api/chat/decisions/') && method === 'POST') {
+      const [question] = decisions.questions;
+      if (!question) return json({}, 404);
+      const reply = (body as { selection: number[] }).selection;
+      const message = msg({ id: 201, roomId: question.roomId, text: 'Decisão registrada: ' + question.options[reply[0]] });
+      decisions.questions[0] = { ...question, selection: reply, answeredAt: Date.now(), answerMessageId: message.id };
+      decisions.blockers = [];
+      return json({ decision: decisions.questions[0], message });
+    }
     if (url === '/api/chat/issues/projects') return json({ projects: [{ id: 'portal', name: 'Portal' }] });
     if (url === '/api/chat/issues' && method === 'POST') return json({ issue: simulatedIssue }, 201);
     if (url === '/api/chat/issues/27') return json({ issue: simulatedIssue });
@@ -306,6 +316,7 @@ it('acompanha o progresso dos agentes na lateral sem misturar o menu de presente
   const user = userEvent.setup();
   renderView(<ChatView />);
   const area = await screen.findByRole('region', { name: 'Planos de tarefas dos agentes' });
+  await user.selectOptions(await within(area).findByRole('combobox', { name: 'Agente de Maya' }), 'gerente');
   expect(await within(area).findByText('Revisar chat')).toBeInTheDocument();
   expect(await within(area).findByText('Aguardando', { exact: true })).toBeInTheDocument();
   expect(screen.getByText('Presentes', { selector: 'summary' })).toBeInTheDocument();
@@ -383,7 +394,7 @@ it('abre Presentes no cabeçalho e insere @menção no rascunho sem ocupar a lat
   await user.click(await within(people).findByRole('button', { name: 'Mencionar @gerente' }));
   expect(summary.closest('details')).not.toHaveAttribute('open');
   expect(screen.getByRole('textbox', { name: 'Mensagem' })).toHaveValue('@gerente ');
-  expect(screen.getByRole('complementary', { name: 'Tarefas dos agentes' })).not.toHaveTextContent('Gerente');
+  expect(within(screen.getByRole('complementary', { name: 'Tarefas dos agentes' })).queryByRole('button', { name: 'Mencionar @gerente' })).not.toBeInTheDocument();
 });
 
 
@@ -408,4 +419,33 @@ it('mantém formatação, cartões, anexos e gravação na mesma faixa acima da 
   await user.click(within(controls).getByRole('button', { name: 'Prévia' }));
   const preview = within(controls).getByRole('region', { name: 'Prévia da mensagem' });
   expect(within(controls).getByRole('button', { name: 'Gravar áudio' }).compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+
+it('responde pela aba Caique, atualiza o contexto e retira o bloqueio da tarefa', async () => {
+  const now = Date.now();
+  const plan: ChatAgentPlan = {
+    id: 'plano-bloqueado', title: 'Implementação', agent: { slug: 'gerente', name: 'Gerente' }, createdAt: now, updatedAt: now,
+    tasks: [{ id: 'tarefa-27', title: 'Ajustar #ISS-27', status: 'in_progress', updatedAt: now }],
+  };
+  const data: ChatDecisionPanel = {
+    blockers: [{ issueId: 27, title: 'Ajustar busca', agentSlug: 'gerente', pending: 1 }],
+    questions: [{ id: 'q1', question: 'Qual caminho?', options: ['Continuar', 'Aguardar'], multiple: false,
+      selection: null, issue: { id: 27, title: 'Ajustar busca' }, askedBy: plan.agent, createdAt: now, answeredAt: null, answerMessageId: null }],
+  };
+  const calls = serve([], () => [plan], data);
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  const area = await screen.findByRole('region', { name: 'Planos de tarefas dos agentes' });
+  await user.selectOptions(await within(area).findByRole('combobox', { name: 'Agente de Maya' }), 'gerente');
+  expect(await within(area).findByText('Bloqueado', { exact: true })).toBeInTheDocument();
+  await user.click(within(area).getByRole('tab', { name: /Caique/ }));
+  await user.click(await within(area).findByRole('radio', { name: 'Continuar' }));
+  await user.click(within(area).getByRole('button', { name: 'Responder' }));
+  expect(await within(area).findByText('Respondida')).toBeInTheDocument();
+  expect(await screen.findByText('Decisão registrada: Continuar')).toBeInTheDocument();
+  expect(calls).toContainEqual({ method: 'POST', url: '/api/chat/decisions/q1/answer', body: { selection: [0] } });
+  await user.click(within(area).getByRole('tab', { name: 'Maya' }));
+  expect(await within(area).findByText('Em progresso', { exact: true })).toBeInTheDocument();
+  expect(within(area).queryByText('Bloqueado', { exact: true })).not.toBeInTheDocument();
 });

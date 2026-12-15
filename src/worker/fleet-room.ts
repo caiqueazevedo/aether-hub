@@ -89,7 +89,7 @@ export class FleetRoom extends DurableObject<Bindings> {
       const tag = tags.find((t) => t in TAG_KINDS);
       if (tag && !TAG_KINDS[tag].has(message.kind)) continue;
       // Older listeners do not preserve conversation IDs when they reply.
-      const privateRoom = message.kind === 'chat' ? message.message.roomId : (message.kind === 'chat-card' || message.kind === 'chat-plans') ? message.roomId : undefined;
+      const privateRoom = message.kind === 'chat' ? message.message.roomId : (message.kind === 'chat-card' || message.kind === 'chat-plans' || message.kind === 'chat-decisions') ? message.roomId : undefined;
       if (privateRoom) {
         if (!audience || tag === CHAT_TAG || tag === TEAM_TAG) continue;
         const identity = ws.deserializeAttachment() as Attachment | null;
@@ -117,6 +117,10 @@ export class FleetRoom extends DurableObject<Bindings> {
 
   publishChatPlans(roomId?: string, audience?: ChatAudience): number {
     return this.broadcast({ kind: 'chat-plans', ...(roomId ? { roomId } : {}) }, undefined, audience);
+  }
+
+  publishChatDecisions(roomId?: string, audience?: ChatAudience): number {
+    return this.broadcast({ kind: 'chat-decisions', ...(roomId ? { roomId } : {}) }, undefined, audience);
   }
 
   /** Everyone with a socket open, one entry per person or agent however many tabs. */
@@ -200,6 +204,13 @@ export function pushChatPlans(ctx: { waitUntil(promise: Promise<unknown>): void 
     const audience = roomId ? await roomAudience(env.DB, roomId) : null;
     await fleetRoom(env).publishChatPlans(roomId, audience ?? undefined);
   })().catch((err) => console.error('[agent-hub] atualização de planos do chat falhou', err)));
+}
+
+export function pushChatDecisions(ctx: { waitUntil(promise: Promise<unknown>): void }, env: Bindings, roomId?: string): void {
+  ctx.waitUntil((async () => {
+    const audience = roomId ? await roomAudience(env.DB, roomId) : null;
+    await fleetRoom(env).publishChatDecisions(roomId, audience ?? undefined);
+  })().catch((err) => console.error('[agent-hub] atualização de decisões falhou', err)));
 }
 
 /** Forwards an authenticated upgrade to the room, with the tag and identity only the Worker may set. */
