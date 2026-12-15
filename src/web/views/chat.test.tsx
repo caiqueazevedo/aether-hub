@@ -359,7 +359,12 @@ it('recolhe e reabre Conversas sem perder a mensagem em edição', async () => {
   let field = screen.getByRole('textbox', { name: 'Mensagem' });
   await user.clear(field);
   await user.type(field, 'Não perder');
-  await user.click(screen.getByRole('button', { name: 'Recolher conversas' }));
+  expect(screen.queryByText(/Enter envia/)).not.toBeInTheDocument();
+  const sidebar = screen.getByRole('complementary', { name: 'Conversas' });
+  const close = within(sidebar).getByRole('button', { name: 'Recolher conversas' });
+  expect(close).toHaveAttribute('aria-expanded', 'true');
+  await user.click(close);
+  expect(screen.getByRole('button', { name: 'Mostrar conversas' })).toHaveFocus();
   expect(screen.queryByRole('navigation', { name: 'Lista de chats' })).not.toBeInTheDocument();
   expect(field).toHaveValue('Não perder');
   view.unmount();
@@ -368,6 +373,7 @@ it('recolhe e reabre Conversas sem perder a mensagem em edição', async () => {
   expect(screen.getByRole('button', { name: 'Mostrar conversas' })).toHaveAttribute('aria-expanded', 'false');
   await user.click(screen.getByRole('button', { name: 'Mostrar conversas' }));
   expect(screen.getByRole('navigation', { name: 'Lista de chats' })).toBeInTheDocument();
+  expect(within(screen.getByRole('complementary', { name: 'Conversas' })).getByRole('button', { name: 'Recolher conversas' })).toHaveFocus();
   expect(field).toHaveValue('Não perder');
 });
 

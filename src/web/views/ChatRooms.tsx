@@ -73,9 +73,20 @@ export function ChatRooms({ children }: {
     try { return localStorage.getItem(ROOM_INDEX_PREF) === '1'; } catch { return false; }
   });
   const sidebarId = useId();
+  const closeSidebarButton = useRef<HTMLButtonElement>(null);
+  const openSidebarButton = useRef<HTMLButtonElement>(null);
+  const restoreToggleFocus = useRef(false);
   useEffect(() => {
     try { localStorage.setItem(ROOM_INDEX_PREF, collapsed ? '1' : '0'); } catch { /* storage can be disabled */ }
+    if (restoreToggleFocus.current) {
+      restoreToggleFocus.current = false;
+      (collapsed ? openSidebarButton : closeSidebarButton).current?.focus();
+    }
   }, [collapsed]);
+  const toggleSidebar = () => {
+    restoreToggleFocus.current = true;
+    setCollapsed((value) => !value);
+  };
   const [editor, setEditor] = useState<Editor | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const request = useRef(0);
@@ -155,17 +166,26 @@ export function ChatRooms({ children }: {
     {error && <p className="nw-note" role="alert">Não foi possível carregar os chats. <button type="button" className="nw-link" onClick={() => void reload()}>Tentar novamente</button></p>}
   </div>;
   const toolbar = <>
-    <button type="button" className="nw-control nw-conversations-toggle" aria-expanded={!collapsed} aria-controls={sidebarId}
-      aria-label={collapsed ? 'Mostrar conversas' : 'Recolher conversas'} onClick={() => setCollapsed((value) => !value)}>
-      {collapsed ? <PanelLeftOpen className="size-4" aria-hidden /> : <PanelLeftClose className="size-4" aria-hidden />} Conversas
-    </button>
+    {collapsed && <button ref={openSidebarButton} type="button" className="nw-control nw-conversations-toggle"
+      aria-expanded={false} aria-controls={sidebarId} aria-label="Mostrar conversas" onClick={toggleSidebar}>
+      <PanelLeftOpen className="size-4" aria-hidden /> Conversas
+    </button>}
     <button type="button" className="nw-control nw-conversations-trigger" aria-haspopup="dialog"
       onClick={() => setMobileList(true)}><MessageSquare className="size-4" aria-hidden /> Conversas</button>
   </>;
 
   return <div className="nw-page nw-chat-container"><div className={`nw-chat-workspace${collapsed ? ' is-conversations-collapsed' : ''}`} ref={workspace}>
     <aside id={sidebarId} className="nw-room-index" aria-label="Conversas" hidden={collapsed}>
-      <h2>Conversas</h2>{!mobileList && !collapsed && list}
+      {!collapsed && <>
+        <div className="nw-room-index-heading">
+          <h2>Conversas</h2>
+          <button ref={closeSidebarButton} type="button" className="nw-control nw-room-index-toggle"
+            aria-expanded={true} aria-controls={sidebarId} aria-label="Recolher conversas" title="Recolher conversas" onClick={toggleSidebar}>
+            <PanelLeftClose className="size-4" aria-hidden />
+          </button>
+        </div>
+        {!mobileList && list}
+      </>}
     </aside>
     {id !== null && !room
       ? <section className="nw-room-unavailable">{toolbar}
