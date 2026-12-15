@@ -356,6 +356,57 @@ A página inicial (`/`) é o cockpit; os segmentos foram para `/segmentos`.
   - `node scripts/cockpit-sync.mjs --once` roda uma vez e sai.
   - Variáveis: `HUB_URL`, `BACKLOG_DIR`, `MONITOR_URL`.
 
+## Auditoria
+
+A página **Auditoria** (`/auditoria`) usa o [auditor](https://github.com/caiqueazevedo/auditor)
+para dar nota de 0 a 100 aos sites, por categoria, com o que falta para 100.
+
+- O hub guarda os sites, a fila e os relatórios no D1 (migração `0014_audits.sql`).
+  O auditor precisa de navegador, Lighthouse e acesso ao `localhost`, então
+  **roda no PC**, pelo executor abaixo. O Worker não roda auditoria.
+- **Sites:** endereço, nome, opções (páginas, responsividade, categorias,
+  Lighthouse, IA, links externos) e, opcionalmente, o comando e a pasta para
+  subir o site quando ele estiver fora do ar.
+- **Auditar agora** põe na fila. O cartão mostra a saída do auditor ao vivo e
+  permite cancelar.
+- **Relatório** (`/auditoria/r/<id>`): nota geral e diferença para a anterior,
+  "O que faltou para 100" por categoria, "O que fazer primeiro", e cada
+  verificação com nota, peso, pontos perdidos e o que fazer para chegar a 100.
+  Na responsividade, os cenários aprovados por aparelho e os que falharam.
+- **Importar relatório** sobe um `report.json` que já está no PC (pasta
+  `reports/` do auditor). Relatórios antigos, sem os números da v0.2, têm esses
+  números calculados na página.
+
+### Executor no PC
+
+```powershell
+node scripts/audit-runner.mjs --hub https://<hub> --token ah_... --auditor G:\auditor --chrome-path "C:\Program Files\Google\Chrome\Application\chrome.exe"
+```
+
+- O token é o de um agente de runtime (crie em **Conexões**). O executor
+  aparece como "Executor ligado" na página enquanto está rodando.
+- A cada 5 s pega a próxima auditoria da fila, roda `node <auditor>/src/cli.js`
+  com as opções do site, manda a saída para o hub e, no fim, o `report.json`.
+  Relatórios acima de 1,9 MB vão reduzidos (listas longas cortadas); o completo,
+  com HTML e capturas, fica em `<auditor>/reports`, que o `npm run ui` do
+  auditor mostra.
+- O comando de start salvo no site **só roda** se o executor for iniciado com
+  `--allow-start`. Sem isso, o hub não faz o PC executar comandos.
+- Outras opções: `--reports <pasta>`, `--config <arquivo do auditor>`,
+  `--interval <s>`, `--timeout <min>` (padrão 60), `--once`.
+- Uma auditoria rodando sem sinal do executor por 30 min é marcada como falha.
+- O executor fala com `/ingest/audits/*`. Se o bypass do Access não cobrir
+  todo o `/ingest/*`, inclua esse caminho.
+
+| Rota | Auth | |
+|---|---|---|
+| `GET /api/audits` | Access | sites, últimas auditorias e executores |
+| `POST/PATCH/DELETE /api/audits/sites[/<slug>]` | Access | cadastro dos sites |
+| `POST /api/audits/sites/<slug>/runs` | Access | põe na fila |
+| `GET /api/audits/runs/<id>`, `POST …/cancel`, `DELETE …` | Access | relatório, cancelar, apagar |
+| `POST /api/audits/import` | Access | importa um `report.json` |
+| `POST /ingest/audits/claim`, `/<id>/log`, `/<id>/result` | token | o executor |
+
 ## Interface Nebula compacta
 
 - No celular, o botão **Abrir menu** mostra as mesmas rotas do desktop sem ocupar

@@ -12,6 +12,8 @@ import { FleetSocketProvider, useFleetSignal, useFleetSocket } from './hooks/fle
 import { SegmentsOverviewProvider, useSegments } from './hooks/segments';
 import { ToastProvider, useToast } from './hooks/toasts';
 const AgentView = lazy(() => import('./views/AgentView').then((module) => ({ default: module.AgentView })));
+const AuditsView = lazy(() => import('./views/AuditsView').then((module) => ({ default: module.AuditsView })));
+const AuditReportView = lazy(() => import('./views/AuditReportView').then((module) => ({ default: module.AuditReportView })));
 const BacklogView = lazy(() => import('./views/BacklogView').then((module) => ({ default: module.BacklogView })));
 const BoardView = lazy(() => import('./views/BoardView').then((module) => ({ default: module.BoardView })));
 const ChatView = lazy(() => import('./views/ChatView').then((module) => ({ default: module.ChatView })));
@@ -69,7 +71,7 @@ class RouteBoundary extends Component<{ children: ReactNode }, { failed: boolean
 
 const routeLabel: Record<string, string> = {
   '/': 'Cockpit', '/execucao': 'Execução', '/segmentos': 'Segmentos', '/s': 'Segmento',
-  '/agents': 'Agente', '/backlog': 'Backlog', '/board': 'Quadro', '/chat': 'Chat', '/conexoes': 'Conexões',
+  '/agents': 'Agente', '/backlog': 'Backlog', '/board': 'Quadro', '/chat': 'Chat', '/conexoes': 'Conexões', '/auditoria': 'Auditoria',
 };
 
 function Shell() {
@@ -125,6 +127,8 @@ function Shell() {
           <Route path="/board" element={<Page full><BoardView /></Page>} />
           <Route path="/chat" element={<Page full><ChatView /></Page>} />
           <Route path="/conexoes" element={<Page><ConnectionsView /></Page>} />
+          <Route path="/auditoria" element={<Page><AuditsView /></Page>} />
+          <Route path="/auditoria/r/:runId" element={<Page><AuditReportView /></Page>} />
           <Route path="*" element={<Page><p className="meta">Página não encontrada.</p></Page>} />
           </Routes>
           </Suspense>

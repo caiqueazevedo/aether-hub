@@ -3,6 +3,12 @@ import type {
   AgentIcon,
   AgentTalk,
   AgentSummary,
+  AuditOptions,
+  AuditOverview,
+  AuditReport,
+  AuditRun,
+  AuditRunDetail,
+  AuditSite,
   BacklogRequest,
   BoardTask,
   ChatAttachment,
@@ -131,6 +137,20 @@ export const api = {
       body: JSON.stringify({ ...input, kind: 'runtime', controllable: false, icon: 'bot' }),
     }),
   rotateToken: (slug: string) => request<{ token: string }>(`/api/agents/${slug}/token`, { method: 'POST' }).then((r) => r.token),
+  audits: () => request<AuditOverview>('/api/audits'),
+  createAuditSite: (input: { name: string; url: string; startCommand: string | null; cwd: string | null; options: AuditOptions }) =>
+    request<{ site: AuditSite }>('/api/audits/sites', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.site),
+  updateAuditSite: (slug: string, input: Partial<{ name: string; url: string; startCommand: string | null; cwd: string | null; options: AuditOptions }>) =>
+    request<{ site: AuditSite }>(`/api/audits/sites/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(input) }).then((r) => r.site),
+  deleteAuditSite: (slug: string) => request<{ deleted: string }>(`/api/audits/sites/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
+  siteRuns: (slug: string) => request<{ runs: AuditRun[] }>(`/api/audits/sites/${encodeURIComponent(slug)}/runs`).then((r) => r.runs),
+  queueAudit: (slug: string, options?: AuditOptions) =>
+    request<{ run: AuditRun }>(`/api/audits/sites/${encodeURIComponent(slug)}/runs`, { method: 'POST', body: JSON.stringify(options ? { options } : {}) }).then((r) => r.run),
+  auditRun: (id: string) => request<AuditRunDetail>(`/api/audits/runs/${encodeURIComponent(id)}`),
+  cancelAudit: (id: string) => request<{ run: AuditRun }>(`/api/audits/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }).then((r) => r.run),
+  deleteAuditRun: (id: string) => request<{ deleted: string }>(`/api/audits/runs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  importAudit: (report: AuditReport, site?: string) =>
+    request<{ run: AuditRun; site: AuditSite }>('/api/audits/import', { method: 'POST', body: JSON.stringify({ report, site }) }),
   search: (slug: string, date: string, q: string) =>
     request<{ events: AgentEvent[] }>(`/api/agents/${slug}/search?date=${date}&q=${encodeURIComponent(q)}`).then((r) => r.events),
 };
