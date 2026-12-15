@@ -88,6 +88,10 @@ interface Props {
  * A segment's agents in space: hierarchy top-down, links as curves, a wave on
  * the ones that are talking. The canvas pans (drag), zooms (wheel, buttons)
  * and fits itself to the visible area. The filter dims nodes, never hides them.
+ *
+ * It fills its nearest positioned parent (absolute, inset 0), which must give it
+ * a real size: a parent sized only by min-height leaves `height: 100%` at zero,
+ * and the overflow clip then hides the whole graph.
  */
 export function AgentGraph({ agents, links, selected, onSelect, filter, insetRight = 0, children }: Props) {
   const box = useRef<HTMLDivElement>(null);
@@ -169,7 +173,7 @@ export function AgentGraph({ agents, links, selected, onSelect, filter, insetRig
   return (
     <div
       ref={box}
-      className="graph-canvas relative h-full overflow-hidden bg-[radial-gradient(50rem_30rem_at_45%_20%,var(--acc-faint),transparent_70%)]"
+      className="graph-canvas absolute inset-0 overflow-hidden bg-[radial-gradient(50rem_30rem_at_45%_20%,var(--acc-faint),transparent_70%)]"
       data-dragging={dragging || undefined}
       onPointerDown={onDown}
       onPointerMove={onMove}
