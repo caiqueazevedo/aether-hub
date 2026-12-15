@@ -157,7 +157,7 @@ button.nw-member:hover { background: var(--nw-surface); }
   .nw-composer .nw-primary svg, .nw-chat .nw-heading svg { display: none; }
 }
 @media (max-height: 480px) {
-  .nw-chat .nw-heading .nw-note, .nw-composer #chat-keys { display: none; }
+  .nw-chat .nw-heading .nw-note { display: none; }
 }
 
 /* Connections: each datum keeps a visible label after the grid folds. */
@@ -286,7 +286,18 @@ button.nw-member:hover { background: var(--nw-surface); }
   scrollbar-gutter: stable;
   padding: .8rem .65rem .75rem;
 }
-.nw-room-index h2 { font-weight: 650; margin: 0 0 .7rem .35rem; }
+.nw-room-index-heading { display: flex; align-items: center; justify-content: space-between; gap: .35rem; margin: 0 0 .55rem .35rem; }
+.nw-room-index h2 { font-weight: 650; margin: 0; }
+.nw-room-index .nw-room-index-toggle {
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  padding: .3rem;
+  background: var(--nw-surface);
+  color: inherit;
+}
+@media (pointer: coarse) {
+  .nw-room-index .nw-room-index-toggle { min-inline-size: 44px; min-block-size: 44px; }
+}
 .nw-room-links { display: grid; gap: .55rem; min-width: 0; }
 .nw-room-create { width: 100%; justify-content: flex-start; }
 .nw-room-links nav { display: grid; gap: .2rem; }
@@ -373,7 +384,23 @@ button.nw-member:hover { background: var(--nw-surface); }
 .ah-topbar:has(+ main .nw-chat-container) { border-bottom-color: transparent; }
 .nw-chat-container :is(.nw-room-index, .nw-present, .nw-chat > .nw-heading) { border-radius: .5rem; }
 .nw-chat-container :is(.nw-room-index, .nw-present) { background: var(--nw-chat-pane); }
-.nw-chat-container .nw-chat > .nw-heading { background: var(--nw-chat-header); padding: .45rem .6rem; }
+.nw-chat-container .nw-chat > .nw-heading {
+  background: var(--nw-chat-header);
+  padding: .22rem .55rem;
+  gap: .18rem .55rem;
+}
+.nw-chat-container .nw-chat > .nw-heading > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .12rem .5rem;
+}
+.nw-chat-container .nw-chat > .nw-heading h1 { font-size: 1.125rem; line-height: 1.2; }
+.nw-chat-container .nw-chat > .nw-heading h1 + .nw-note { margin: 0; font-size: .75rem; }
+.nw-chat-actions .nw-control { min-height: 1.8rem; padding: .2rem .45rem; font-size: .75rem; }
+@media (pointer: coarse) {
+  .nw-chat-actions .nw-control { min-height: 44px; }
+}
 .nw-chat-container .nw-chat-layout .nw-room {
   position: relative;
   isolation: isolate;

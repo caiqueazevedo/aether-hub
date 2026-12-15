@@ -698,9 +698,8 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
                       void submit();
                     }
                   }}
-                  rows={1} maxLength={8000} aria-label="Mensagem" aria-describedby="chat-keys"
+                  rows={1} maxLength={8000} aria-label="Mensagem"
                   placeholder="Escreva uma mensagem…" />
-                <p id="chat-keys" className="nw-note hidden sm:block">Enter envia · Shift + Enter quebra a linha · @ menciona um agente · cole ou arraste imagem, vídeo ou áudio</p>
               </div>
               <button type="submit" disabled={!canSend} className="nw-control nw-primary nw-compose-send">
                 <Send className="size-4" aria-hidden />{busy ? 'Enviando…' : uploading ? 'Subindo…' : 'Enviar'}
