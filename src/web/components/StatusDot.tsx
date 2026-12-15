@@ -15,7 +15,7 @@ export function StatusDot({ status, paused = false, withLabel = true }: { status
       <span aria-hidden className={`inline-block size-2.5 rounded-full ${dot}`} />
       {withLabel && <span className="text-sm text-white/80">{LABEL[status]}</span>}
       {paused && (
-        <span className="rounded-full border border-white/20 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/60">
+        <span className="rounded-full border border-white/20 px-2 py-0.5 text-2xs font-semibold tracking-eyebrow text-white/60 uppercase">
           Pausado
         </span>
       )}

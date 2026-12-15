@@ -83,13 +83,7 @@ export function SegmentForm({ segment, agentCount = 0, onDone, onCancel }: Props
 
       <label className="flex flex-col gap-1.5">
         <span className="text-sm text-white/60">Nome</span>
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          maxLength={40}
-          autoFocus
-          className="rounded-[9px] border border-white/10 bg-black/40 px-3 py-2 text-white outline-none focus:border-acc-40"
-        />
+        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} autoFocus className="ah-field" />
       </label>
 
       <label className="flex flex-col gap-1.5">
@@ -99,7 +93,7 @@ export function SegmentForm({ segment, agentCount = 0, onDone, onCancel }: Props
           onChange={(e) => setDescription(e.target.value)}
           maxLength={200}
           placeholder="Para que servem os agentes daqui"
-          className="rounded-[9px] border border-white/10 bg-black/40 px-3 py-2 text-white outline-none placeholder:text-white/30 focus:border-acc-40"
+          className="ah-field"
         />
       </label>
 
@@ -117,7 +111,7 @@ export function SegmentForm({ segment, agentCount = 0, onDone, onCancel }: Props
                 aria-pressed={selected}
                 aria-label={ICON_LABELS[name]}
                 title={ICON_LABELS[name]}
-                className={`rounded-[9px] border p-2 transition-colors ${selected ? 'border-acc-40 bg-acc-faint text-white' : 'border-white/10 text-white/60 hover:border-white/25 hover:text-white'}`}
+                className={`ah-btn ah-btn--icon ${selected ? 'ah-btn--pressed' : ''}`}
               >
                 <Icon className="size-4" strokeWidth={2} aria-hidden />
               </button>
@@ -133,19 +127,14 @@ export function SegmentForm({ segment, agentCount = 0, onDone, onCancel }: Props
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={busy} className="rounded-[9px] border border-acc-40 bg-acc-faint px-4 py-2 text-sm text-white disabled:opacity-40">
+        <button type="submit" disabled={busy} className="ah-btn ah-btn--accent">
           {segment ? 'Salvar' : 'Criar segmento'}
         </button>
-        <button type="button" onClick={onCancel} disabled={busy} className="rounded-[9px] border border-white/10 px-4 py-2 text-sm text-white/80 hover:bg-white/5">
+        <button type="button" onClick={onCancel} disabled={busy} className="ah-btn ah-btn--secondary">
           Cancelar
         </button>
         {segment && (
-          <button
-            type="button"
-            onClick={() => void remove()}
-            disabled={busy}
-            className="ml-auto inline-flex items-center gap-1.5 rounded-[9px] border border-white/10 px-3 py-2 text-sm text-err hover:border-err/40"
-          >
+          <button type="button" onClick={() => void remove()} disabled={busy} className="ah-btn ah-btn--danger ml-auto">
             <Trash2 className="size-4" strokeWidth={2} aria-hidden /> Apagar segmento
           </button>
         )}

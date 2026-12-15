@@ -110,7 +110,7 @@ function renderAt(path: string) {
     <FleetSocketProvider url="ws://t">
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/" element={<SegmentsView />} />
+          <Route path="/segmentos" element={<SegmentsView />} />
           <Route path="/s/:segment" element={<SegmentView />} />
           <Route path="/agents/:slug" element={<AgentView />} />
         </Routes>
@@ -153,7 +153,7 @@ describe('segment helpers', () => {
 describe('SegmentsView (home)', () => {
   it('shows one card per segment with its numbers, then the loose agents', async () => {
     serve();
-    renderAt('/');
+    renderAt('/segmentos');
     const pogo = await screen.findByRole('link', { name: /Pogo/ });
     expect(pogo).toHaveAttribute('href', '/s/pogo');
     expect(within(pogo).getByText('3 agentes')).toBeInTheDocument();
@@ -169,7 +169,7 @@ describe('SegmentsView (home)', () => {
 
   it('creates a segment from the form', async () => {
     const calls = serve();
-    renderAt('/');
+    renderAt('/segmentos');
     await userEvent.click(await screen.findByRole('button', { name: /Novo segmento/ }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Nome' }), 'Laboratório');
     await userEvent.click(screen.getByRole('button', { name: 'Laboratório' })); // the flask icon
@@ -255,7 +255,7 @@ describe('SegmentView', () => {
 
     confirm.mockReturnValue(true);
     await userEvent.click(screen.getByRole('button', { name: /Apagar segmento/ }));
-    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/segmentos$/));
     expect(calls.find((c) => c.method === 'DELETE')?.url).toBe('/api/segments/pogo');
   });
 });

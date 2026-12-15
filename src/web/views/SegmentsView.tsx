@@ -1,11 +1,12 @@
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { EmptyState } from '../components/EmptyState';
 import { SegmentForm } from '../components/SegmentForm';
 import { SegmentIcon } from '../components/SegmentIcon';
+import { TodayStats } from '../components/TodayStats';
 import { useAgents } from '../hooks/agents';
 import { useSegments } from '../hooks/segments';
-import { formatCost } from '../lib/format';
 import { groupBySegment, summarizeSegment, type SegmentGroup } from '../lib/segments';
 
 function SegmentCard({ group }: { group: SegmentGroup }) {
@@ -14,14 +15,11 @@ function SegmentCard({ group }: { group: SegmentGroup }) {
   const description = group.segment ? group.segment.description : 'Agentes que ainda não foram colocados em um segmento.';
 
   return (
-    <Link
-      to={`/s/${group.slug}`}
-      className={`glass flex flex-col gap-4 p-5 transition-colors hover:border-white/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acc ${stats.working ? 'border-acc-40' : ''}`}
-    >
+    <Link to={`/s/${group.slug}`} className={`glass ah-card flex flex-col gap-4 p-5 ${stats.working ? 'ah-card--working' : ''}`}>
       <div className="flex items-start gap-3">
-        <SegmentIcon icon={group.segment?.icon ?? null} />
+        <SegmentIcon icon={group.segment?.icon ?? null} active={stats.working > 0} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-lg font-bold tracking-[-0.015em]">{name}</p>
+          <p className="truncate text-lg font-bold tracking-heading">{name}</p>
           {description && <p className="mt-0.5 line-clamp-2 text-sm text-white/60">{description}</p>}
         </div>
       </div>
@@ -47,7 +45,7 @@ function SegmentCard({ group }: { group: SegmentGroup }) {
         )}
       </p>
 
-      <p className="min-h-5 break-words text-sm text-white/60">
+      <p className="min-h-5 wrap-anywhere text-sm text-white/60">
         {stats.doingNow ? (
           <>
             <span className="text-white/40">{stats.doingNow.agent}: </span>
@@ -60,20 +58,7 @@ function SegmentCard({ group }: { group: SegmentGroup }) {
         )}
       </p>
 
-      <dl className="flex gap-5">
-        <div>
-          <dt className="eyebrow">Hoje</dt>
-          <dd className="meta text-white/80">{stats.today.runs} runs</dd>
-        </div>
-        <div>
-          <dt className="eyebrow">Falhas</dt>
-          <dd className={`meta ${stats.today.failures ? 'text-err' : 'text-white/80'}`}>{stats.today.failures}</dd>
-        </div>
-        <div>
-          <dt className="eyebrow">Custo</dt>
-          <dd className="meta text-white/80">{formatCost(stats.today.costUsd)}</dd>
-        </div>
-      </dl>
+      <TodayStats today={stats.today} />
     </Link>
   );
 }
@@ -93,18 +78,14 @@ export function SegmentsView() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="eyebrow">Frota</p>
-          <h1 className="text-3xl font-bold tracking-[-0.015em]">Segmentos</h1>
+          <h1 className="text-3xl font-bold tracking-heading">Segmentos</h1>
           <p className="meta mt-1">
             {segments.data.length} {segments.data.length === 1 ? 'segmento' : 'segmentos'} · {agents.data.length}{' '}
             {agents.data.length === 1 ? 'agente' : 'agentes'}
           </p>
         </div>
         {!creating && (
-          <button
-            type="button"
-            onClick={() => setCreating(true)}
-            className="glass inline-flex items-center gap-1.5 px-3 py-2 text-sm text-white/80 hover:border-white/25 hover:text-white"
-          >
+          <button type="button" onClick={() => setCreating(true)} className="ah-btn ah-btn--glass">
             <Plus className="size-4" strokeWidth={2} aria-hidden /> Novo segmento
           </button>
         )}
@@ -123,13 +104,10 @@ export function SegmentsView() {
       {error && <p className="glass px-4 py-3 text-err">{error}</p>}
       {loading && <p className="meta">carregando…</p>}
       {!loading && !error && groups.length === 0 && !creating && (
-        <div className="glass px-6 py-12 text-center">
-          <p className="text-lg">Nenhum segmento nem agente ainda.</p>
-          <p className="meta mt-1">Crie um segmento e registre agentes nele.</p>
-        </div>
+        <EmptyState title="Nenhum segmento nem agente ainda." hint="Crie um segmento e registre agentes nele." />
       )}
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-4">
         {groups.map((g) => (
           <SegmentCard key={g.slug} group={g} />
         ))}
