@@ -153,6 +153,8 @@ describe('mcp', () => {
       'chat_issue_projects',
       'chat_issue_create',
       'chat_issue_read',
+      'chat_decision_ask',
+      'chat_decision_list',
       'chat_file',
       'who_is_online',
       'board_list',

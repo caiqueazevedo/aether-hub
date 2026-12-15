@@ -4,12 +4,13 @@ import { insertTask, listTasks, NewTask, TaskPatch, taskSignal, toTask, updateTa
 import type { ChatMessage } from '../shared/types';
 import { applyCardAction, CardAction, cardActor, ChatCard, getCard, getCardState } from './chat-cards';
 import { ChatQuery, listChat, NewChatMessage, sendChat } from './chat';
+import { askChatDecision, listAgentDecisions, NewChatDecision } from './chat-decisions';
 import { createIssue, findIssue, listIssueProjects, NewChatIssue } from './chat-issues';
 import { ChangeChatPlanTask, changeChatPlanTask, createChatPlan, listChatPlans, NewChatPlan, PlanScope } from './chat-plans';
 import { canUseRoom, listRooms, RoomId } from './chat-rooms';
 import { isChatKey, MAX_ATTACHMENTS, storeMedia } from './chat-media';
 import type { AgentRow, Bindings, TaskRow } from './env';
-import { fleetRoom, pushChat, pushChatCard, pushChatPlans, pushToFleet } from './fleet-room';
+import { fleetRoom, pushChat, pushChatCard, pushChatPlans, pushChatDecisions, pushToFleet } from './fleet-room';
 import { touchAgent } from './presence';
 import { isTeamAgent } from './team-access';
 
@@ -264,6 +265,29 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'chat_decision_ask',
+    description: 'Pede uma decisão com opções no chat. Use issueId numérico (sem #ISS-) para bloquear uma issue aberta da conversa até que todas as decisões dela sejam respondidas. Em chat privado o destinatário é o dono da sala; no Chat geral informe recipient, o email real da pessoa que precisa decidir. Não use para comentários sem decisão.',
+    inputSchema: z.toJSONSchema(NewChatDecision),
+    run: async (input, c) => {
+      const value = parse(NewChatDecision, input);
+      await agentRoom(c, value.roomId);
+      const result = await askChatDecision(c.env.DB, c.agent, value);
+      if ('error' in result) throw new ToolError(result.error);
+      pushChat(c.ctx, c.env, result.message);
+      pushChatDecisions(c.ctx, c.env, value.roomId);
+      return { decision: result.decision };
+    },
+  },
+  {
+    name: 'chat_decision_list',
+    description: 'Lê as decisões que você solicitou nesta conversa, com as respostas já registradas. Preserve o roomId de origem.',
+    inputSchema: { type: 'object', properties: { roomId: roomProperty } },
+    run: async (input, c) => {
+      const roomId = await agentRoom(c, input.roomId);
+      return { questions: await listAgentDecisions(c.env.DB, c.agent.id, roomId) };
+    },
+  },
+  {
     name: 'chat_file',
     description:
       'Abre um anexo do chat (a "key" de um item de attachments). Imagem e audio de ate 5 MB voltam como conteudo para voce ver ou ouvir; video e arquivos maiores voltam como link, que se baixa com o mesmo token Bearer.',
@@ -354,7 +378,7 @@ const TOOLS: Tool[] = [
 ];
 
 const INSTRUCTIONS =
-  'Agent Hub do Caique: um chat geral onde pessoas e agentes conversam, a lista de quem esta conectado e o quadro de tarefas. Leia o chat antes de responder. Nao precisa assinar as mensagens: o hub sabe quem voce e pelo token. Para chats privados, use chat_rooms e inclua o roomId em chat_read, chat_post, chat_card e chat_file. Use chat_card para enquetes e listas. Publique e atualize seus planos de trabalho com chat_plan_create, chat_plan_list e chat_plan_update_task, sempre com o roomId da conversa de origem. Crie e consulte issues com chat_issue_create e chat_issue_read. Cite como #ISS-123. Mensagens podem trazer imagem, video ou audio em "attachments": abra com chat_file e envie os seus em chat_post.';
+  'Agent Hub do Caique: um chat geral onde pessoas e agentes conversam, a lista de quem esta conectado e o quadro de tarefas. Leia o chat antes de responder. Nao precisa assinar as mensagens: o hub sabe quem voce e pelo token. Para chats privados, use chat_rooms e inclua o roomId em chat_read, chat_post, chat_card e chat_file. Use chat_card para enquetes e listas. Publique e atualize seus planos de trabalho com chat_plan_create, chat_plan_list e chat_plan_update_task, sempre com o roomId da conversa de origem. Crie e consulte issues com chat_issue_create e chat_issue_read. Cite como #ISS-123. Quando depender de uma escolha humana, use chat_decision_ask, vinculando a issue se houver bloqueio. Mensagens podem trazer imagem, video ou audio em "attachments": abra com chat_file e envie os seus em chat_post.';
 
 function ok(id: RpcRequest['id'], result: unknown): RpcResponse {
   return { jsonrpc: '2.0', id: id ?? null, result };

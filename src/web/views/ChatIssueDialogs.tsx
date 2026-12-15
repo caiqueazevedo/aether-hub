@@ -6,7 +6,7 @@ import { Sheet } from './WorkspaceParts';
 
 const priorities = { low: 'Baixa', normal: 'Normal', high: 'Alta', urgent: 'Urgente' };
 const types = { task: 'Tarefa', bug: 'Bug', improvement: 'Melhoria', feature: 'Funcionalidade' };
-const statuses = { open: 'Aberta', in_progress: 'Em progresso', done: 'Concluída' };
+const statuses = { open: 'Aberta', in_progress: 'Em progresso', done: 'Concluída', blocked: 'Bloqueada' };
 const maxFiles = 10;
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif']);
 type Option = { id: string; name: string };
@@ -145,7 +145,7 @@ export function IssueDetailDialog({ issue, error, onRetry, onClose, onAttach, at
         <h3 className="font-bold"><IssueText text={issue.title} /></h3>
         <div className="whitespace-pre-wrap"><IssueText text={issue.description || 'Sem descrição.'} /></div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-          <dt>Status</dt><dd>{statuses[issue.status]}</dd>
+          <dt>Status</dt><dd>{statuses[issue.status]}{issue.blockingDecisions ? ` · ${issue.blockingDecisions} ${issue.blockingDecisions === 1 ? 'decisão pendente' : 'decisões pendentes'}` : ''}</dd>
           <dt>Tipo</dt><dd>{types[issue.type]}</dd>
           <dt>Prioridade</dt><dd>{priorities[issue.priority]}</dd>
           <dt>Projeto</dt><dd>{issue.project?.name ?? 'Sem projeto'}</dd>
