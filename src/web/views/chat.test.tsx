@@ -448,7 +448,7 @@ it('responde pela aba Caique, atualiza o contexto e retira o bloqueio da tarefa'
   await user.click(within(area).getByRole('tab', { name: /Caique/ }));
   await user.click(await within(area).findByRole('radio', { name: 'Continuar' }));
   await user.click(within(area).getByRole('button', { name: 'Responder' }));
-  expect(await within(area).findByText('Respondida')).toBeInTheDocument();
+  expect(await within(area).findByText('Nenhuma pergunta pendente.')).toBeInTheDocument();
   expect(await screen.findByText('Decisão registrada: Continuar')).toBeInTheDocument();
   expect(calls).toContainEqual({ method: 'POST', url: '/api/chat/decisions/q1/answer', body: { selection: [0] } });
   await user.click(within(area).getByRole('tab', { name: 'Maya' }));
@@ -484,5 +484,5 @@ it.each([false, true])('salva decisões na mensagem e atualiza a aba Caique (mú
   expect(screen.queryByRole('button', { name: 'Opção sem decisão estruturada' })).not.toBeInTheDocument();
   const area = screen.getByRole('region', { name: 'Planos de tarefas dos agentes' });
   await user.click(within(area).getByRole('tab', { name: 'Caique' }));
-  expect(await within(area).findByText('Respondida')).toBeInTheDocument();
+  expect(await within(area).findByText('Nenhuma pergunta pendente.')).toBeInTheDocument();
 });

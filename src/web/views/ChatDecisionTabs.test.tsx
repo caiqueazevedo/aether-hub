@@ -52,7 +52,7 @@ it('does not guess Maya or expose plans outside the conversation roster', async 
 it('preserves selection after a failed submit and prevents answering again on success', async () => {
   const user = userEvent.setup();
   const onAnswer = vi.fn().mockRejectedValueOnce(new Error('Sem conexão')).mockResolvedValue(undefined);
-  render(<ChatDecisionTabs {...props} onAnswer={onAnswer} />);
+  const { rerender } = render(<ChatDecisionTabs {...props} onAnswer={onAnswer} />);
   await user.click(screen.getByRole('tab', { name: /Caique/ }));
   const submit = screen.getByRole('button', { name: 'Responder' });
   expect(submit).toBeDisabled();
@@ -63,8 +63,14 @@ it('preserves selection after a failed submit and prevents answering again on su
   expect(await screen.findByRole('alert')).toHaveTextContent('Sem conexão');
   expect(screen.getByRole('radio', { name: 'Produção' })).toBeChecked();
   await user.click(submit);
-  expect(await screen.findByText('Respondida')).toBeVisible();
-  expect(screen.getByRole('radio', { name: 'Produção' })).toBeDisabled();
+  expect(onAnswer).toHaveBeenCalledTimes(2);
+  const another = { ...decision, id: 'q2', question: 'Ainda falta esta?' };
+  rerender(<ChatDecisionTabs {...props} onAnswer={onAnswer} data={{
+    questions: [{ ...decision, selection: [1], answeredAt: 2 }, another], blockers: [],
+  }} />);
+  expect(screen.queryByText('Qual ambiente?')).not.toBeInTheDocument();
+  expect(screen.getByText('Ainda falta esta?')).toBeVisible();
+  expect(within(screen.getByRole('tab', { name: /Caique/ })).getByLabelText('1 pendente')).toBeInTheDocument();
 });
 
 it('submits only selected options, including after switching away and back', async () => {
