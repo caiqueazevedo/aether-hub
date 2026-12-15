@@ -361,7 +361,7 @@ A página inicial (`/`) é o cockpit; os segmentos foram para `/segmentos`.
 A página **Auditoria** (`/auditoria`) usa o [auditor](https://github.com/caiqueazevedo/auditor)
 para dar nota de 0 a 100 aos sites, por categoria, com o que falta para 100.
 
-- O hub guarda os sites, a fila e os relatórios no D1 (migração `0014_audits.sql`).
+- O hub guarda os sites, a fila e os relatórios no D1 (migração `0016_audits.sql`).
   O auditor precisa de navegador, Lighthouse e acesso ao `localhost`, então
   **roda no PC**, pelo executor abaixo. O Worker não roda auditoria.
 - **Sites:** endereço, nome, opções (páginas, responsividade, categorias,
