@@ -250,7 +250,16 @@ export type FleetMessage =
 
 export type ChatAuthorKind = 'human' | 'agent' | 'system';
 
+export interface ChatRoom {
+  id: string;
+  title: string;
+  agents: string[];
+  createdAt: number;
+}
+
 export interface ChatMessage {
+  /** Absent for the shared lobby and older clients. */
+  roomId?: string;
   id: number;
   authorKind: ChatAuthorKind;
   /** Email for a person, slug for an agent. */

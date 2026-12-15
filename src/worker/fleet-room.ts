@@ -1,5 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { FleetMessage, OnlineClient } from '../shared/types';
+import { roomAudience, type ChatAudience } from './chat-rooms';
+import type { ChatMessage } from '../shared/types';
 import type { Bindings } from './env';
 
 /** Headers the Worker sets on the upgrade it forwards; the room never reads them from a client. */
@@ -11,10 +13,13 @@ export const TEAM_TAG = 'team';
 
 /** An agent's chat listener: the conversation, who is online and the board. */
 export const CHAT_TAG = 'chat';
+export const MULTICHAT_TAG = 'multichat';
+export const DASH_MULTICHAT_TAG = 'dash-multichat';
 
 const TAG_KINDS: Record<string, ReadonlySet<FleetMessage['kind']>> = {
   [TEAM_TAG]: new Set(['request', 'task']),
   [CHAT_TAG]: new Set(['chat', 'presence', 'task']),
+  [MULTICHAT_TAG]: new Set(['chat', 'presence', 'task']),
 };
 
 export interface SocketIdentity {
@@ -71,7 +76,7 @@ export class FleetRoom extends DurableObject<Bindings> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  broadcast(message: FleetMessage, skip?: WebSocket): number {
+  broadcast(message: FleetMessage, skip?: WebSocket, audience?: ChatAudience): number {
     const data = JSON.stringify(message);
     // The actor identity is for dashboard echo suppression, not for team/listener clients.
     const tagged = message.kind === 'task' && message.change
@@ -80,8 +85,17 @@ export class FleetRoom extends DurableObject<Bindings> {
     let sent = 0;
     for (const ws of this.ctx.getWebSockets()) {
       if (ws === skip) continue;
-      const tag = this.ctx.getTags(ws).find((t) => t in TAG_KINDS);
+      const tags = this.ctx.getTags(ws);
+      const tag = tags.find((t) => t in TAG_KINDS);
       if (tag && !TAG_KINDS[tag].has(message.kind)) continue;
+      // Older listeners do not preserve conversation IDs when they reply.
+      if (message.kind === 'chat' && message.message.roomId) {
+        if (!audience || tag === CHAT_TAG || tag === TEAM_TAG) continue;
+        const identity = ws.deserializeAttachment() as Attachment | null;
+        if (!identity || (identity.kind === 'human'
+          ? !tags.includes(DASH_MULTICHAT_TAG) || identity.id.toLowerCase() !== audience.owner
+          : tag !== MULTICHAT_TAG || !audience.agents.includes(identity.id))) continue;
+      }
       try {
         ws.send(tag ? tagged : data);
         sent++;
@@ -90,6 +104,10 @@ export class FleetRoom extends DurableObject<Bindings> {
       }
     }
     return sent;
+  }
+
+  publishChat(message: ChatMessage, audience?: ChatAudience): number {
+    return this.broadcast({ kind: 'chat', message }, undefined, audience);
   }
 
   /** Everyone with a socket open, one entry per person or agent however many tabs. */
@@ -152,6 +170,13 @@ export function pushToFleet(ctx: { waitUntil(promise: Promise<unknown>): void },
       for (const message of await build()) await room.broadcast(message);
     })().catch((err) => console.error('[agent-hub] broadcast falhou', err)),
   );
+}
+
+export function pushChat(ctx: { waitUntil(promise: Promise<unknown>): void }, env: Bindings, message: ChatMessage): void {
+  ctx.waitUntil((async () => {
+    const audience = message.roomId ? await roomAudience(env.DB, message.roomId) : null;
+    await fleetRoom(env).publishChat(message, audience ?? undefined);
+  })().catch((err) => console.error('[agent-hub] broadcast de chat falhou', err)));
 }
 
 /** Forwards an authenticated upgrade to the room, with the tag and identity only the Worker may set. */

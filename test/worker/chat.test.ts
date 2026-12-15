@@ -134,6 +134,7 @@ describe('mcp', () => {
     expect((await rpc(agent.token, 'notifications/initialized', undefined, null)).status).toBe(202);
     const list = await rpc(agent.token, 'tools/list');
     expect(list.body?.result.tools.map((t: { name: string }) => t.name)).toEqual([
+      'chat_rooms',
       'chat_read',
       'chat_post',
       'chat_file',
@@ -175,5 +176,111 @@ describe('mcp', () => {
     expect((await rpc(agent.token, 'tools/call', { name: 'nope' })).body?.error?.code).toBe(-32602);
     expect((await call('/ingest/mcp', { headers: bearer(agent.token) })).status).toBe(405);
     expect((await postJson('/ingest/mcp', { jsonrpc: '2.0', id: 1, method: 'ping' })).status).toBe(401);
+  });
+});
+
+describe('conversas privadas', () => {
+  const roomPath = '/api/chat/rooms';
+  async function create(agents: string[], title = 'Sprint') {
+    const res = await postJson(roomPath, { title, agents }, auth);
+    expect(res.status).toBe(201);
+    return ((await res.json()) as { room: { id: string; title: string; agents: string[] } }).room;
+  }
+  async function anotherPerson() {
+    return { 'Cf-Access-Jwt-Assertion': await mintAccessJwt({ email: 'outra@example.com' }) };
+  }
+  async function patch(id: string, title: string, headers = auth) {
+    return call(roomPath + '/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ title }) });
+  }
+  const msgs = async (path: string, headers: Record<string, string>) =>
+    ((await (await call(path, { headers })).json()) as { messages: ChatMessage[] }).messages;
+
+  it('cria, renomeia e pagina o histórico sem misturar salas ou referências', async () => {
+    const bot = await seedAgent();
+    const outsider = await seedAgent();
+    const other = await anotherPerson();
+    const a = await create([bot.slug], '  Sprint  ');
+    const b = await create([bot.slug, outsider.slug], 'Revisão');
+    expect(a.title).toBe('Sprint');
+    expect((await postJson(roomPath, { title: 'x', agents: ['nao-existe'] }, auth)).status).toBe(400);
+    expect((await patch(a.id, '   ')).status).toBe(400);
+    expect((await patch(a.id, 'Proibido', other)).status).toBe(404);
+    expect((await (await patch(a.id, '  Sprint mobile  ')).json())).toMatchObject({ room: { id: a.id, title: 'Sprint mobile', agents: [bot.slug] } });
+    expect(await (await call(roomPath, { headers: other })).json()).toEqual({ rooms: [] });
+    expect(await (await call('/ingest/chat/rooms', { headers: bearer(outsider.token) })).json()).toMatchObject({ rooms: [{ id: b.id }] });
+
+    const general = await postJson('/api/chat/messages', { text: 'Geral' }, auth);
+    expect(general.status).toBe(201);
+    const generalId = (await general.json() as { message: ChatMessage }).message.id;
+    const priv = await postJson('/api/chat/messages', { text: 'Só sprint', roomId: a.id }, auth);
+    const first = (await priv.json() as { message: ChatMessage }).message;
+    expect(priv.status).toBe(201);
+    expect(first).toMatchObject({ roomId: a.id, text: 'Só sprint' });
+    const answer = await postJson('/ingest/chat/messages', { text: 'Resposta', roomId: a.id, replyTo: first.id }, bearer(bot.token));
+    expect(answer.status).toBe(201);
+    expect((await postJson('/ingest/chat/messages', { text: 'Não é desta sala', roomId: b.id, replyTo: first.id }, bearer(bot.token))).status).toBe(400);
+    expect((await postJson('/ingest/chat/messages', { text: 'Não publique no geral', replyTo: first.id }, bearer(bot.token))).status).toBe(400);
+    expect((await postJson('/ingest/chat/messages', { text: 'Negado', roomId: a.id }, bearer(outsider.token))).status).toBe(404);
+    expect((await call('/api/chat/messages?roomId=' + a.id, { headers: other })).status).toBe(404);
+    expect((await call('/ingest/chat/messages?roomId=' + a.id, { headers: bearer(outsider.token) })).status).toBe(404);
+    expect((await msgs('/api/chat/messages?after=' + (generalId - 1), auth)).map((m) => m.text)).toEqual(['Geral']);
+    const page = await msgs('/api/chat/messages?limit=1&roomId=' + a.id, auth);
+    expect(page.map((m) => [m.text, m.replyTo])).toEqual([['Resposta', first.id]]);
+    expect((await msgs('/api/chat/messages?before=' + page[0].id + '&roomId=' + a.id, auth)).map((m) => m.text)).toEqual(['Só sprint']);
+    expect((await msgs('/ingest/chat/messages?scope=all&after=' + (generalId - 1), bearer(bot.token))).map((m) => m.text)).toEqual(['Geral', 'Só sprint', 'Resposta']);
+    expect((await msgs('/ingest/chat/messages?scope=all&after=' + (generalId - 1), bearer(outsider.token))).map((m) => m.text)).toEqual(['Geral']);
+  });
+
+  it('envia eventos só para clientes atualizados e autorizados', async () => {
+    const bot = await seedAgent();
+    const outsider = await seedAgent();
+    const a = await create([bot.slug]);
+    const others = await anotherPerson();
+    const clients = await Promise.all([
+      open('/api/ws?scope=all', auth), open('/ingest/chat/ws?scope=all', bearer(bot.token)),
+      open('/api/ws?scope=all', others), open('/ingest/chat/ws?scope=all', bearer(outsider.token)),
+      open('/ingest/chat/ws', bearer(bot.token)), open('/api/ws', auth),
+    ]);
+    try {
+      await postJson('/api/chat/messages', { text: 'Privado', roomId: a.id }, auth);
+      for (const { got } of clients.slice(0, 2))
+        await vi.waitFor(() => expect(got.some((x) => x.kind === 'chat' && x.message.roomId === a.id)).toBe(true));
+      await postJson('/api/chat/messages', { text: 'Sinal público' }, auth);
+      for (const { got } of clients) {
+        await vi.waitFor(() => expect(got.some((x) => x.kind === 'chat' && x.message.text === 'Sinal público')).toBe(true));
+      }
+      for (const { got } of clients.slice(2)) expect(got.some((x) => x.kind === 'chat' && x.message.roomId)).toBe(false);
+    } finally {
+      for (const { ws } of clients) ws.close();
+    }
+  });
+
+  it('restringe anexos privados no upload, na leitura, no envio e no MCP', async () => {
+    const bot = await seedAgent();
+    const outsider = await seedAgent();
+    const a = await create([bot.slug]);
+    const form = new FormData();
+    form.set('file', new File([new Uint8Array([137, 80, 78, 71])], 'referencia.png', { type: 'image/png' }));
+    const upload = await call('/api/chat/uploads?roomId=' + a.id, { method: 'POST', headers: auth, body: form });
+    expect(upload.status).toBe(201);
+    const { attachment } = await upload.json() as { attachment: { key: string } };
+    const path = '/api/chat/files/' + attachment.key;
+    const scoped = path + '?roomId=' + a.id;
+    expect((await call(path, { headers: auth })).status).toBe(404);
+    expect((await call(scoped, { headers: await anotherPerson() })).status).toBe(404);
+    expect((await call(scoped, { headers: auth })).headers.get('Cache-Control')).toContain('no-store');
+    expect((await postJson('/api/chat/messages', { attachments: [attachment.key] }, auth)).status).toBe(400);
+    const sent = await postJson('/api/chat/messages', { attachments: [attachment.key], roomId: a.id }, auth);
+    expect(sent.status).toBe(201);
+    const read = (token: string, name: string, args: Record<string, unknown>) =>
+      rpc(token, 'tools/call', { name, arguments: args });
+    expect((await read(outsider.token, 'chat_read', { roomId: a.id })).body?.result.isError).toBe(true);
+    expect((await read(outsider.token, 'chat_post', { roomId: a.id, text: 'Não pode' })).body?.result.isError).toBe(true);
+    expect((await read(bot.token, 'chat_rooms', {})).body?.result.structuredContent.rooms).toMatchObject([{ id: a.id }]);
+    const messages = (await read(bot.token, 'chat_read', { roomId: a.id })).body?.result.structuredContent.messages;
+    expect(messages[0].attachments[0].url).toContain('?roomId=' + a.id);
+    expect((await read(bot.token, 'chat_file', { key: attachment.key })).body?.result.isError).toBe(true);
+    expect((await read(outsider.token, 'chat_file', { key: attachment.key, roomId: a.id })).body?.result.isError).toBe(true);
+    expect((await read(bot.token, 'chat_file', { key: attachment.key, roomId: a.id })).body?.result.content[0].type).toBe('image');
   });
 });

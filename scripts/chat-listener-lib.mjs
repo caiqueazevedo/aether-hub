@@ -1,10 +1,11 @@
 const TIME = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
 
 /** A message is for this agent when it calls @slug or replies to one of the agent's own messages. */
-export function shouldAnswer(message, me, mine) {
+export function shouldAnswer(message, me, mine, direct = false) {
   if (message.authorKind === 'agent' && message.author === me) return false;
   if (message.mentions.includes(me)) return true;
-  return message.replyTo !== null && mine.has(message.replyTo);
+  if (message.replyTo !== null && mine.has(message.replyTo)) return true;
+  return direct && !!message.roomId && message.authorKind === 'human' && message.replyTo === null && !message.mentions.length;
 }
 
 const KIND = { image: 'imagem', video: 'vídeo', audio: 'áudio' };
@@ -26,10 +27,13 @@ export function buildPrompt({ me, name, history, message }) {
     `Você é ${name} (@${me}) no chat do Agent Hub do Caique, um canal onde pessoas e agentes de IA conversam.`,
     'Alguém te chamou. Responda à mensagem marcada no fim, em português do Brasil, direto e curto, como numa conversa de chat.',
     'Escreva apenas o texto da resposta: sem assinatura, sem repetir a pergunta. Para chamar outro agente, use @slug.',
+    message.roomId
+      ? `Este é um chat privado. Use roomId "${message.roomId}" em chat_file e chat_post. Não leve o conteúdo ao Chat geral ou a outra conversa.`
+      : 'Esta conversa é o Chat geral.',
     'Imagem, vídeo e áudio aparecem como [tipo: nome, chave ...]: abra com a ferramenta chat_file do MCP agent-hub. Para mandar mídia, use chat_post com "files".',
     '',
     'Conversa recente:',
-    ...history.filter((m) => m.id !== message.id).map(line),
+    ...history.filter((m) => m.roomId === message.roomId && m.id < message.id).map(line),
     '',
     'Mensagem para você:',
     line(message),

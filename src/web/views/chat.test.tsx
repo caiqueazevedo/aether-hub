@@ -2,9 +2,10 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatMessage, FleetMessage, Presence } from '../../shared/types';
+import type { ChatMessage, ChatRoom, FleetMessage, Presence } from '../../shared/types';
 import { FleetSocketProvider } from '../hooks/fleet-socket';
 import { mcpCommand, mergeMessages, splitMentions } from '../lib/chat';
+import { api } from '../lib/api';
 import { ChatView } from './ChatView';
 import { ConnectionsView } from './ConnectionsView';
 
@@ -58,6 +59,7 @@ function serve(messages: ChatMessage[] = []) {
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body;
     calls.push({ method, url, body });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+    if (url === '/api/chat/rooms') return json({ rooms: [] });
     if (url.startsWith('/api/chat/messages') && method === 'GET') return json({ messages, hasMore: false });
     if (url === '/api/chat/messages' && method === 'POST') {
       const sent = body as { text: string; attachments: string[] };
@@ -208,4 +210,48 @@ describe('ConnectionsView', () => {
     expect(screen.queryByText('ah_secret')).not.toBeInTheDocument();
     expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({ slug: 'muse', name: 'muse', kind: 'runtime' });
   });
+});
+
+it('cria e renomeia uma conversa mantendo histórico, rascunhos e eventos por sala', async () => {
+  const user = userEvent.setup();
+  const room: ChatRoom = { id: 'room-test', title: 'Revisão mobile', agents: ['gerente'], createdAt: 2 };
+  let current: ChatRoom | undefined;
+  const create = vi.spyOn(api, 'createChatRoom').mockImplementation(async () => (current = room));
+  const rename = vi.spyOn(api, 'renameChatRoom').mockImplementation(async (_id, title) => (current = { ...room, title }));
+  vi.spyOn(api, 'chatRooms').mockImplementation(async () => current ? [current] : []);
+  vi.spyOn(api, 'presence').mockResolvedValue(presence);
+  vi.spyOn(api, 'chat').mockImplementation(async (q) => ({
+    messages: q?.roomId ? [msg({ id: 10, roomId: room.id, text: 'Mensagem privada' })] : [msg({ text: 'Mensagem do geral' })],
+    hasMore: false,
+  }));
+  renderView(<ChatView />);
+  await screen.findByText('Mensagem do geral');
+  await user.type(screen.getByRole('textbox', { name: 'Mensagem' }), 'Rascunho geral');
+  await user.click(screen.getByRole('button', { name: 'Novo chat' }));
+  let editor = screen.getByRole('dialog', { name: 'Novo chat' });
+  await user.type(within(editor).getByRole('textbox', { name: 'Título da conversa' }), room.title);
+  await user.click(await within(editor).findByRole('checkbox', { name: /Gerente/ }));
+  await user.click(within(editor).getByRole('button', { name: 'Criar chat' }));
+  await screen.findByText('Mensagem privada');
+  expect(create).toHaveBeenCalledWith(room.title, ['gerente']);
+  expect(screen.queryByText('Mensagem do geral')).toBeNull();
+  expect(screen.getByRole('textbox', { name: 'Mensagem' })).toHaveValue('');
+  FakeSocket.last!.push({ kind: 'chat', message: msg({ id: 11, text: 'Evento do geral' }) });
+  FakeSocket.last!.push({ kind: 'chat', message: msg({ id: 12, roomId: room.id, text: 'Evento desta sala' }) });
+  expect(screen.getByText('Evento desta sala')).toBeVisible();
+  expect(screen.queryByText('Evento do geral')).toBeNull();
+  await user.type(screen.getByRole('textbox', { name: 'Mensagem' }), 'Rascunho privado');
+  await user.click(screen.getByRole('button', { name: 'Renomear' }));
+  editor = screen.getByRole('dialog', { name: 'Renomear chat' });
+  const field = within(editor).getByRole('textbox', { name: 'Título da conversa' });
+  await user.clear(field);
+  await user.type(field, 'Sprint');
+  await user.click(within(editor).getByRole('button', { name: 'Salvar título' }));
+  await screen.findByRole('heading', { name: 'Sprint' });
+  expect(rename).toHaveBeenCalledWith(room.id, 'Sprint');
+  expect(screen.getByText('Evento desta sala')).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Mensagem' })).toHaveValue('Rascunho privado');
+  await user.click(screen.getByRole('link', { name: /Chat geral/ }));
+  expect(screen.getByRole('textbox', { name: 'Mensagem' })).toHaveValue('Rascunho geral');
+  await user.clear(screen.getByRole('textbox', { name: 'Mensagem' }));
 });
