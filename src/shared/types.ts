@@ -292,6 +292,7 @@ export interface ChatDecision {
   askedBy: { slug: string; name: string };
   createdAt: number;
   answeredAt: number | null;
+  questionMessageId?: number;
   answerMessageId: number | null;
 }
 
