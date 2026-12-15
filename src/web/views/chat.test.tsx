@@ -385,3 +385,27 @@ it('abre Presentes no cabeçalho e insere @menção no rascunho sem ocupar a lat
   expect(screen.getByRole('textbox', { name: 'Mensagem' })).toHaveValue('@gerente ');
   expect(screen.getByRole('complementary', { name: 'Tarefas dos agentes' })).not.toHaveTextContent('Gerente');
 });
+
+
+it('mantém formatação, cartões, anexos e gravação na mesma faixa acima da mensagem', async () => {
+  serve();
+  const existing = navigator;
+  vi.stubGlobal('navigator', new Proxy(existing, {
+    get(target, key) {
+      return key === 'mediaDevices' ? { getUserMedia: vi.fn() } : Reflect.get(target, key, target);
+    },
+  }));
+  vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  const controls = screen.getByRole('group', { name: 'Ferramentas da mensagem' });
+  expect(within(controls).getAllByRole('button').map((b) => b.getAttribute('aria-label') || b.textContent?.trim())).toEqual([
+    'Inserir negrito', 'Inserir código', 'Prévia', 'Enquete', 'Lista', 'Nova issue', 'Anexar imagem, vídeo ou áudio', 'Gravar áudio',
+  ]);
+  const field = screen.getByRole('textbox', { name: 'Mensagem' });
+  expect(controls.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(controls).queryByRole('button', { name: 'Enviar' })).not.toBeInTheDocument();
+  await user.click(within(controls).getByRole('button', { name: 'Prévia' }));
+  const preview = within(controls).getByRole('region', { name: 'Prévia da mensagem' });
+  expect(within(controls).getByRole('button', { name: 'Gravar áudio' }).compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});

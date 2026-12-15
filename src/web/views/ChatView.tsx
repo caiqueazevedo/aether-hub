@@ -631,36 +631,37 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
               </div>
             )}
             <PendingFiles files={draft.files} onRemove={removeFile} />
-            <IssueDraftReferences text={draft.text} />
-            <div className="flex flex-wrap items-center gap-1.5">
-              <ChatMarkdownTools value={draft.text} onChange={(text) => patch((current) => ({ ...current, text }))} inputRef={input} />
-              <button type="button" className="nw-control" onClick={() => setIssueCreateOpen(true)} disabled={recording} aria-haspopup="dialog">
-                <Hash className="size-4" aria-hidden /> Nova issue
-              </button>
-              <button type="button" className="nw-control" onClick={() => setCardEditor('poll')} disabled={recording} aria-haspopup="dialog">
-                <ChartBar className="size-4" aria-hidden /> Enquete
-              </button>
-              <button type="button" className="nw-control" onClick={() => setCardEditor('checklist')} disabled={recording} aria-haspopup="dialog">
-                <ListChecks className="size-4" aria-hidden /> Lista
-              </button>
-            </div>
             <input ref={picker} type="file" multiple accept={CHAT_ACCEPT} hidden aria-hidden tabIndex={-1}
               onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
-            <div className="flex items-end gap-2">
-              <button type="button" className="nw-control nw-icon" onClick={() => picker.current?.click()} disabled={recording}
-                aria-label="Anexar imagem, vídeo ou áudio" title="Anexar imagem, vídeo ou áudio">
-                <Paperclip className="size-4" aria-hidden />
-              </button>
-              {canRecord && (recording ? (
-                <button type="button" className="nw-control nw-icon nw-recording" onClick={() => recorder.current?.stop()} aria-label={`Parar gravação (${clock})`}>
-                  <Square className="size-4" aria-hidden /><span className="font-mono text-xs">{clock}</span>
+            <div className="nw-compose-tools" role="group" aria-label="Ferramentas da mensagem">
+              <ChatMarkdownTools value={draft.text} onChange={(text) => patch((current) => ({ ...current, text }))} inputRef={input}>
+                <button type="button" className="nw-control" onClick={() => setCardEditor('poll')} disabled={recording} aria-haspopup="dialog">
+                  <ChartBar className="size-4" aria-hidden /> Enquete
                 </button>
-              ) : (
-                <button type="button" className="nw-control nw-icon" onClick={() => void startRecording()} aria-label="Gravar áudio" title="Gravar áudio">
-                  <Mic className="size-4" aria-hidden />
+                <button type="button" className="nw-control" onClick={() => setCardEditor('checklist')} disabled={recording} aria-haspopup="dialog">
+                  <ListChecks className="size-4" aria-hidden /> Lista
                 </button>
-              ))}
-              <div className="min-w-0 flex-1">
+                <button type="button" className="nw-control" onClick={() => setIssueCreateOpen(true)} disabled={recording} aria-haspopup="dialog">
+                  <Hash className="size-4" aria-hidden /> Nova issue
+                </button>
+                <button type="button" className="nw-control nw-icon" onClick={() => picker.current?.click()} disabled={recording}
+                  aria-label="Anexar imagem, vídeo ou áudio" title="Anexar imagem, vídeo ou áudio">
+                  <Paperclip className="size-4" aria-hidden />
+                </button>
+                {canRecord && (recording ? (
+                  <button type="button" className="nw-control nw-icon nw-recording" onClick={() => recorder.current?.stop()} aria-label={`Parar gravação (${clock})`}>
+                    <Square className="size-4" aria-hidden /><span className="font-mono text-xs">{clock}</span>
+                  </button>
+                ) : (
+                  <button type="button" className="nw-control nw-icon" onClick={() => void startRecording()} aria-label="Gravar áudio" title="Gravar áudio">
+                    <Mic className="size-4" aria-hidden />
+                  </button>
+                ))}
+              </ChatMarkdownTools>
+            </div>
+            <IssueDraftReferences text={draft.text} />
+            <div className="nw-compose-entry">
+              <div className="nw-compose-field min-w-0 flex-1">
                 <textarea ref={input} value={draft.text} onChange={(e) => update({ ...draft, text: e.target.value })}
                   onPaste={(e) => {
                     const files = [...e.clipboardData.files];
@@ -678,7 +679,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
                   placeholder="Escreva uma mensagem…" />
                 <p id="chat-keys" className="nw-note hidden sm:block">Enter envia · Shift + Enter quebra a linha · @ menciona um agente · cole ou arraste imagem, vídeo ou áudio</p>
               </div>
-              <button type="submit" disabled={!canSend} className="nw-control nw-primary">
+              <button type="submit" disabled={!canSend} className="nw-control nw-primary nw-compose-send">
                 <Send className="size-4" aria-hidden />{busy ? 'Enviando…' : uploading ? 'Subindo…' : 'Enviar'}
               </button>
             </div>

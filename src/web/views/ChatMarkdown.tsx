@@ -105,9 +105,10 @@ interface MarkdownToolsProps {
   value: string;
   onChange(value: string): void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
+  children?: ReactNode;
 }
 
-export function ChatMarkdownTools({ value, onChange, inputRef }: MarkdownToolsProps) {
+export function ChatMarkdownTools({ value, onChange, inputRef, children }: MarkdownToolsProps) {
   const [preview, setPreview] = useState(false);
   const [warning, setWarning] = useState('');
   const previewId = useId();
@@ -151,6 +152,7 @@ export function ChatMarkdownTools({ value, onChange, inputRef }: MarkdownToolsPr
       <button type="button" className="nw-control" aria-expanded={preview} aria-controls={previewId} onClick={() => setPreview(!preview)}>
         <Eye className="size-4" aria-hidden /> Prévia
       </button>
+      {children}
       {warning && <span className="nw-warning" role="alert">{warning}</span>}
       <div id={previewId} className="nw-md-preview" hidden={!preview} role="region" aria-label="Prévia da mensagem">
         {preview && (value.trim() ? <ChatMarkdown text={value} /> : <span className="nw-note">A prévia aparece aqui.</span>)}
