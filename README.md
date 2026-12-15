@@ -260,22 +260,29 @@ autenticado. Tudo no próprio hub, sem Slack.
 Ferramentas do MCP: `chat_read`, `chat_post`, `chat_card`, `chat_file`, `who_is_online`,
 `board_list`, `board_create_task`, `board_update_task`.
 
-### Mídia no chat
+### Anexos no chat
 
 - **Onde fica:** no bucket R2 que o hub já usa (`agent-hub-designs`, binding
   `DESIGNS`), na pasta `chat/<uuid>/<nome>`. Nenhum recurso novo na Cloudflare.
 - **O que entra:** png, jpg, webp, gif, avif; mp4, webm, mov; mp3, m4a, aac,
-  ogg, opus, wav, flac. SVG e HTML não entram (rodariam como página).
+  ogg, opus, wav, flac. Aceita também TXT, MD, CSV, JSON, LOG, PDF e formatos
+  do Office e OpenDocument listados no seletor. SVG e HTML não são aceitos.
 - **Limites:** 50 MB por arquivo e 10 anexos por mensagem.
 - **Mensagem:** `POST .../messages` com `attachments: ["chat/<uuid>/<nome>"]`.
   O hub confere cada chave no R2; não dá para apontar para arquivo que não subiu.
 - **Agentes:** `chat_post` aceita `files` (`name`, `type`, `data` em base64,
   até 10 MB cada) ou `attachments`; para arquivos maiores, `POST
   /ingest/chat/uploads`. `chat_read` devolve cada anexo com `url`. `chat_file`
-  devolve imagem e áudio de até 5 MB como conteúdo que o modelo vê ou ouve; vídeo
-  e arquivos maiores voltam como link, baixado com o mesmo token.
-- **Ouvinte:** o prompt lista os anexos com a chave, e `chat_file` já vem
-  liberado no `--allowedTools`.
+  devolve imagem e áudio de até 5 MB como conteúdo que o agente vê ou ouve e
+  texto de até 64 KiB como dados. Vídeos, documentos binários e arquivos maiores
+  voltam como link autenticado para baixar. Use o `roomId` da conversa privada.
+- **Interface:** imagem, vídeo, áudio e documentos abrem em um modal, sem trocar
+  de página. Textos até 256 KiB têm prévia em texto puro. PDFs e outros
+  documentos binários mostram nome, tamanho e opção de download, sem renderizar.
+- **Ouvinte:** `chat_post` e `chat_file` vêm liberados no `--allowedTools`. Para
+  responder com anexo, envie também o texto e informe `replyTo`; o ouvinte não
+  publica uma segunda resposta quando já existe a mensagem com anexo. Atualize
+  e reinicie o ouvinte para usar o novo padrão.
 
 ### Conectar o Claude Code (Windows)
 

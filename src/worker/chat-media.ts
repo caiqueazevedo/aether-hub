@@ -1,9 +1,10 @@
 import type { ChatAttachment, ChatMediaKind } from '../shared/types';
+import { chatDocumentType } from '../shared/chat-documents';
 import { extensionOf } from './designs';
 
 // Images, videos and audio sent in the chat. They share the design bucket,
-// under their own prefix: chat/<uuid>/<name>. Only media types the browser
-// plays inline are taken; nothing that could run as a page (HTML, SVG).
+// under their own prefix: chat/<uuid>/<name>. Documents are downloads,
+// with a plain-text preview for selected formats; HTML and SVG are excluded.
 
 export const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
 export const MAX_ATTACHMENTS = 10;
@@ -35,12 +36,15 @@ const TYPES = new Set([...Object.values(BY_EXTENSION), 'audio/webm', 'video/ogg'
 const NORMAL: Record<string, string> = { 'audio/x-m4a': 'audio/mp4', 'audio/x-wav': 'audio/wav', 'audio/wave': 'audio/wav' };
 
 export function kindOf(type: string): ChatMediaKind | null {
+  if (type === 'text/plain' || type === 'application/octet-stream') return 'file';
   const kind = type.split('/')[0];
   return kind === 'image' || kind === 'video' || kind === 'audio' ? kind : null;
 }
 
 /** The media type a file is kept as, or null when the chat does not take it. A browser's own type wins when it is one we play. */
 export function mediaType(name: string, declared: string): string | null {
+  const document = chatDocumentType(name);
+  if (document) return document;
   const base = declared.split(';')[0].trim().toLowerCase();
   if (TYPES.has(base)) return NORMAL[base] ?? base;
   return BY_EXTENSION[extensionOf(name)] ?? null;
@@ -61,7 +65,7 @@ export type MediaPlan = { ok: true; attachment: ChatAttachment } | { ok: false; 
 
 export function planMedia(name: string, declared: string, size: number, id: string): MediaPlan {
   const type = mediaType(name, declared);
-  if (!type) return { ok: false, status: 415, error: 'Só imagem, vídeo ou áudio (png, jpg, webp, gif, mp4, webm, mov, mp3, m4a, ogg, wav).' };
+  if (!type) return { ok: false, status: 415, error: 'Tipo de anexo não aceito. Envie mídia, texto, PDF ou um documento de escritório compatível.' };
   if (size <= 0) return { ok: false, status: 400, error: 'Arquivo vazio' };
   if (size > MAX_MEDIA_BYTES) return { ok: false, status: 413, error: `O arquivo passa de ${MAX_MEDIA_BYTES / 1024 / 1024} MB` };
   const fileName = safeName(name, type);
@@ -127,14 +131,16 @@ export async function serveMedia(bucket: R2Bucket, key: string, rangeHeader: str
   if (!isChatKey(key)) return Response.json({ error: 'Arquivo nao encontrado' }, { status: 404 });
   const head = await bucket.head(key);
   if (!head || head.customMetadata?.roomId !== roomId) return Response.json({ error: 'Arquivo nao encontrado' }, { status: 404 });
+  const type = head.httpMetadata?.contentType ?? 'application/octet-stream';
+  const disposition = kindOf(type) === 'file' ? 'attachment' : 'inline';
   const headers = new Headers({
-    'Content-Type': head.httpMetadata?.contentType ?? 'application/octet-stream',
+    'Content-Type': type,
     'Accept-Ranges': 'bytes',
     // The key carries a fresh uuid, so the file never changes under it.
     'Cache-Control': roomId ? 'private, no-store' : 'private, max-age=31536000, immutable',
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': "default-src 'none'; sandbox",
-    'Content-Disposition': `inline; filename="${key.slice(key.lastIndexOf('/') + 1)}"`,
+    'Content-Disposition': `${disposition}; filename="${key.slice(key.lastIndexOf('/') + 1)}"`,
   });
   const range = parseRange(rangeHeader, head.size);
   if (range === 'invalid') {
