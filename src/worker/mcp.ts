@@ -2,11 +2,12 @@ import { z } from 'zod';
 import { TASK_STATUSES } from '../shared/types';
 import { insertTask, listTasks, NewTask, TaskPatch, taskSignal, toTask, updateTask } from './backlog';
 import type { ChatMessage } from '../shared/types';
+import { applyCardAction, CardAction, cardActor, ChatCard, getCard, getCardState } from './chat-cards';
 import { ChatQuery, listChat, NewChatMessage, sendChat } from './chat';
 import { canUseRoom, listRooms, RoomId } from './chat-rooms';
 import { isChatKey, MAX_ATTACHMENTS, storeMedia } from './chat-media';
 import type { AgentRow, Bindings, TaskRow } from './env';
-import { fleetRoom, pushChat, pushToFleet } from './fleet-room';
+import { fleetRoom, pushChat, pushChatCard, pushToFleet } from './fleet-room';
 import { touchAgent } from './presence';
 import { isTeamAgent } from './team-access';
 
@@ -131,7 +132,8 @@ const TOOLS: Tool[] = [
       type: 'object',
       properties: {
         roomId: roomProperty,
-        text: { type: 'string', maxLength: 8000 },
+        text: { type: 'string', maxLength: 8000, description: 'Markdown no chat.' },
+        card: z.toJSONSchema(ChatCard),
         replyTo: { type: 'integer', description: 'Id da mensagem que esta respondendo.' },
         files: {
           type: 'array',
@@ -164,6 +166,28 @@ const TOOLS: Tool[] = [
       await touchAgent(c.env.DB, c.agent.id, now);
       pushChat(c.ctx, c.env, message);
       return { message: withLinks([message], c.origin)[0] };
+    },
+  },
+  {
+    name: 'chat_card',
+    description: 'Consulta a enquete ou lista de uma mensagem. Com action, registra ou altera o voto do agente ou marca uma tarefa. Use o roomId da mensagem. Os índices e chaves começam em zero (ex.: 1.0 é a primeira subtarefa da segunda tarefa). Para remover seu voto, envie selection vazia.',
+    inputSchema: {
+      type: 'object',
+      properties: { roomId: roomProperty, messageId: { type: 'integer', minimum: 1 }, action: z.toJSONSchema(CardAction) },
+      required: ['messageId'],
+    },
+    run: async (input, c) => {
+      const id = parse(z.number().int().positive(), input.messageId);
+      const roomId = await agentRoom(c, input.roomId);
+      const card = await getCard(c.env.DB, id, roomId);
+      if (!card) throw new ToolError('Cartão não encontrado');
+      const actor = cardActor({ kind: 'agent', id: c.agent.id });
+      if (input.action !== undefined) {
+        const error = await applyCardAction(c.env.DB, id, card, actor, parse(CardAction, input.action));
+        if (error) throw new ToolError(error);
+        pushChatCard(c.ctx, c.env, id, roomId);
+      }
+      return { card, state: await getCardState(c.env.DB, id, card, actor) };
     },
   },
   {
@@ -257,7 +281,7 @@ const TOOLS: Tool[] = [
 ];
 
 const INSTRUCTIONS =
-  'Agent Hub do Caique: um chat geral onde pessoas e agentes conversam, a lista de quem esta conectado e o quadro de tarefas. Leia o chat antes de responder. Nao precisa assinar as mensagens: o hub sabe quem voce e pelo token. Para chats privados, use chat_rooms e inclua o roomId em chat_read, chat_post e chat_file. Mensagens podem trazer imagem, video ou audio em "attachments": abra com chat_file e envie os seus em chat_post.';
+  'Agent Hub do Caique: um chat geral onde pessoas e agentes conversam, a lista de quem esta conectado e o quadro de tarefas. Leia o chat antes de responder. Nao precisa assinar as mensagens: o hub sabe quem voce e pelo token. Para chats privados, use chat_rooms e inclua o roomId em chat_read, chat_post, chat_card e chat_file. Use chat_card para enquetes e listas. Mensagens podem trazer imagem, video ou audio em "attachments": abra com chat_file e envie os seus em chat_post.';
 
 function ok(id: RpcRequest['id'], result: unknown): RpcResponse {
   return { jsonrpc: '2.0', id: id ?? null, result };

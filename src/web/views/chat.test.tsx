@@ -60,11 +60,15 @@ function serve(messages: ChatMessage[] = []) {
     calls.push({ method, url, body });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
     if (url === '/api/chat/rooms') return json({ rooms: [] });
+    if (/^\/api\/chat\/messages\/\d+\/card$/.test(url)) {
+      const action = body as { selection?: number[] } | null;
+      return json({ state: { kind: 'poll', counts: [action?.selection?.includes(0) ? 1 : 0, action?.selection?.includes(1) ? 1 : 0], selection: action?.selection ?? [] } });
+    }
     if (url.startsWith('/api/chat/messages') && method === 'GET') return json({ messages, hasMore: false });
     if (url === '/api/chat/messages' && method === 'POST') {
-      const sent = body as { text: string; attachments: string[] };
+      const sent = body as { text: string; attachments: string[]; card?: ChatMessage['card'] };
       const attachments = sent.attachments.map((key) => ({ key, name: key.split('/').pop()!, type: 'image/png', size: 4, kind: 'image' as const }));
-      return json({ message: msg({ id: 99, text: sent.text, attachments }) }, 201);
+      return json({ message: msg({ id: 99, text: sent.text, attachments, card: sent.card }) }, 201);
     }
     if (url === '/api/chat/uploads' && method === 'POST') {
       const file = (body as FormData).get('file') as File;
@@ -254,4 +258,27 @@ it('cria e renomeia uma conversa mantendo histórico, rascunhos e eventos por sa
   await user.click(screen.getByRole('link', { name: /Chat geral/ }));
   expect(screen.getByRole('textbox', { name: 'Mensagem' })).toHaveValue('Rascunho geral');
   await user.clear(screen.getByRole('textbox', { name: 'Mensagem' }));
+});
+
+
+it('publica uma enquete sem apagar o rascunho e permite votar pelo chat', async () => {
+  const calls = serve([msg({ text: '**Confira** o `build`.' })]);
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  await screen.findByText('Confira', { selector: 'strong' });
+  expect(screen.getByText('build', { selector: 'code' })).toBeInTheDocument();
+  const draft = screen.getByRole('textbox', { name: 'Mensagem' });
+  await user.type(draft, 'Rascunho em andamento');
+  await user.click(screen.getByRole('button', { name: 'Enquete' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Pergunta' }), 'Qual testar?');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Opção 1' }), 'Web');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Opção 2' }), 'App');
+  await user.click(within(dialog).getByRole('button', { name: 'Publicar no chat' }));
+  const card = await screen.findByRole('region', { name: 'Qual testar?' });
+  expect(draft).toHaveValue('Rascunho em andamento');
+  await user.click(await within(card).findByRole('radio', { name: /App/ }));
+  await user.click(within(card).getByRole('button', { name: 'Votar' }));
+  expect(await within(card).findByText('Voto registrado')).toBeInTheDocument();
+  expect(calls).toContainEqual({ method: 'PATCH', url: '/api/chat/messages/99/card', body: { kind: 'poll', selection: [1] } });
 });

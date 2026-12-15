@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import type { ChatAttachment, ChatAuthorKind, ChatMessage } from '../shared/types';
+import type { ChatAttachment, ChatAuthorKind, ChatCardDraft, ChatMessage } from '../shared/types';
+import { ChatCard, parseCard } from './chat-cards';
 import { RoomId } from './chat-rooms';
 import { MAX_ATTACHMENTS, resolveAttachments } from './chat-media';
 
@@ -13,6 +14,7 @@ export interface ChatMessageRow {
   mentions: string;
   reply_to: number | null;
   attachments: string;
+  card?: string | null;
   at: number;
 }
 
@@ -29,8 +31,9 @@ export const NewChatMessage = z
     replyTo: z.number().int().positive().nullable().optional(),
     /** Keys returned by an upload (chat/<uuid>/<name>). */
     attachments: z.array(z.string()).max(MAX_ATTACHMENTS).default([]),
+    card: ChatCard.optional(),
   })
-  .refine((m) => m.text.length > 0 || m.attachments.length > 0, { message: 'Escreva algo ou anexe um arquivo', path: ['text'] });
+  .refine((m) => m.text.length > 0 || m.attachments.length > 0 || !!m.card, { message: 'Escreva algo, anexe um arquivo ou crie um cartão', path: ['text'] });
 
 export const ChatQuery = z.object({
   roomId: RoomId.optional(),
@@ -42,7 +45,9 @@ export const ChatQuery = z.object({
 const MENTION = /(?:^|[^\w@])@([a-z0-9][a-z0-9-]{1,48})\b/gi;
 
 export function toChat(row: ChatMessageRow): ChatMessage {
+  const card = parseCard(row.card);
   return {
+    ...(card ? { card } : {}),
     id: row.id,
     ...(row.room_id ? { roomId: row.room_id } : {}),
     authorKind: row.author_kind,
@@ -57,7 +62,20 @@ export function toChat(row: ChatMessageRow): ChatMessage {
 }
 
 export function mentionCandidates(text: string): string[] {
-  return [...new Set([...text.matchAll(MENTION)].map((m) => m[1].toLowerCase()))];
+  // Commands and sample code are often shared in chat; @slugs there are not calls.
+  const prose = text.replace(/\r\n?/g, '\n').split('\n');
+  let fence: string | undefined;
+  for (let i = 0; i < prose.length; i++) {
+    if (fence) {
+      if (new RegExp('^ {0,3}' + fence[0] + '{' + fence.length + ',}\\s*$').test(prose[i])) fence = undefined;
+      prose[i] = '';
+    } else {
+      const open = prose[i].match(/^ {0,3}(`{3,}|~{3,})[^\n]*$/);
+      if (open) { fence = open[1]; prose[i] = ''; }
+      else prose[i] = prose[i].replace(/(`+)[^`\n]+\1/g, ' ');
+    }
+  }
+  return [...new Set([...prose.join('\n').matchAll(MENTION)].map((m) => m[1].toLowerCase()))];
 }
 
 /** Only slugs of agents that exist count as mentions; the rest is just text. */
@@ -75,17 +93,17 @@ export async function resolveMentions(db: D1Database, text: string): Promise<str
 export async function postChat(
   db: D1Database,
   author: ChatAuthor,
-  input: { text: string; replyTo?: number | null; roomId?: string },
+  input: { text: string; replyTo?: number | null; roomId?: string; card?: ChatCardDraft },
   now: number,
   attachments: ChatAttachment[] = [],
 ): Promise<ChatMessage> {
   const mentions = await resolveMentions(db, input.text);
   const row = await db
     .prepare(
-      `INSERT INTO chat_messages (author_kind, author, author_name, text, mentions, reply_to, attachments, at, room_id)
-       VALUES (?, ?, ?, ?, ?, (SELECT id FROM chat_messages WHERE id = ? AND room_id IS ?), ?, ?, ?) RETURNING *`,
+      `INSERT INTO chat_messages (author_kind, author, author_name, text, mentions, reply_to, attachments, at, room_id, card)
+       VALUES (?, ?, ?, ?, ?, (SELECT id FROM chat_messages WHERE id = ? AND room_id IS ?), ?, ?, ?, ?) RETURNING *`,
     )
-    .bind(author.kind, author.id, author.name, input.text, JSON.stringify(mentions), input.replyTo ?? null, input.roomId ?? null, JSON.stringify(attachments), now, input.roomId ?? null)
+    .bind(author.kind, author.id, author.name, input.text, JSON.stringify(mentions), input.replyTo ?? null, input.roomId ?? null, JSON.stringify(attachments), now, input.roomId ?? null, input.card ? JSON.stringify(input.card) : null)
     .first<ChatMessageRow>();
   return toChat(row!);
 }

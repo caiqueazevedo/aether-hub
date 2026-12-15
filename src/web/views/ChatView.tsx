@@ -1,15 +1,18 @@
-import { ArrowDown, CornerDownRight, Film, Mic, Music, PencilLine, Paperclip, Reply, Send, Square, Users, X } from 'lucide-react';
+import { ArrowDown, ChartBar, ListChecks, CornerDownRight, Film, Mic, Music, PencilLine, Paperclip, Reply, Send, Square, Users, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
-import type { AgentPresence, ChatAttachment, ChatMediaKind, ChatMessage, ChatRoom, Presence } from '../../shared/types';
+import type { AgentPresence, ChatAttachment, ChatCardDraft, ChatMediaKind, ChatMessage, ChatRoom, Presence } from '../../shared/types';
 import { useChat, usePresence } from '../hooks/chat';
 import { api } from '../lib/api';
 import {
-  CHAT_ACCEPT, chatLink, checkChatFile, fileUrl, formatBytes, kindLabel, MAX_CHAT_FILES, previewText, recorderType, splitMentions,
+  CHAT_ACCEPT, chatLink, checkChatFile, fileUrl, formatBytes, kindLabel, MAX_CHAT_FILES, previewText, recorderType,
 } from '../lib/chat';
 import { formatAgo, formatLongDate, formatShortTime, localDate } from '../lib/format';
 import { Avatar, LoadingRows, Sheet } from './WorkspaceParts';
 import { ChatRooms } from './ChatRooms';
+import { ChatMarkdown, ChatMarkdownTools } from './ChatMarkdown';
+import { ChatCardEditor } from './ChatCards';
+import { ChatCardMessage } from './ChatCardMessage';
 
 function Attachments({ list, roomId }: { list: ChatAttachment[]; roomId?: string }) {
   if (!list?.length) return null;
@@ -61,13 +64,8 @@ function MessageRow({ message, replied, me, agent, onReply, day }: {
               <span className="truncate">{replied ? `${replied.authorName}: ${previewText(replied)}` : 'Ver mensagem anterior'}</span>
             </Link>
           )}
-          {message.text && (
-            <p className="mt-0.5 whitespace-pre-wrap">
-              {splitMentions(message.text, message.mentions).map((part, i) =>
-                part.kind === 'mention' ? <span key={i} className="rounded bg-acc-faint px-1 font-semibold text-acc-strong">@{part.slug}</span> : part.text,
-              )}
-            </p>
-          )}
+          {message.text && <ChatMarkdown text={message.text} mentions={message.mentions} />}
+          {message.card && <ChatCardMessage messageId={message.id} roomId={message.roomId} card={message.card} />}
           <Attachments list={message.attachments} roomId={message.roomId} />
           <button type="button" onClick={onReply} className="nw-link nw-reply" aria-label={`Responder a ${message.authorName}`}>
             <Reply aria-hidden className="size-3.5" /> Responder
@@ -190,6 +188,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
   const [failed, setFailed] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cardEditor, setCardEditor] = useState<ChatCardDraft['kind'] | null>(null);
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [missing, setMissing] = useState(false);
@@ -435,6 +434,13 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
     }
   }
 
+  async function sendCard(card: ChatCardDraft) {
+    const reply = localDraft.current.replyTo;
+    const sent = await api.sendChat('', reply?.id, [], roomId, card);
+    if (reply) patch((current) => current.replyTo?.id === reply.id ? { ...current, replyTo: null } : current);
+    chat.append(sent);
+  }
+
   function mention(slug: string) {
     const text = draft.text;
     const next = `${text}${text && !text.endsWith(' ') ? ' ' : ''}@${slug} `;
@@ -527,6 +533,15 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
               </div>
             )}
             <PendingFiles files={draft.files} onRemove={removeFile} />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <ChatMarkdownTools value={draft.text} onChange={(text) => patch((current) => ({ ...current, text }))} inputRef={input} />
+              <button type="button" className="nw-control" onClick={() => setCardEditor('poll')} disabled={recording} aria-haspopup="dialog">
+                <ChartBar className="size-4" aria-hidden /> Enquete
+              </button>
+              <button type="button" className="nw-control" onClick={() => setCardEditor('checklist')} disabled={recording} aria-haspopup="dialog">
+                <ListChecks className="size-4" aria-hidden /> Lista
+              </button>
+            </div>
             <input ref={picker} type="file" multiple accept={CHAT_ACCEPT} hidden aria-hidden tabIndex={-1}
               onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
             <div className="flex items-end gap-2">
@@ -572,6 +587,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
           {people}
         </aside>
       </div>
+      {cardEditor && <ChatCardEditor kind={cardEditor} onSubmit={sendCard} onClose={() => setCardEditor(null)} />}
       {peopleOpen && <Sheet title="Presentes" onClose={() => setPeopleOpen(false)}>{people}</Sheet>}
     </div>
   );

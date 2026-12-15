@@ -7,6 +7,9 @@ import type {
   BoardTask,
   ChatAttachment,
   ChatMessage,
+  ChatCardAction,
+  ChatCardDraft,
+  ChatCardState,
   ChatRoom,
   DesignUpload,
   DesiredState,
@@ -113,8 +116,13 @@ export const api = {
     const qs = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]));
     return request<{ messages: ChatMessage[]; hasMore: boolean }>(`/api/chat/messages?${qs}`);
   },
-  sendChat: (text: string, replyTo?: number, attachments: string[] = [], roomId?: string) =>
-    request<{ message: ChatMessage }>('/api/chat/messages', { method: 'POST', body: JSON.stringify({ text, replyTo, attachments, roomId }) }).then((r) => r.message),
+  sendChat: (text: string, replyTo?: number, attachments: string[] = [], roomId?: string, card?: ChatCardDraft) =>
+    request<{ message: ChatMessage }>('/api/chat/messages', { method: 'POST', body: JSON.stringify({ text, replyTo, attachments, roomId, card }) }).then((r) => r.message),
+  chatCardState: (id: number, roomId?: string, action?: ChatCardAction) =>
+    request<{ state: ChatCardState }>(
+      '/api/chat/messages/' + id + '/card' + (roomId ? '?roomId=' + encodeURIComponent(roomId) : ''),
+      action ? { method: 'PATCH', body: JSON.stringify(action) } : undefined,
+    ).then((r) => r.state),
   uploadChatFile: async (file: File, roomId?: string): Promise<ChatAttachment> => {
     const form = new FormData();
     form.append('file', file, file.name);

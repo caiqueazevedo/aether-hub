@@ -60,6 +60,15 @@ describe('chat', () => {
     expect(page.messages.map((m) => m.id)).toEqual([fromHuman.id, fromBot.id]);
   });
 
+  it('não chama agentes quando o slug aparece apenas em código Markdown', async () => {
+    const a = await seedAgent();
+    const b = await seedAgent();
+    const text = ['Use `@' + a.slug + '`', '', '```sh', '@' + a.slug, '```', '@' + b.slug].join('\n');
+    const posted = await postJson('/api/chat/messages', { text }, auth);
+    expect(posted.status).toBe(201);
+    expect(await posted.json()).toMatchObject({ message: { mentions: [b.slug], text } });
+  });
+
   it('reads the newest page in order and pages back', async () => {
     const agent = await seedAgent();
     const ids: number[] = [];
@@ -137,6 +146,7 @@ describe('mcp', () => {
       'chat_rooms',
       'chat_read',
       'chat_post',
+      'chat_card',
       'chat_file',
       'who_is_online',
       'board_list',
@@ -282,5 +292,79 @@ describe('conversas privadas', () => {
     expect((await read(bot.token, 'chat_file', { key: attachment.key })).body?.result.isError).toBe(true);
     expect((await read(outsider.token, 'chat_file', { key: attachment.key, roomId: a.id })).body?.result.isError).toBe(true);
     expect((await read(bot.token, 'chat_file', { key: attachment.key, roomId: a.id })).body?.result.content[0].type).toBe('image');
+  });
+});
+
+describe('cartões do chat', () => {
+  const endpoint = (id: number, roomId?: string, agent = false) =>
+    (agent ? '/ingest/chat' : '/api/chat') + '/messages/' + id + '/card' + (roomId ? '?roomId=' + roomId : '');
+  function change(path: string, action: unknown, headers = auth) {
+    return call(path, { method: 'PATCH', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(action) });
+  }
+
+  it('valida opções, limita escolha única e mantém seleção por identidade', async () => {
+    const card = { kind: 'poll', title: 'Prioridade', multiple: false, options: ['Web', 'App'] };
+    expect((await postJson('/api/chat/messages', { card: { ...card, options: ['App', ' app '] } }, auth)).status).toBe(400);
+    expect((await postJson('/api/chat/messages', { card: { ...card, options: Array.from({length: 11}, (_, i) => String(i)) } }, auth)).status).toBe(400);
+    const res = await postJson('/api/chat/messages', { card }, auth);
+    expect(res.status).toBe(201);
+    const { message } = await res.json() as { message: ChatMessage };
+    expect(message.card).toEqual(card);
+    const path = endpoint(message.id);
+    expect((await change(path, { kind: 'poll', selection: [0, 1] })).status).toBe(400);
+    expect((await change(path, { kind: 'poll', selection: [2] })).status).toBe(400);
+    expect((await change(path, { kind: 'poll', selection: [0, 0] })).status).toBe(400);
+    expect(await (await change(path, { kind: 'poll', selection: [1] })).json()).toEqual({ state: { kind: 'poll', counts: [0, 1], selection: [1] } });
+    const agent = await seedAgent();
+    const other = await call(endpoint(message.id, undefined, true), { headers: bearer(agent.token) });
+    expect(other.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(await other.json()).toEqual({ state: { kind: 'poll', counts: [0, 1], selection: [] } });
+    expect(await (await change(endpoint(message.id, undefined, true), { kind: 'poll', selection: [0] }, bearer(agent.token))).json())
+      .toEqual({ state: { kind: 'poll', counts: [1, 1], selection: [0] } });
+    expect(await (await change(path, { kind: 'poll', selection: [] })).json()).toEqual({ state: { kind: 'poll', counts: [1, 0], selection: [] } });
+  });
+
+  it('permite votos múltiplos, substitui o voto anterior e devolve o cartão no histórico', async () => {
+    const agent = await seedAgent();
+    const card = { kind: 'poll', title: 'Tecnologias', multiple: true, options: ['A', 'B', 'C'] };
+    const posted = await rpc(agent.token, 'tools/call', { name: 'chat_post', arguments: { card } });
+    const { message } = posted.body!.result.structuredContent as { message: ChatMessage };
+    const state = (selection: number[]) => rpc(agent.token, 'tools/call', {
+      name: 'chat_card', arguments: { messageId: message.id, action: { kind: 'poll', selection } },
+    });
+    expect((await state([2, 0])).body!.result.structuredContent).toEqual({ card, state: { kind: 'poll', counts: [1, 0, 1], selection: [0, 2] } });
+    expect((await state([1])).body!.result.structuredContent.state).toEqual({ kind: 'poll', counts: [0, 1, 0], selection: [1] });
+    const page = await call('/api/chat/messages', { headers: auth });
+    expect(await page.json()).toMatchObject({ messages: expect.arrayContaining([expect.objectContaining({ id: message.id, card })]) });
+  });
+
+  it('compartilha subtarefas só na conversa certa e não vaza o evento ao mudar estado', async () => {
+    const agent = await seedAgent();
+    const outsider = await seedAgent();
+    const created = await postJson('/api/chat/rooms', { title: 'Teste', agents: [agent.slug] }, auth);
+    const { room } = await created.json() as { room: { id: string } };
+    const me = await open('/api/ws?scope=all', auth);
+    const other = await open('/api/ws?scope=all', { 'Cf-Access-Jwt-Assertion': await mintAccessJwt({ email: 'fora@example.com' }) });
+    try {
+      const card = { kind: 'checklist', title: 'Testar', items: [{ text: 'Validar', subtasks: ['Desktop', 'Celular'] }] };
+      const sent = await postJson('/api/chat/messages', { roomId: room.id, card }, auth);
+      expect(sent.status).toBe(201);
+      const { message } = await sent.json() as { message: ChatMessage };
+      const path = endpoint(message.id, room.id);
+      const agentPath = endpoint(message.id, room.id, true);
+      expect((await call(endpoint(message.id), { headers: auth })).status).toBe(404);
+      expect((await call(agentPath, { headers: bearer(outsider.token) })).status).toBe(404);
+      expect((await change(agentPath, {kind:'checklist',key:'0.1',checked:true}, bearer(outsider.token))).status).toBe(404);
+      expect((await change(path, {kind:'checklist',key:'0.2',checked:true})).status).toBe(400);
+      const marked = await change(agentPath, {kind:'checklist',key:'0.1',checked:true}, bearer(agent.token));
+      expect(await marked.json()).toEqual({state:{kind:'checklist',checked:['0.1']}});
+      expect(await (await call(path, {headers:auth})).json()).toEqual({state:{kind:'checklist',checked:['0.1']}});
+      await vi.waitFor(() => expect(me.got).toContainEqual({kind:'chat-card',roomId:room.id,messageId:message.id}));
+      expect(other.got.some((x) => x.kind === 'chat-card' && x.roomId === room.id)).toBe(false);
+      expect(await (await change(path, {kind:'checklist',key:'0.1',checked:false})).json()).toEqual({state:{kind:'checklist',checked:[]}});
+    } finally {
+      me.ws.close();
+      other.ws.close();
+    }
   });
 });
