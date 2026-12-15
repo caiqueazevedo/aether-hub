@@ -7,6 +7,7 @@ import type {
   BoardTask,
   ChatAttachment,
   ChatMessage,
+  ChatRoom,
   DesignUpload,
   DesiredState,
   FleetService,
@@ -101,17 +102,24 @@ export const api = {
   services: () => request<{ services: FleetService[] }>('/api/services').then((r) => r.services),
   serviceAction: (agentSlug: string, name: string, action: 'start' | 'stop' | 'restart') =>
     request<{ service: FleetService }>(`/api/services/${agentSlug}/${name}/${action}`, { method: 'POST' }).then((r) => r.service),
-  chat: (query: { before?: number; after?: number; limit?: number } = {}) => {
+  chatRooms: () => request<{ rooms: ChatRoom[] }>('/api/chat/rooms').then((r) => r.rooms),
+  createChatRoom: (title: string, agents: string[]) => request<{ room: ChatRoom }>('/api/chat/rooms', {
+    method: 'POST', body: JSON.stringify({ title, agents }),
+  }).then((r) => r.room),
+  renameChatRoom: (id: string, title: string) => request<{ room: ChatRoom }>(`/api/chat/rooms/${encodeURIComponent(id)}`, {
+    method: 'PATCH', body: JSON.stringify({ title }),
+  }).then((r) => r.room),
+  chat: (query: { roomId?: string; before?: number; after?: number; limit?: number } = {}) => {
     const qs = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]));
     return request<{ messages: ChatMessage[]; hasMore: boolean }>(`/api/chat/messages?${qs}`);
   },
-  sendChat: (text: string, replyTo?: number, attachments: string[] = []) =>
-    request<{ message: ChatMessage }>('/api/chat/messages', { method: 'POST', body: JSON.stringify({ text, replyTo, attachments }) }).then((r) => r.message),
-  uploadChatFile: async (file: File): Promise<ChatAttachment> => {
+  sendChat: (text: string, replyTo?: number, attachments: string[] = [], roomId?: string) =>
+    request<{ message: ChatMessage }>('/api/chat/messages', { method: 'POST', body: JSON.stringify({ text, replyTo, attachments, roomId }) }).then((r) => r.message),
+  uploadChatFile: async (file: File, roomId?: string): Promise<ChatAttachment> => {
     const form = new FormData();
     form.append('file', file, file.name);
     // Not through `request`: the browser sets the multipart boundary itself.
-    const res = await fetch('/api/chat/uploads', { method: 'POST', body: form, credentials: 'same-origin' });
+    const res = await fetch(roomId ? '/api/chat/uploads?roomId=' + encodeURIComponent(roomId) : '/api/chat/uploads', { method: 'POST', body: form, credentials: 'same-origin' });
     const body = (await res.json().catch(() => null)) as { attachment?: ChatAttachment; error?: string } | null;
     if (!res.ok || !body?.attachment) throw new ApiError(res.status, body?.error ?? `HTTP ${res.status}`);
     return body.attachment;

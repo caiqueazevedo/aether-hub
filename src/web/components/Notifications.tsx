@@ -5,6 +5,7 @@ import type { FleetMessage, TaskStatus } from '../../shared/types';
 import { readPresence } from '../hooks/chat';
 import { useFleetSignal } from '../hooks/fleet-socket';
 import { useNoticeSound } from '../hooks/notice-sound';
+import { chatLink } from '../lib/chat';
 import { useToast } from '../hooks/toasts';
 
 const stage: Record<TaskStatus, string> = {
@@ -28,7 +29,7 @@ function noticeFor(signal: Incoming, me: string | null): Notice | null {
     if (message.authorKind === 'human' && (!me || message.author === me)) return null;
     return {
       id: 'chat:' + message.id, kind: 'chat', subject: 'Chat', read: false,
-      title: 'Nova mensagem de ' + message.authorName, href: '/chat#m-' + message.id,
+      title: 'Nova mensagem de ' + message.authorName, href: chatLink(message.roomId, message.id),
     };
   }
   const { task, change } = signal;
@@ -51,7 +52,7 @@ export function useActivity() { return useContext(Context); }
 
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const [notices, setNotices] = useState<Notice[]>([]);
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const sound = useNoticeSound();
   const toast = useToast();
@@ -81,7 +82,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     if (!notice || seen.current.has(notice.id)) return;
     seen.current.add(notice.id);
     if (seen.current.size > 512) seen.current.delete(seen.current.values().next().value!);
-    if (signal.kind === 'chat' && pathname === '/chat' && !document.hidden) return;
+    if (signal.kind === 'chat' && pathname === '/chat' && !document.hidden &&
+        new URLSearchParams(search).get('roomId') === (signal.message.roomId ?? null)) return;
     // This tray intentionally keeps only this tab's recent activity, never message bodies on disk.
     setNotices((list) => [notice, ...list].slice(0, 40));
     if (document.hidden) return;

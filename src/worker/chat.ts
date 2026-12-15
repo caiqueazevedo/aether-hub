@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import type { ChatAttachment, ChatAuthorKind, ChatMessage } from '../shared/types';
+import { RoomId } from './chat-rooms';
 import { MAX_ATTACHMENTS, resolveAttachments } from './chat-media';
 
 export interface ChatMessageRow {
   id: number;
+  room_id: string | null;
   author_kind: ChatAuthorKind;
   author: string;
   author_name: string;
@@ -22,6 +24,7 @@ export interface ChatAuthor {
 
 export const NewChatMessage = z
   .object({
+    roomId: RoomId.optional(),
     text: z.string().trim().max(8000).default(''),
     replyTo: z.number().int().positive().nullable().optional(),
     /** Keys returned by an upload (chat/<uuid>/<name>). */
@@ -30,6 +33,7 @@ export const NewChatMessage = z
   .refine((m) => m.text.length > 0 || m.attachments.length > 0, { message: 'Escreva algo ou anexe um arquivo', path: ['text'] });
 
 export const ChatQuery = z.object({
+  roomId: RoomId.optional(),
   after: z.coerce.number().int().min(0).optional(),
   before: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
@@ -40,6 +44,7 @@ const MENTION = /(?:^|[^\w@])@([a-z0-9][a-z0-9-]{1,48})\b/gi;
 export function toChat(row: ChatMessageRow): ChatMessage {
   return {
     id: row.id,
+    ...(row.room_id ? { roomId: row.room_id } : {}),
     authorKind: row.author_kind,
     author: row.author,
     authorName: row.author_name,
@@ -70,17 +75,17 @@ export async function resolveMentions(db: D1Database, text: string): Promise<str
 export async function postChat(
   db: D1Database,
   author: ChatAuthor,
-  input: { text: string; replyTo?: number | null },
+  input: { text: string; replyTo?: number | null; roomId?: string },
   now: number,
   attachments: ChatAttachment[] = [],
 ): Promise<ChatMessage> {
   const mentions = await resolveMentions(db, input.text);
   const row = await db
     .prepare(
-      `INSERT INTO chat_messages (author_kind, author, author_name, text, mentions, reply_to, attachments, at)
-       VALUES (?, ?, ?, ?, ?, (SELECT id FROM chat_messages WHERE id = ?), ?, ?) RETURNING *`,
+      `INSERT INTO chat_messages (author_kind, author, author_name, text, mentions, reply_to, attachments, at, room_id)
+       VALUES (?, ?, ?, ?, ?, (SELECT id FROM chat_messages WHERE id = ? AND room_id IS ?), ?, ?, ?) RETURNING *`,
     )
-    .bind(author.kind, author.id, author.name, input.text, JSON.stringify(mentions), input.replyTo ?? null, JSON.stringify(attachments), now)
+    .bind(author.kind, author.id, author.name, input.text, JSON.stringify(mentions), input.replyTo ?? null, input.roomId ?? null, JSON.stringify(attachments), now, input.roomId ?? null)
     .first<ChatMessageRow>();
   return toChat(row!);
 }
@@ -92,24 +97,32 @@ export async function sendChat(
   input: z.infer<typeof NewChatMessage>,
   now: number,
 ): Promise<{ message: ChatMessage } | { error: string }> {
-  const attachments = await resolveAttachments(env.DESIGNS, input.attachments);
+  if (input.replyTo &&
+      !await env.DB.prepare('SELECT 1 FROM chat_messages WHERE id = ? AND room_id IS ?').bind(input.replyTo, input.roomId ?? null).first()) {
+    return { error: 'Mensagem de referência não encontrada neste chat' };
+  }
+  const attachments = await resolveAttachments(env.DESIGNS, input.attachments, input.roomId);
   if (!Array.isArray(attachments)) return attachments;
   return { message: await postChat(env.DB, author, input, now, attachments) };
 }
 
 /** Newest page by default; `after` reads forward (a listener catching up), `before` reads back. */
-export async function listChat(db: D1Database, q: z.infer<typeof ChatQuery>): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
+export async function listChat(db: D1Database, q: z.infer<typeof ChatQuery>, feedAgentId?: string): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
   const take = q.limit + 1;
+  const scope = feedAgentId
+    ? '(room_id IS NULL OR room_id IN (SELECT room_id FROM chat_room_agents WHERE agent_id = ?))'
+    : 'room_id IS ?';
+  const scopeValue = feedAgentId ?? q.roomId ?? null;
   let rows: ChatMessageRow[];
   if (q.after !== undefined) {
-    rows = (await db.prepare('SELECT * FROM chat_messages WHERE id > ? ORDER BY id ASC LIMIT ?').bind(q.after, take).all<ChatMessageRow>()).results;
+    rows = (await db.prepare(`SELECT * FROM chat_messages WHERE ${scope} AND id > ? ORDER BY id ASC LIMIT ?`).bind(scopeValue, q.after, take).all<ChatMessageRow>()).results;
     const hasMore = rows.length > q.limit;
     return { messages: rows.slice(0, q.limit).map(toChat), hasMore };
   }
   rows = (
     await db
-      .prepare('SELECT * FROM chat_messages WHERE id < ? ORDER BY id DESC LIMIT ?')
-      .bind(q.before ?? Number.MAX_SAFE_INTEGER, take)
+      .prepare(`SELECT * FROM chat_messages WHERE ${scope} AND id < ? ORDER BY id DESC LIMIT ?`)
+      .bind(scopeValue, q.before ?? Number.MAX_SAFE_INTEGER, take)
       .all<ChatMessageRow>()
   ).results;
   const hasMore = rows.length > q.limit;

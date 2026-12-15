@@ -41,7 +41,10 @@ export const MAX_CHAT_FILE_BYTES = 50 * 1024 * 1024;
 export const MAX_CHAT_FILES = 10;
 export const CHAT_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,audio/*';
 
-export const fileUrl = (a: Pick<ChatAttachment, 'key'>) => `/api/chat/files/${a.key.split('/').map(encodeURIComponent).join('/')}`;
+export const chatRoomQuery = (roomId?: string) => roomId ? '?roomId=' + encodeURIComponent(roomId) : '';
+export const chatLink = (roomId?: string, messageId?: number) => '/chat' + chatRoomQuery(roomId) + (messageId ? '#m-' + messageId : '');
+export const fileUrl = (a: Pick<ChatAttachment, 'key'>, roomId?: string) =>
+  `/api/chat/files/${a.key.split('/').map(encodeURIComponent).join('/')}${chatRoomQuery(roomId)}`;
 
 const KIND_LABEL: Record<ChatMediaKind, string> = { image: 'Imagem', video: 'Vídeo', audio: 'Áudio' };
 export const kindLabel = (kind: ChatMediaKind) => KIND_LABEL[kind];

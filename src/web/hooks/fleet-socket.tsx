@@ -78,7 +78,7 @@ export function FleetSocketProvider({ children, url = defaultUrl() }: { children
 
 function defaultUrl(): string {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.host}/api/ws`;
+  return `${proto}//${location.host}/api/ws?scope=all`;
 }
 
 export function useFleetSocket(): FleetSocket {

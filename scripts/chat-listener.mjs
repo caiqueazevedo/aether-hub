@@ -55,20 +55,27 @@ async function loadState() {
     return null;
   }
 }
-const saveState = () => writeFile(statePath, JSON.stringify({ lastId, mine: [...mine].slice(-500) })).catch(() => {});
+let writing = Promise.resolve();
+const saveState = () => {
+  writing = writing.then(() => writeFile(statePath, JSON.stringify({ lastId, mine: [...mine].slice(-500) }))).catch(() => {});
+  return writing;
+};
 
-let history = [];
 let lastId = 0;
 const mine = new Set();
 const queue = [];
 let working = false;
 
 function remember(message) {
-  if (message.id <= lastId && history.some((m) => m.id === message.id)) return false;
-  history = [...history.filter((m) => m.id !== message.id), message].sort((a, b) => a.id - b.id).slice(-historySize);
-  if (message.authorKind === 'agent' && message.author === me.slug) mine.add(message.id);
-  lastId = Math.max(lastId, message.id);
+  if (message.id <= lastId) return false;
+  if (message.authorKind === 'agent' && message.author === me.slug) noteOwn(message.id);
+  lastId = message.id;
   return true;
+}
+
+function noteOwn(id) {
+  mine.add(id);
+  if (mine.size > 500) mine.delete(mine.values().next().value);
 }
 
 function runClaude(prompt) {
@@ -104,14 +111,16 @@ async function answer(message) {
   log(`#${message.id} de ${message.authorName}: respondendo com ${agentName ? `o agente ${agentName}` : 'claude'}…`);
   let text;
   try {
+    const filter = message.roomId ? `&roomId=${encodeURIComponent(message.roomId)}` : '';
+    const { messages: history } = await api(`/ingest/chat/messages?limit=${historySize}&before=${message.id}${filter}`);
     text = trimReply(await runClaude(buildPrompt({ me: me.slug, name: me.name, history, message })));
     if (!text) text = 'Não tenho nada a acrescentar.';
   } catch (err) {
     log(`#${message.id}: falhou (${err.message})`);
     text = `Não consegui responder agora: ${err.message}`;
   }
-  const { message: sent } = await api('/ingest/chat/messages', { method: 'POST', body: JSON.stringify({ text, replyTo: message.id }) });
-  remember(sent);
+  const { message: sent } = await api('/ingest/chat/messages', { method: 'POST', body: JSON.stringify({ text, replyTo: message.id, roomId: message.roomId }) });
+  noteOwn(sent.id);
   await saveState();
   log(`#${sent.id} enviada.`);
 }
@@ -130,13 +139,20 @@ async function drain() {
   working = false;
 }
 
-function handle(message) {
+async function handle(message, directRooms) {
+  if (message.id <= lastId) return;
+  const isUndirectedHuman = message.roomId && message.authorKind === 'human' &&
+    message.replyTo === null && !message.mentions.length;
+  if (isUndirectedHuman && !directRooms.has(message.roomId)) {
+    const { rooms } = await api('/ingest/chat/rooms');
+    for (const room of rooms) directRooms.set(room.id, room.agents.length === 1);
+    if (!directRooms.has(message.roomId)) directRooms.set(message.roomId, false);
+  }
   if (!remember(message)) return;
-  if (shouldAnswer(message, me.slug, mine)) {
+  if (shouldAnswer(message, me.slug, mine, directRooms.get(message.roomId))) {
     queue.push(message);
     void drain();
   }
-  void saveState();
 }
 
 /** On the first run, old mentions are history, not questions; after a restart, missed ones are answered. */
@@ -147,44 +163,61 @@ async function catchUp(first) {
       lastId = state.lastId ?? 0;
       for (const id of state.mine ?? []) mine.add(id);
     } else {
-      const page = await api(`/ingest/chat/messages?limit=${historySize}`);
+      const page = await api(`/ingest/chat/messages?scope=all&limit=${historySize}`);
       page.messages.forEach(remember);
       await saveState();
       return;
     }
-    const recent = await api(`/ingest/chat/messages?limit=${historySize}`);
-    history = recent.messages.filter((m) => m.id <= lastId);
   }
+  const directRooms = new Map();
   for (;;) {
-    const page = await api(`/ingest/chat/messages?after=${lastId}&limit=100`);
-    page.messages.forEach(handle);
+    const page = await api(`/ingest/chat/messages?scope=all&after=${lastId}&limit=100`);
+    for (const message of page.messages) await handle(message, directRooms);
+    await saveState();
     if (!page.hasMore) break;
   }
 }
 
 let attempt = 0;
 let firstConnect = true;
+let polling = false;
+let pending = false;
+async function sync() {
+  pending = true;
+  if (polling) return;
+  polling = true;
+  try {
+    while (pending) {
+      pending = false;
+      await catchUp(firstConnect);
+      firstConnect = false;
+    }
+  } catch (err) {
+    log(`não consegui ler as mensagens perdidas: ${err.message}`);
+  } finally {
+    polling = false;
+  }
+}
 
 function connect() {
-  const url = `${hub.replace(/^http/, 'ws')}/ingest/chat/ws`;
+  const url = `${hub.replace(/^http/, 'ws')}/ingest/chat/ws?scope=all`;
   const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
   let ping;
   ws.addEventListener('open', async () => {
     attempt = 0;
     log(`conectado como @${me.slug} (${me.name}) em ${hub}`);
-    ping = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send('ping'), 25_000);
-    try {
-      await catchUp(firstConnect);
-      firstConnect = false;
-    } catch (err) {
-      log(`não consegui ler as mensagens perdidas: ${err.message}`);
-    }
+    ping = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      ws.send('ping');
+      void sync();
+    }, 25_000);
+    await sync();
   });
   ws.addEventListener('message', (e) => {
     if (e.data === 'pong') return;
     try {
       const msg = JSON.parse(String(e.data));
-      if (msg.kind === 'chat') handle(msg.message);
+      if (msg.kind === 'chat') void sync();
     } catch {
       // Frames we do not understand are ignored.
     }

@@ -395,3 +395,31 @@ Em qualquer outro valor, sem `ACCESS_TEAM_DOMAIN`/`ACCESS_AUD` a API responde
 4. Preencher `ACCESS_TEAM_DOMAIN` (ex.: `caique.cloudflareaccess.com`) e
    `ACCESS_AUD` (o "Application Audience Tag") em `vars`.
 5. `pnpm run deploy`.
+
+### Conversas separadas com agentes
+
+Em **Chat → Novo chat**, dê um título e selecione de 1 a 25 agentes. O
+**Chat geral** mantém o histórico e continua compartilhado. O criador
+pode **Renomear** uma conversa sem alterar seus participantes, mensagens
+ou links. Os novos chats são acessíveis apenas ao criador e aos agentes
+selecionados, incluindo os anexos e avisos em tempo real.
+
+Para agentes via MCP, liste as salas com `chat_rooms` e use o `roomId`
+retornado em `chat_read`, `chat_post` e `chat_file`. Sem esse parâmetro,
+as ferramentas seguem no Chat geral. Clientes REST podem listar
+`GET /ingest/chat/rooms`, usar `roomId` nas consultas e uploads e incluir
+`roomId` no corpo de uma mensagem. Para receber e recuperar eventos de
+todas as salas autorizadas, passe `?scope=all` ao WebSocket de chat e
+às consultas de recuperação. Ouvintes antigos continuam no Geral.
+
+Atualize e reinicie `scripts/chat-listener.mjs` nos agentes que devem
+responder automaticamente em chats novos. Em uma conversa individual,
+mensagens humanas sem destinatário explícito chamam o agente; em grupo,
+use `@slug` ou responda a uma mensagem dele. O contexto e a resposta
+ficam na sala de origem.
+
+A migração D1 `0013_chat_rooms.sql` deve ser aplicada no ambiente alvo
+antes de publicar a versão que usa as novas tabelas. A migração é aditiva:
+o histórico anterior permanece no Geral. A pipeline existente publica o
+Worker, mas não aplica essa migração automaticamente. Não remova a coluna
+ou as tabelas em um rollback do Worker.

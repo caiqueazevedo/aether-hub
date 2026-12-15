@@ -69,35 +69,35 @@ export function planMedia(name: string, declared: string, size: number, id: stri
 }
 
 /** Stores one file and returns what a message needs to show it. */
-export async function storeMedia(bucket: R2Bucket, name: string, declared: string, body: ReadableStream | ArrayBuffer | Uint8Array, size: number): Promise<MediaPlan> {
+export async function storeMedia(bucket: R2Bucket, name: string, declared: string, body: ReadableStream | ArrayBuffer | Uint8Array, size: number, roomId?: string): Promise<MediaPlan> {
   const plan = planMedia(name, declared, size, crypto.randomUUID());
   if (!plan.ok) return plan;
-  await bucket.put(plan.attachment.key, body, { httpMetadata: { contentType: plan.attachment.type } });
+  await bucket.put(plan.attachment.key, body, { httpMetadata: { contentType: plan.attachment.type }, ...(roomId ? { customMetadata: { roomId } } : {}) });
   return plan;
 }
 
 /** The upload request: one file in the multipart field "file". */
-export async function storeUpload(bucket: R2Bucket, req: Request): Promise<MediaPlan> {
+export async function storeUpload(bucket: R2Bucket, req: Request, roomId?: string): Promise<MediaPlan> {
   const declared = Number(req.headers.get('Content-Length') ?? 0);
   if (declared > MAX_MEDIA_BYTES + 64 * 1024) return { ok: false, status: 413, error: `O arquivo passa de ${MAX_MEDIA_BYTES / 1024 / 1024} MB` };
   const form = await req.formData().catch(() => null);
   const file = form?.get('file');
   if (!file || typeof file === 'string') return { ok: false, status: 400, error: 'Envie o arquivo no campo "file" (multipart/form-data)' };
-  return storeMedia(bucket, file.name, file.type, file.stream(), file.size);
+  return storeMedia(bucket, file.name, file.type, file.stream(), file.size, roomId);
 }
 
 /**
  * The attachments of a new message, read back from storage rather than taken
  * from the body: a sender can only point at files that were really uploaded.
  */
-export async function resolveAttachments(bucket: R2Bucket, keys: string[]): Promise<ChatAttachment[] | { error: string }> {
+export async function resolveAttachments(bucket: R2Bucket, keys: string[], roomId?: string): Promise<ChatAttachment[] | { error: string }> {
   const out: ChatAttachment[] = [];
   for (const key of [...new Set(keys)]) {
     if (!isChatKey(key)) return { error: `Anexo invalido: ${key}` };
     const head = await bucket.head(key);
     const type = head?.httpMetadata?.contentType ?? '';
     const kind = kindOf(type);
-    if (!head || !kind) return { error: `Anexo nao encontrado: ${key}` };
+    if (!head || !kind || head.customMetadata?.roomId !== roomId) return { error: `Anexo nao encontrado: ${key}` };
     out.push({ key, name: key.slice(key.lastIndexOf('/') + 1), type, size: head.size, kind });
   }
   return out;
@@ -123,15 +123,15 @@ export function parseRange(header: string | null, size: number): { offset: numbe
 }
 
 /** Serves a chat file with range support, so video and audio can seek (Safari needs it to play at all). */
-export async function serveMedia(bucket: R2Bucket, key: string, rangeHeader: string | null): Promise<Response> {
+export async function serveMedia(bucket: R2Bucket, key: string, rangeHeader: string | null, roomId?: string): Promise<Response> {
   if (!isChatKey(key)) return Response.json({ error: 'Arquivo nao encontrado' }, { status: 404 });
   const head = await bucket.head(key);
-  if (!head) return Response.json({ error: 'Arquivo nao encontrado' }, { status: 404 });
+  if (!head || head.customMetadata?.roomId !== roomId) return Response.json({ error: 'Arquivo nao encontrado' }, { status: 404 });
   const headers = new Headers({
     'Content-Type': head.httpMetadata?.contentType ?? 'application/octet-stream',
     'Accept-Ranges': 'bytes',
     // The key carries a fresh uuid, so the file never changes under it.
-    'Cache-Control': 'private, max-age=31536000, immutable',
+    'Cache-Control': roomId ? 'private, no-store' : 'private, max-age=31536000, immutable',
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': "default-src 'none'; sandbox",
     'Content-Disposition': `inline; filename="${key.slice(key.lastIndexOf('/') + 1)}"`,

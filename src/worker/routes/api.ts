@@ -7,7 +7,7 @@ import { agentBySlug, summarize, summarizeAll, toEvent, toRun } from '../db';
 import type { AgentRow, EventRow, HubEnv, RunRow } from '../env';
 import { parentError, ParentRef } from '../hierarchy';
 import { resolveSegment, SegmentRef } from '../segments';
-import { joinRoom, pushToFleet } from '../fleet-room';
+import { DASH_MULTICHAT_TAG, joinRoom, pushToFleet } from '../fleet-room';
 import { touchMember } from '../presence';
 import { dayRange, localDate, monthRange } from '../time';
 
@@ -20,7 +20,7 @@ apiRoutes.get('/ws', async (c) => {
   // A client cannot pick its own room tag: the dashboard's socket is always untagged.
   const email = c.get('userEmail');
   await touchMember(c.env.DB, email, Date.now());
-  return joinRoom(c.env, c.req.raw, { kind: 'human', id: email, name: email });
+  return joinRoom(c.env, c.req.raw, { kind: 'human', id: email, name: email }, c.req.query('scope') === 'all' ? DASH_MULTICHAT_TAG : undefined);
 });
 
 apiRoutes.get('/agents', async (c) => {

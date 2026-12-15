@@ -45,3 +45,18 @@ describe('chat listener', () => {
     expect(trimReply('abcdef', 3)).toBe('abc…');
   });
 });
+
+it('restringe o contexto ao chat atual e responde automaticamente só em conversa direta humana', () => {
+  const question = { ...msg({ id: 12, text: 'Pode revisar?' }), roomId: 'um', authorKind: 'human' };
+  expect(shouldAnswer(question, 'gerente', new Set(), true)).toBe(true);
+  expect(shouldAnswer(question, 'gerente', new Set(), false)).toBe(false);
+  expect(shouldAnswer({ ...question, authorKind: 'agent' }, 'gerente', new Set(), true)).toBe(false);
+  expect(shouldAnswer({ ...question, mentions: ['outro'] }, 'gerente', new Set(), true)).toBe(false);
+  const prompt = buildPrompt({
+    me: 'gerente', name: 'Gerente', message: question,
+    history: [{ ...msg({ id: 9, text: 'da mesma sala' }), roomId: 'um' }, msg({ id: 10, text: 'de outra sala' })],
+  });
+  expect(prompt).toContain('da mesma sala');
+  expect(prompt).not.toContain('de outra sala');
+  expect(prompt).toContain('roomId "um"');
+});
