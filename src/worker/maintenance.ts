@@ -11,8 +11,8 @@ export const PENDING_TASK_TTL_MS = 3_600_000;
 export async function sweep(
   db: D1Database,
   now = Date.now(),
-): Promise<{ staleRuns: number; prunedPayloads: number; prunedTasks: number; prunedOpsEvents: number }> {
-  const [stale, pruned, tasks, opsEvents] = await db.batch([
+): Promise<{ staleRuns: number; prunedPayloads: number; prunedTasks: number; prunedOpsEvents: number; staleAudits: number }> {
+  const [stale, pruned, tasks, opsEvents, audits] = await db.batch([
     db
       .prepare(
         `UPDATE runs SET status = 'failed', ended_at = last_event_at,
@@ -23,11 +23,20 @@ export async function sweep(
     db.prepare('UPDATE events SET payload = NULL WHERE ts < ? AND payload IS NOT NULL').bind(now - PAYLOAD_RETENTION_MS),
     db.prepare('DELETE FROM cc_pending_tasks WHERE created_at < ?').bind(now - PENDING_TASK_TTL_MS),
     db.prepare('DELETE FROM ops_events WHERE at < ?').bind(now - OPS_EVENT_RETENTION_MS),
+    // The PC runner reports at least every few seconds while an audit runs; silence means it died.
+    db
+      .prepare(
+        `UPDATE audit_runs SET status = 'failed', finished_at = ?, updated_at = ?,
+                error = COALESCE(error, 'Sem sinal do executor por 30 min')
+          WHERE status = 'running' AND updated_at < ?`,
+      )
+      .bind(now, now, now - STALE_RUN_MS),
   ]);
   return {
     staleRuns: stale.meta.changes,
     prunedPayloads: pruned.meta.changes,
     prunedTasks: tasks.meta.changes,
     prunedOpsEvents: opsEvents.meta.changes,
+    staleAudits: audits.meta.changes,
   };
 }

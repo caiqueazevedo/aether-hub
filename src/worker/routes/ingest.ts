@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { requireAgent } from '../auth';
+import { auditIngestRoutes } from './audits';
 import { summarize } from '../db';
 import type { HubEnv } from '../env';
 import { pushToFleet } from '../fleet-room';
@@ -19,6 +20,7 @@ ingestRoutes.route('/chat', chatIngestRoutes);
 ingestRoutes.route('/board', boardIngestRoutes);
 ingestRoutes.route('/mcp', mcpIngestRoutes);
 ingestRoutes.route('/cockpit', cockpitIngestRoutes);
+ingestRoutes.route('/audits', auditIngestRoutes);
 
 /**
  * The control answer rides on every ingest response, so an agent that reports
