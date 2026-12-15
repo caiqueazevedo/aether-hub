@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -119,8 +120,10 @@ describe('Portfólio', () => {
   it('shows how to resume each app in the drawer', async () => {
     serve(null);
     renderCockpit('portfolio');
+    await userEvent.click(await screen.findByRole('button', { name: 'Gaveta' }));
     const gaveta = await screen.findByRole('list', { name: 'Gaveta' });
     expect(within(gaveta).getByText('Retomar pelo OAuth.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Quarentena' }));
     expect(within(screen.getByRole('list', { name: 'Quarentena' })).getByText(/Sem resume/)).toBeInTheDocument();
   });
 });

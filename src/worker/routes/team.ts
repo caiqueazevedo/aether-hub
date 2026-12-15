@@ -15,6 +15,7 @@ import {
   requestDetail,
   taskById,
   TaskPatch,
+  taskSignal,
   toMessage,
   toRequest,
   toTask,
@@ -172,7 +173,7 @@ teamRoutes.post('/requests/:id/tasks', async (c) => {
   ]);
   const tasks = results.slice(0, -1).map((r) => toTask((r.results as TaskRow[])[0]));
   const request = toRequest((results.at(-1)!.results as RequestRow[])[0]);
-  pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'request', request }, ...tasks.map((task) => ({ kind: 'task' as const, task }))]);
+  pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'request', request }, ...tasks.map((task) => taskSignal(task, { kind: 'agent', id: c.get('agent').slug }, null))]);
   return c.json({ tasks, request }, 201);
 });
 
@@ -211,7 +212,7 @@ teamRoutes.post('/tasks', async (c) => {
   if (parsed.data.id && (await taskById(c.env.DB, parsed.data.id))) return c.json({ error: `Tarefa ${parsed.data.id} ja existe` }, 409);
   const row = await insertTask(c.env.DB, parsed.data, Date.now()).first<TaskRow>();
   const task = toTask(row!);
-  pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'task', task }]);
+  pushToFleet(c.executionCtx, c.env, async () => [taskSignal(task, { kind: 'agent', id: c.get('agent').slug }, null)]);
   return c.json({ task }, 201);
 });
 
@@ -219,9 +220,9 @@ teamRoutes.patch('/tasks/:id', async (c) => {
   const id = c.req.param('id');
   const parsed = TaskPatch.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Corpo invalido', issues: parsed.error.issues }, 400);
-  const row = await updateTask(c.env.DB, id, parsed.data, Date.now());
+  const { row, from } = await updateTask(c.env.DB, id, parsed.data, Date.now());
   if (!row) return c.json({ error: 'Tarefa nao encontrada' }, 404);
   const task = toTask(row);
-  pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'task', task }]);
+  pushToFleet(c.executionCtx, c.env, async () => [taskSignal(task, { kind: 'agent', id: c.get('agent').slug }, from)]);
   return c.json({ task });
 });

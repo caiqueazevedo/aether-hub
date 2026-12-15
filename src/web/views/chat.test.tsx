@@ -112,12 +112,35 @@ describe('ChatView', () => {
   });
 });
 
+describe('Composer', () => {
+  it('keeps the new draft when an earlier send resolves', async () => {
+    serve([msg({ text: 'Mensagem recebida' })]);
+    const { api } = await import('../lib/api');
+    let resolve!: (message: ChatMessage) => void;
+    vi.spyOn(api, 'sendChat').mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    renderView(<ChatView />);
+    await screen.findByText('Mensagem recebida');
+    const field = screen.getByLabelText('Mensagem');
+    await userEvent.type(field, 'Primeira{Enter}Segunda');
+    expect(field).toHaveValue('Segunda');
+    await act(async () => resolve(msg({ id: 2, text: 'Primeira' })));
+    expect(field).toHaveValue('Segunda');
+    expect(screen.getByText('Primeira')).toBeInTheDocument();
+    await userEvent.clear(field);
+  });
+});
+
 describe('ConnectionsView', () => {
   it('lists who is signed in and shows the token once after connecting an agent', async () => {
     const calls = serve();
     renderView(<ConnectionsView />);
+    expect(await screen.findByRole('region', { name: 'Agentes' })).toHaveTextContent('Ouvinte ligado');
+    await userEvent.type(screen.getByLabelText('Buscar nome ou tipo'), 'inexistente');
+    expect(screen.getByText('Nenhum agente encontrado.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Pessoas/ }));
     expect(await screen.findByRole('region', { name: 'Pessoas' })).toHaveTextContent('caique@example.com (você)');
-    expect(screen.getByRole('region', { name: 'Agentes' })).toHaveTextContent('Ouvinte ligado');
+    expect(screen.queryByRole('form', { name: 'Conectar um agente' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Conectar' }));
 
     const form = screen.getByRole('form', { name: 'Conectar um agente' });
     await userEvent.type(within(form).getByPlaceholderText('gerente'), 'muse');
@@ -126,6 +149,8 @@ describe('ConnectionsView', () => {
     const card = await screen.findByRole('region', { name: 'Token de muse' });
     expect(card).toHaveTextContent('ah_secret');
     expect(card).toHaveTextContent('claude mcp add');
+    await userEvent.click(within(card).getByRole('button', { name: 'Já copiei' }));
+    expect(screen.queryByText('ah_secret')).not.toBeInTheDocument();
     expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({ slug: 'muse', name: 'muse', kind: 'runtime' });
   });
 });

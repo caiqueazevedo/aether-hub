@@ -50,6 +50,12 @@ function parseIdentity(raw: string | null): SocketIdentity | null {
  * idle dashboard costs nothing; identities ride on each socket's attachment.
  */
 export class FleetRoom extends DurableObject<Bindings> {
+  constructor(ctx: DurableObjectState, env: Bindings) {
+    super(ctx, env);
+    // A dashboard sends this every 25 seconds. Don't wake the room just for a heartbeat.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('Esperado WebSocket', { status: 426 });
@@ -67,13 +73,17 @@ export class FleetRoom extends DurableObject<Bindings> {
 
   broadcast(message: FleetMessage, skip?: WebSocket): number {
     const data = JSON.stringify(message);
+    // The actor identity is for dashboard echo suppression, not for team/listener clients.
+    const tagged = message.kind === 'task' && message.change
+      ? JSON.stringify({ kind: 'task', task: message.task })
+      : data;
     let sent = 0;
     for (const ws of this.ctx.getWebSockets()) {
       if (ws === skip) continue;
       const tag = this.ctx.getTags(ws).find((t) => t in TAG_KINDS);
       if (tag && !TAG_KINDS[tag].has(message.kind)) continue;
       try {
-        ws.send(data);
+        ws.send(tag ? tagged : data);
         sent++;
       } catch {
         // A socket that died mid-send is cleaned up by webSocketClose.

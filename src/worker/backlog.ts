@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { TASK_STATUSES, type BacklogRequest, type BoardTask, type RequestDetail, type RequestMessage } from '../shared/types';
+import { TASK_STATUSES, type BacklogRequest, type BoardTask, type RequestDetail, type RequestMessage, type TaskChange, type TaskStatus } from '../shared/types';
 import type { RequestMessageRow, RequestRow, TaskRow } from './env';
 
 // The backlog lives here, in D1: the dashboard registers requests and answers
@@ -304,12 +304,24 @@ const PATCH_COLUMNS: Record<string, string> = {
 /** Columns stored as JSON arrays. */
 const JSON_COLUMNS = new Set(['areas', 'criteria', 'design', 'designViewports']);
 
-export function updateTask(db: D1Database, id: string, patch: Record<string, unknown>, now: number) {
+export function taskSignal(task: BoardTask, actor: TaskChange['actor'], from: TaskStatus | null) {
+  const snapshot = { kind: 'task' as const, task };
+  if (task.status === from) return snapshot;
+  const change: TaskChange = { id: crypto.randomUUID(), actor, action: from === null ? 'created' : 'moved', from };
+  return { ...snapshot, change };
+}
+
+export async function updateTask(db: D1Database, id: string, patch: Record<string, unknown>, now: number, onlyBlocked = false) {
   const entries = Object.entries(patch).filter(([k]) => k in PATCH_COLUMNS);
   const sets = entries.map(([k]) => `${PATCH_COLUMNS[k]} = ?`);
   const values = entries.map(([k, v]) => (JSON_COLUMNS.has(k) ? JSON.stringify(v) : v));
-  return db
-    .prepare(`UPDATE tasks SET ${[...sets, 'updated_at = ?'].join(', ')} WHERE id = ? RETURNING *`)
-    .bind(...values, now, id)
-    .first<TaskRow>();
+  const update = db
+    .prepare(`UPDATE tasks SET ${[...sets, 'updated_at = ?'].join(', ')} WHERE id = ?${onlyBlocked ? " AND status = 'blocked'" : ''} RETURNING *`)
+    .bind(...values, now, id);
+  // Capture the real previous column in the same transaction, even with concurrent writers.
+  const [before, result] = await db.batch<TaskRow>([
+    db.prepare('SELECT status FROM tasks WHERE id = ?').bind(id),
+    update,
+  ]);
+  return { row: result.results[0], from: before.results[0]?.status };
 }

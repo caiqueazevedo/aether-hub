@@ -200,6 +200,34 @@ describe('live channel', () => {
     return { ws, got };
   }
 
+  it('distinguishes real task transitions from snapshots and keeps dashboard metadata off team sockets', async () => {
+    const agent = await seedTeamAgent();
+    const write = asAgent(agent.token);
+    const team = await open('/ingest/team/ws', { Authorization: `Bearer ${agent.token}` });
+    const dash = await open('/api/ws', auth);
+    const tasks = (signals: FleetMessage[]) => signals.filter((signal) => signal.kind === 'task');
+    try {
+      const created = await write('POST', '/tasks', { project: 'agent-hub', title: 'Ajustar os avisos' });
+      const { task } = await created.json() as { task: BoardTask };
+      const target = '/tasks/' + task.id;
+      await write('PATCH', target, { status: 'blocked' });
+      await write('PATCH', target, { status: 'blocked', priority: 2 });
+      await owner('PATCH', '/api' + target, { status: 'backlog' });
+      await vi.waitFor(() => expect(tasks(dash.got)).toHaveLength(4));
+      await vi.waitFor(() => expect(tasks(team.got)).toHaveLength(4));
+      const changes = tasks(dash.got).map((event) => event.change);
+      expect(changes).toContainEqual(expect.objectContaining({ action: 'created', from: null, actor: { kind: 'agent', id: agent.slug } }));
+      expect(changes).toContainEqual(expect.objectContaining({ action: 'moved', from: 'backlog' }));
+      expect(changes).toContainEqual(expect.objectContaining({ action: 'moved', from: 'blocked', actor: { kind: 'human', id: 'caique@example.com' } }));
+      expect(changes.filter(Boolean)).toHaveLength(3);
+      expect(new Set(changes.filter(Boolean).map((c) => c!.id)).size).toBe(3);
+      expect(tasks(team.got).every((event) => !event.change)).toBe(true);
+    } finally {
+      team.ws.close();
+      dash.ws.close();
+    }
+  });
+
   it('tells the team about a new request, but not about agent events', async () => {
     const agent = await seedTeamAgent();
     const team = await open('/ingest/team/ws', { Authorization: `Bearer ${agent.token}` });
