@@ -6,9 +6,10 @@ import { listTasks } from '../backlog';
 import { ChatQuery, listChat, NewChatMessage, sendChat } from '../chat';
 import { applyCardAction, CardAction, cardActor, getCard, getCardState } from '../chat-cards';
 import { RoomId, canUseRoom, createRoom, isPerson, listRooms, NewRoom, renameRoom, RoomTitle } from '../chat-rooms';
+import { ChangeChatPlanTask, changeChatPlanTask, createChatPlan, listChatPlans, NewChatPlan } from '../chat-plans';
 import { serveMedia, storeUpload } from '../chat-media';
 import type { HubEnv } from '../env';
-import { CHAT_TAG, MULTICHAT_TAG, fleetRoom, joinRoom, pushChat, pushChatCard } from '../fleet-room';
+import { CHAT_TAG, MULTICHAT_TAG, fleetRoom, joinRoom, pushChat, pushChatCard, pushChatPlans } from '../fleet-room';
 import { handleMcp } from '../mcp';
 import { buildPresence, touchAgent, touchMember } from '../presence';
 
@@ -33,10 +34,22 @@ async function handleCard(c: Context<HubEnv>, actor: { kind: 'human' | 'agent'; 
   return c.json({ state: await getCardState(c.env.DB, id, card, key) });
 }
 
+const PlanQuery = z.object({ roomId: RoomId.optional(), mine: z.enum(['true', 'false']).optional() });
+
+async function readPlans(c: Context<HubEnv>, actor: { kind: 'human' | 'agent'; id: string }) {
+  c.header('Cache-Control', 'private, no-store');
+  const query = PlanQuery.safeParse(c.req.query());
+  if (!query.success) return c.json({ error: 'Conversa inválida' }, 400);
+  const { roomId, mine } = query.data;
+  if (roomId && !await canUseRoom(c.env.DB, actor, roomId)) return c.json({ error: 'Chat não encontrado' }, 404);
+  return c.json({ plans: await listChatPlans(c.env.DB, roomId, actor.kind === 'agent' && mine === 'true' ? actor.id : undefined) });
+}
+
 /** The dashboard's side, behind Access: the person posting is whoever Access says. */
 export const chatApiRoutes = new Hono<HubEnv>();
 
 chatApiRoutes.use('*', requireAccess);
+chatApiRoutes.get('/chat/plans', (c) => readPlans(c, { kind: 'human', id: c.get('userEmail') }));
 chatApiRoutes.on(['GET', 'PATCH'], '/chat/messages/:id/card', (c) =>
   handleCard(c, { kind: 'human', id: c.get('userEmail') }));
 
@@ -107,6 +120,34 @@ chatApiRoutes.get('/presence', async (c) => {
 export const chatIngestRoutes = new Hono<HubEnv>();
 chatIngestRoutes.on(['GET', 'PATCH'], '/messages/:id/card', (c) =>
   handleCard(c, { kind: 'agent', id: c.get('agent').id }));
+
+chatIngestRoutes.get('/plans', (c) => readPlans(c, { kind: 'agent', id: c.get('agent').id }));
+chatIngestRoutes.post('/plans', async (c) => {
+  const parsed = NewChatPlan.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Informe um título e de 1 a 25 tarefas válidas', issues: parsed.error.issues }, 400);
+  const agentId = c.get('agent').id;
+  const { roomId } = parsed.data;
+  if (roomId && !await canUseRoom(c.env.DB, { kind: 'agent', id: agentId }, roomId)) return c.json({ error: 'Chat não encontrado' }, 404);
+  const plan = await createChatPlan(c.env.DB, agentId, parsed.data);
+  pushChatPlans(c.executionCtx, c.env, roomId);
+  return c.json({ plan }, 201);
+});
+
+chatIngestRoutes.patch('/plans/:planId/tasks/:taskId', async (c) => {
+  const raw: unknown = await c.req.json().catch(() => null);
+  const parsed = ChangeChatPlanTask.safeParse({
+    ...(raw && typeof raw === 'object' ? raw : {}),
+    planId: c.req.param('planId'), taskId: c.req.param('taskId'),
+  });
+  if (!parsed.success) return c.json({ error: 'Tarefa ou status inválido' }, 400);
+  const agentId = c.get('agent').id;
+  const { roomId } = parsed.data;
+  if (roomId && !await canUseRoom(c.env.DB, { kind: 'agent', id: agentId }, roomId)) return c.json({ error: 'Chat não encontrado' }, 404);
+  const plan = await changeChatPlanTask(c.env.DB, agentId, parsed.data);
+  if (!plan) return c.json({ error: 'Tarefa não encontrada' }, 404);
+  pushChatPlans(c.executionCtx, c.env, roomId);
+  return c.json({ plan });
+});
 
 chatIngestRoutes.get('/rooms', async (c) =>
   c.json({ rooms: await listRooms(c.env.DB, { kind: 'agent', id: c.get('agent').id }) }));

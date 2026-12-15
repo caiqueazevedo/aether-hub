@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatMessage, ChatRoom, FleetMessage, Presence } from '../../shared/types';
+import type { ChatAgentPlan, ChatMessage, ChatRoom, FleetMessage, Presence } from '../../shared/types';
 import { FleetSocketProvider } from '../hooks/fleet-socket';
 import { mcpCommand, mergeMessages, splitMentions } from '../lib/chat';
 import { api } from '../lib/api';
@@ -51,7 +51,7 @@ interface Call {
   body: unknown;
 }
 
-function serve(messages: ChatMessage[] = []) {
+function serve(messages: ChatMessage[] = [], plans: () => ChatAgentPlan[] = () => []) {
   const calls: Call[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
@@ -59,6 +59,7 @@ function serve(messages: ChatMessage[] = []) {
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body;
     calls.push({ method, url, body });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+    if (url.startsWith('/api/chat/plans')) return json({ plans: plans() });
     if (url === '/api/chat/rooms') return json({ rooms: [] });
     if (/^\/api\/chat\/messages\/\d+\/card$/.test(url)) {
       const action = body as { selection?: number[] } | null;
@@ -116,7 +117,7 @@ describe('ChatView', () => {
     renderView(<ChatView />);
     const list = await screen.findByRole('region', { name: 'Mensagens' });
     expect(await within(list).findByText('bom dia')).toBeInTheDocument();
-    expect(await screen.findByRole('complementary', { name: 'Online agora' })).toHaveTextContent('Gerente');
+    expect(await screen.findByRole('complementary', { name: 'Tarefas e presença' })).toHaveTextContent('Gerente');
 
     await userEvent.type(screen.getByLabelText('Mensagem'), '@gerente status?{Enter}');
     await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: '@gerente status?', attachments: [] }));
@@ -281,4 +282,32 @@ it('publica uma enquete sem apagar o rascunho e permite votar pelo chat', async 
   await user.click(within(card).getByRole('button', { name: 'Votar' }));
   expect(await within(card).findByText('Voto registrado')).toBeInTheDocument();
   expect(calls).toContainEqual({ method: 'PATCH', url: '/api/chat/messages/99/card', body: { kind: 'poll', selection: [1] } });
+});
+
+
+it('acompanha o progresso dos agentes na lateral e na aba de tarefas sem alterar Presentes', async () => {
+  const now = 1_700_000_000_000;
+  const plan: ChatAgentPlan = {
+    id: 'plano', title: 'Revisar chat', agent: { slug: 'gerente', name: 'Gerente' }, createdAt: now, updatedAt: now,
+    tasks: [{ id: 'uma', title: 'Testar teclado', status: 'waiting', updatedAt: now }],
+  };
+  const calls = serve([], () => [plan]);
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  const area = await screen.findByRole('region', { name: 'Planos de tarefas dos agentes' });
+  expect(await within(area).findByText('Revisar chat')).toBeInTheDocument();
+  expect(await within(area).findByText('Aguardando', { exact: true })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Presentes' })).toBeInTheDocument();
+  const initial = calls.filter((c) => c.url.startsWith('/api/chat/plans')).length;
+  FakeSocket.last!.push({ kind: 'chat-plans', roomId: 'outra-sala' });
+  plan.tasks[0].status = 'done';
+  FakeSocket.last!.push({ kind: 'chat-plans' });
+  expect(await within(area).findByText('Concluído', { exact: true })).toBeInTheDocument();
+  expect(calls.filter((c) => c.url.startsWith('/api/chat/plans'))).toHaveLength(initial + 1);
+  expect(within(area).getByRole('progressbar')).toHaveAttribute('aria-valuetext', '1 de 1 concluídas');
+  await user.click(screen.getByRole('button', { name: 'Tarefas' }));
+  const sheet = await screen.findByRole('dialog', { name: 'Tarefas dos agentes' });
+  expect(within(sheet).getByText('Testar teclado')).toBeInTheDocument();
+  await user.click(within(sheet).getByRole('button', { name: 'Fechar' }));
+  expect(screen.queryByRole('dialog', { name: 'Tarefas dos agentes' })).not.toBeInTheDocument();
 });

@@ -4,10 +4,11 @@ import { insertTask, listTasks, NewTask, TaskPatch, taskSignal, toTask, updateTa
 import type { ChatMessage } from '../shared/types';
 import { applyCardAction, CardAction, cardActor, ChatCard, getCard, getCardState } from './chat-cards';
 import { ChatQuery, listChat, NewChatMessage, sendChat } from './chat';
+import { ChangeChatPlanTask, changeChatPlanTask, createChatPlan, listChatPlans, NewChatPlan, PlanScope } from './chat-plans';
 import { canUseRoom, listRooms, RoomId } from './chat-rooms';
 import { isChatKey, MAX_ATTACHMENTS, storeMedia } from './chat-media';
 import type { AgentRow, Bindings, TaskRow } from './env';
-import { fleetRoom, pushChat, pushChatCard, pushToFleet } from './fleet-room';
+import { fleetRoom, pushChat, pushChatCard, pushChatPlans, pushToFleet } from './fleet-room';
 import { touchAgent } from './presence';
 import { isTeamAgent } from './team-access';
 
@@ -191,6 +192,41 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'chat_plan_list',
+    description: 'Lista os 24 planos atualizados mais recentemente nesta conversa. mine=true restringe aos seus próprios planos. Use o roomId da conversa de origem; sem roomId, usa o Chat geral.',
+    inputSchema: z.toJSONSchema(PlanScope),
+    run: async (input, c) => {
+      const query = parse(PlanScope, input);
+      const roomId = await agentRoom(c, query.roomId);
+      return { plans: await listChatPlans(c.env.DB, roomId, query.mine ? c.agent.id : undefined) };
+    },
+  },
+  {
+    name: 'chat_plan_create',
+    description: 'Publica suas tarefas no painel da conversa. Cada tarefa começa em waiting. Use títulos que descrevam trabalho real; não inclua segredos nem raciocínio interno. Preserve o roomId da conversa de origem.',
+    inputSchema: z.toJSONSchema(NewChatPlan),
+    run: async (input, c) => {
+      const value = parse(NewChatPlan, input);
+      await agentRoom(c, value.roomId);
+      const plan = await createChatPlan(c.env.DB, c.agent.id, value);
+      pushChatPlans(c.ctx, c.env, value.roomId);
+      return { plan };
+    },
+  },
+  {
+    name: 'chat_plan_update_task',
+    description: 'Altera o status de uma tarefa de um plano seu. Preserve o roomId da conversa. waiting = aguardando, in_progress = em progresso, done = concluído. Use os IDs de chat_plan_create ou chat_plan_list. Não marque como done antes de concluir.',
+    inputSchema: z.toJSONSchema(ChangeChatPlanTask),
+    run: async (input, c) => {
+      const value = parse(ChangeChatPlanTask, input);
+      await agentRoom(c, value.roomId);
+      const plan = await changeChatPlanTask(c.env.DB, c.agent.id, value);
+      if (!plan) throw new ToolError('Tarefa não encontrada');
+      pushChatPlans(c.ctx, c.env, value.roomId);
+      return { plan };
+    },
+  },
+  {
     name: 'chat_file',
     description:
       'Abre um anexo do chat (a "key" de um item de attachments). Imagem e audio de ate 5 MB voltam como conteudo para voce ver ou ouvir; video e arquivos maiores voltam como link, que se baixa com o mesmo token Bearer.',
@@ -281,7 +317,7 @@ const TOOLS: Tool[] = [
 ];
 
 const INSTRUCTIONS =
-  'Agent Hub do Caique: um chat geral onde pessoas e agentes conversam, a lista de quem esta conectado e o quadro de tarefas. Leia o chat antes de responder. Nao precisa assinar as mensagens: o hub sabe quem voce e pelo token. Para chats privados, use chat_rooms e inclua o roomId em chat_read, chat_post, chat_card e chat_file. Use chat_card para enquetes e listas. Mensagens podem trazer imagem, video ou audio em "attachments": abra com chat_file e envie os seus em chat_post.';
+  'Agent Hub do Caique: um chat geral onde pessoas e agentes conversam, a lista de quem esta conectado e o quadro de tarefas. Leia o chat antes de responder. Nao precisa assinar as mensagens: o hub sabe quem voce e pelo token. Para chats privados, use chat_rooms e inclua o roomId em chat_read, chat_post, chat_card e chat_file. Use chat_card para enquetes e listas. Publique e atualize seus planos de trabalho com chat_plan_create, chat_plan_list e chat_plan_update_task, sempre com o roomId da conversa de origem. Mensagens podem trazer imagem, video ou audio em "attachments": abra com chat_file e envie os seus em chat_post.';
 
 function ok(id: RpcRequest['id'], result: unknown): RpcResponse {
   return { jsonrpc: '2.0', id: id ?? null, result };
