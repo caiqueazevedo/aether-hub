@@ -1,4 +1,4 @@
-import { ArrowDown, ChartBar, ListChecks, CornerDownRight, Film, Mic, Music, PencilLine, Paperclip, Reply, Send, Square, Users, X } from 'lucide-react';
+import { ArrowDown, ChartBar, ListChecks, CornerDownRight, Film, ListTodo, Mic, Music, PencilLine, Paperclip, Reply, Send, Square, Users, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { AgentPresence, ChatAttachment, ChatCardDraft, ChatMediaKind, ChatMessage, ChatRoom, Presence } from '../../shared/types';
@@ -13,6 +13,7 @@ import { ChatRooms } from './ChatRooms';
 import { ChatMarkdown, ChatMarkdownTools } from './ChatMarkdown';
 import { ChatCardEditor } from './ChatCards';
 import { ChatCardMessage } from './ChatCardMessage';
+import { ChatAgentPlans, useChatAgentPlans } from './ChatAgentPlans';
 
 function Attachments({ list, roomId }: { list: ChatAttachment[]; roomId?: string }) {
   if (!list?.length) return null;
@@ -178,6 +179,7 @@ export function ChatView() {
 function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: ReactNode; onRename(): void }) {
   const roomId = room?.id;
   const chat = useChat(roomId);
+  const agentPlans = useChatAgentPlans(roomId);
   const presence = usePresence();
   const me = presence.data?.me;
   const draftKey = me ? JSON.stringify([me, roomId ?? null]) : undefined;
@@ -189,6 +191,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cardEditor, setCardEditor] = useState<ChatCardDraft['kind'] | null>(null);
+  const [plansOpen, setPlansOpen] = useState(false);
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [missing, setMissing] = useState(false);
@@ -461,6 +464,9 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
         <div className="nw-chat-actions">
         {toolbar}
         {room && <button type="button" className="nw-control" onClick={onRename}><PencilLine className="size-4" aria-hidden /> Renomear</button>}
+        <button type="button" className="nw-control nw-people-trigger" onClick={() => setPlansOpen(true)} aria-haspopup="dialog">
+          <ListTodo className="size-4" aria-hidden /> Tarefas
+        </button>
         <button type="button" className="nw-control nw-people-trigger" onClick={() => setPeopleOpen(true)} aria-haspopup="dialog">
           <Users className="size-4" aria-hidden /> Presentes
         </button>
@@ -582,12 +588,14 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
             </div>
           </form>
         </section>
-        <aside className="nw-present" aria-label="Online agora">
+        <aside className="nw-present" aria-label="Tarefas e presença">
+          <div className="mb-4"><ChatAgentPlans state={agentPlans} /></div>
           <h2 className="mb-2 font-semibold">Presentes</h2>
           {people}
         </aside>
       </div>
       {cardEditor && <ChatCardEditor kind={cardEditor} onSubmit={sendCard} onClose={() => setCardEditor(null)} />}
+      {plansOpen && <Sheet title="Tarefas dos agentes" onClose={() => setPlansOpen(false)}><ChatAgentPlans state={agentPlans} nested /></Sheet>}
       {peopleOpen && <Sheet title="Presentes" onClose={() => setPeopleOpen(false)}>{people}</Sheet>}
     </div>
   );

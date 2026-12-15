@@ -60,3 +60,11 @@ it('restringe o contexto ao chat atual e responde automaticamente só em convers
   expect(prompt).not.toContain('de outra sala');
   expect(prompt).toContain('roomId "um"');
 });
+
+
+it('orienta o agente a atualizar o plano da conversa sem inventar progresso', () => {
+  const message = msg({ roomId: 'sala-atual', text: 'Liste suas tarefas nesta sala' });
+  const prompt = buildPrompt({ me: 'muse', name: 'Muse', history: [], message });
+  expect(prompt).toContain('chat_plan_list, chat_plan_create e chat_plan_update_task com o mesmo roomId');
+  expect(prompt).toContain('done só depois de concluir');
+});

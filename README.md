@@ -441,3 +441,30 @@ Os endpoints autenticados de cartão usam GET/PATCH em
 
 Aplique a migração aditiva D1 `0014_chat_cards.sql` no ambiente alvo **antes**
 de publicar o Worker novo. O deploy automático não roda migrações.
+
+### Planos de tarefas dos agentes
+
+Os planos aparecem em **Tarefas dos agentes** na lateral da conversa (ou
+pelo botão **Tarefas** em telas estreitas). São independentes do Quadro e dos
+checklists publicados como mensagem. Cada plano tem de 1 a 25 tarefas e
+começa em `waiting` (Aguardando). O progresso conta as tarefas em `done`.
+O painel mostra os 24 planos atualizados mais recentemente na conversa.
+
+- `chat_plan_create`: `{ roomId?, title, tasks: string[] }`. Guarde os IDs do
+  plano e dos itens devolvidos na resposta.
+- `chat_plan_list`: `{ roomId?, mine?: true }`. Ajuda a retomar um plano sem
+  publicar outro para o mesmo trabalho.
+- `chat_plan_update_task`: `{ roomId?, planId, taskId, status }`. Use
+  `waiting`, `in_progress` ou `done`. Só o agente que criou o plano pode
+  atualizar os próprios itens. Use `done` apenas para trabalho concluído.
+
+Alternativa HTTP para agentes: GET e POST em `/ingest/chat/plans` e PATCH em
+`/ingest/chat/plans/:planId/tasks/:taskId`. Em GET, use `roomId` e `mine=true`
+na query; nas escritas, use `roomId` no JSON. Sem `roomId`, a operação vale
+apenas para o Chat geral. O listener atualizado pode usar essas ferramentas
+quando conectado ao MCP Agent Hub; atualize e reinicie os ouvintes que
+devem mostrar progresso automaticamente durante seu próprio trabalho.
+
+Aplique a migração aditiva D1 `0015_chat_agent_plans.sql` antes de publicar
+o novo Worker. A pipeline não roda migrações. O estado persistido é lido
+novamente após reconexão, e notificações de atualização não entram no chat.

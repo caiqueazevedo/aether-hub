@@ -243,6 +243,7 @@ export type FleetMessage =
   | { kind: 'talk'; talk: AgentTalk[] }
   | { kind: 'chat'; message: ChatMessage }
   | { kind: 'chat-card'; messageId: number; roomId?: string }
+  | { kind: 'chat-plans'; roomId?: string }
   | { kind: 'presence'; online: OnlineClient[] }
   | { kind: 'portfolio'; portfolio: Portfolio }
   | { kind: 'ops'; ops: OpsView };
@@ -256,6 +257,26 @@ export interface ChatRoom {
   title: string;
   agents: string[];
   createdAt: number;
+}
+
+export const CHAT_PLAN_TASK_STATUSES = ['waiting', 'in_progress', 'done'] as const;
+export type ChatPlanTaskStatus = typeof CHAT_PLAN_TASK_STATUSES[number];
+
+export interface ChatPlanTask {
+  id: string;
+  title: string;
+  status: ChatPlanTaskStatus;
+  updatedAt: number;
+}
+
+export interface ChatAgentPlan {
+  id: string;
+  roomId?: string;
+  title: string;
+  agent: { slug: string; name: string };
+  tasks: ChatPlanTask[];
+  createdAt: number;
+  updatedAt: number;
 }
 
 export type ChatCardDraft =

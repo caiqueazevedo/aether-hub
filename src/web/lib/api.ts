@@ -5,6 +5,7 @@ import type {
   AgentSummary,
   BacklogRequest,
   BoardTask,
+  ChatAgentPlan,
   ChatAttachment,
   ChatMessage,
   ChatCardAction,
@@ -105,6 +106,10 @@ export const api = {
   services: () => request<{ services: FleetService[] }>('/api/services').then((r) => r.services),
   serviceAction: (agentSlug: string, name: string, action: 'start' | 'stop' | 'restart') =>
     request<{ service: FleetService }>(`/api/services/${agentSlug}/${name}/${action}`, { method: 'POST' }).then((r) => r.service),
+  chatPlans: (roomId?: string, signal?: AbortSignal) =>
+    request<{ plans: ChatAgentPlan[] }>(
+      '/api/chat/plans' + (roomId ? '?roomId=' + encodeURIComponent(roomId) : ''), { signal },
+    ).then((r) => r.plans),
   chatRooms: () => request<{ rooms: ChatRoom[] }>('/api/chat/rooms').then((r) => r.rooms),
   createChatRoom: (title: string, agents: string[]) => request<{ room: ChatRoom }>('/api/chat/rooms', {
     method: 'POST', body: JSON.stringify({ title, agents }),
