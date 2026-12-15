@@ -1,0 +1,37 @@
+.nw-issue-ref {
+  display: inline;
+  color: var(--acc-strong);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.nw-issue-preview {
+  position: fixed;
+  z-index: 1000;
+  width: min(400px, calc(100vw - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: .8rem;
+  background: var(--nw-surface, #141520);
+  color: var(--nw-text, #f6f6ff);
+  border: 1px solid var(--nw-line, #38394a);
+  border-radius: .6rem;
+  box-shadow: 0 .5rem 2rem #0005;
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.nw-issue-preview p { margin-top: .5rem; }
+.nw-issue-draft { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; max-height: 6rem; overflow: auto; }
+.nw-chat-card .nw-issue-option { display: flex; align-items: center; gap: .55rem; min-height: 2.1rem; }
+.nw-chat-card .nw-issue-option > span { min-width: 0; }
+.nw-chat-card .nw-issue-option label { display: inline; }
+@media (pointer: coarse) { .nw-chat-card .nw-issue-option { min-height: 2.75rem; } }
+/* Preserve the full row as a click target without nesting buttons inside labels. */
+.nw-chat-card .nw-issue-option { position: relative; }
+.nw-chat-card .nw-issue-option label:first-of-type::before { content: ''; position: absolute; inset: 0; }
+.nw-chat-card .nw-issue-option :is(input, .nw-issue-ref) { position: relative; z-index: 1; }
+html[data-ah-a11y~="contrast"] .nw-issue-preview { background: black; color: white; border-color: white; }

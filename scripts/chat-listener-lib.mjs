@@ -36,6 +36,7 @@ export function buildPrompt({ me, name, history, message }) {
       ? 'Quando pedirem uma lista ou acompanhamento, use chat_plan_list, chat_plan_create e chat_plan_update_task com o mesmo roomId. Nunca mude o escopo para o Chat geral.'
       : 'Quando pedirem uma lista ou acompanhamento, use chat_plan_list, chat_plan_create e chat_plan_update_task sem roomId, no Chat geral.',
     'Reaproveite um plano seu para o mesmo trabalho. Registre apenas entregas concretas, sem raciocínio interno ou segredos. Atualize para in_progress ao começar e done só depois de concluir; se ainda não executou, mantenha waiting.',
+    'Quando pedirem uma issue, use chat_issue_create no mesmo chat e cite a referência #ISS-123 retornada. Para consultar referências, use chat_issue_read com o roomId de origem. Não copie conteúdo de issues privadas para outros chats.',
     'Imagem, vídeo e áudio aparecem como [tipo: nome, chave ...]: abra com a ferramenta chat_file do MCP agent-hub. Para mandar mídia, use chat_post com "files".',
     '',
     'Conversa recente:',

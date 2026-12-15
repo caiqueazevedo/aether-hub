@@ -1,3 +1,4 @@
+import { IssueText } from './IssueReferences';
 import { Bold, Code, Eye } from 'lucide-react';
 import { memo, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { splitMentions } from '../lib/chat';
@@ -21,7 +22,7 @@ function inline(text: string, mentions: string[], depth = 0, links = true): Reac
     for (const part of splitMentions(value, mentions)) {
       nodes.push(part.kind === 'mention'
         ? <span key={nodes.length} className="rounded bg-acc-faint px-1 font-semibold text-acc-strong">@{part.slug}</span>
-        : part.text);
+        : links && part.text.includes('#') ? <IssueText key={nodes.length} text={part.text} /> : part.text);
     }
   }
   if (depth >= 4) {
@@ -104,9 +105,10 @@ interface MarkdownToolsProps {
   value: string;
   onChange(value: string): void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
+  children?: ReactNode;
 }
 
-export function ChatMarkdownTools({ value, onChange, inputRef }: MarkdownToolsProps) {
+export function ChatMarkdownTools({ value, onChange, inputRef, children }: MarkdownToolsProps) {
   const [preview, setPreview] = useState(false);
   const [warning, setWarning] = useState('');
   const previewId = useId();
@@ -150,6 +152,7 @@ export function ChatMarkdownTools({ value, onChange, inputRef }: MarkdownToolsPr
       <button type="button" className="nw-control" aria-expanded={preview} aria-controls={previewId} onClick={() => setPreview(!preview)}>
         <Eye className="size-4" aria-hidden /> Prévia
       </button>
+      {children}
       {warning && <span className="nw-warning" role="alert">{warning}</span>}
       <div id={previewId} className="nw-md-preview" hidden={!preview} role="region" aria-label="Prévia da mensagem">
         {preview && (value.trim() ? <ChatMarkdown text={value} /> : <span className="nw-note">A prévia aparece aqui.</span>)}

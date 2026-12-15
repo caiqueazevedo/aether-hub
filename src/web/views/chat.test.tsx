@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatAgentPlan, ChatMessage, ChatRoom, FleetMessage, Presence } from '../../shared/types';
+import type { ChatAgentPlan, ChatIssue, ChatMessage, ChatRoom, FleetMessage, Presence } from '../../shared/types';
 import { FleetSocketProvider } from '../hooks/fleet-socket';
 import { mcpCommand, mergeMessages, splitMentions } from '../lib/chat';
 import { api } from '../lib/api';
@@ -51,6 +51,13 @@ interface Call {
   body: unknown;
 }
 
+const simulatedIssue: ChatIssue = {
+  id: 27, title: 'Ajustar busca', description: 'Uma descrição.\n\nSegundo parágrafo.', author: { kind: 'human', name: presence.me },
+  assignee: '@gerente', type: 'bug', priority: 'high', status: 'open',
+  createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, dueAt: null,
+  project: { id: 'portal', name: 'Portal' }, attachments: [],
+};
+
 function serve(messages: ChatMessage[] = [], plans: () => ChatAgentPlan[] = () => []) {
   const calls: Call[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -59,6 +66,9 @@ function serve(messages: ChatMessage[] = [], plans: () => ChatAgentPlan[] = () =
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body;
     calls.push({ method, url, body });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+    if (url === '/api/chat/issues/projects') return json({ projects: [{ id: 'portal', name: 'Portal' }] });
+    if (url === '/api/chat/issues' && method === 'POST') return json({ issue: simulatedIssue }, 201);
+    if (url === '/api/chat/issues/27') return json({ issue: simulatedIssue });
     if (url.startsWith('/api/chat/plans')) return json({ plans: plans() });
     if (url === '/api/chat/rooms') return json({ rooms: [] });
     if (/^\/api\/chat\/messages\/\d+\/card$/.test(url)) {
@@ -117,7 +127,8 @@ describe('ChatView', () => {
     renderView(<ChatView />);
     const list = await screen.findByRole('region', { name: 'Mensagens' });
     expect(await within(list).findByText('bom dia')).toBeInTheDocument();
-    expect(await screen.findByRole('complementary', { name: 'Tarefas e presença' })).toHaveTextContent('Gerente');
+    await userEvent.click(screen.getByText('Presentes', { selector: 'summary' }));
+    expect(await screen.findByRole('region', { name: 'Presentes nesta conversa' })).toHaveTextContent('Gerente');
 
     await userEvent.type(screen.getByLabelText('Mensagem'), '@gerente status?{Enter}');
     await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: '@gerente status?', attachments: [] }));
@@ -285,7 +296,7 @@ it('publica uma enquete sem apagar o rascunho e permite votar pelo chat', async 
 });
 
 
-it('acompanha o progresso dos agentes na lateral e na aba de tarefas sem alterar Presentes', async () => {
+it('acompanha o progresso dos agentes na lateral sem misturar o menu de presentes', async () => {
   const now = 1_700_000_000_000;
   const plan: ChatAgentPlan = {
     id: 'plano', title: 'Revisar chat', agent: { slug: 'gerente', name: 'Gerente' }, createdAt: now, updatedAt: now,
@@ -297,7 +308,8 @@ it('acompanha o progresso dos agentes na lateral e na aba de tarefas sem alterar
   const area = await screen.findByRole('region', { name: 'Planos de tarefas dos agentes' });
   expect(await within(area).findByText('Revisar chat')).toBeInTheDocument();
   expect(await within(area).findByText('Aguardando', { exact: true })).toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: 'Presentes' })).toBeInTheDocument();
+  expect(screen.getByText('Presentes', { selector: 'summary' })).toBeInTheDocument();
+  expect(screen.getByRole('complementary', { name: 'Tarefas dos agentes' })).not.toHaveTextContent('Presentes');
   const initial = calls.filter((c) => c.url.startsWith('/api/chat/plans')).length;
   FakeSocket.last!.push({ kind: 'chat-plans', roomId: 'outra-sala' });
   plan.tasks[0].status = 'done';
@@ -310,4 +322,96 @@ it('acompanha o progresso dos agentes na lateral e na aba de tarefas sem alterar
   expect(within(sheet).getByText('Testar teclado')).toBeInTheDocument();
   await user.click(within(sheet).getByRole('button', { name: 'Fechar' }));
   expect(screen.queryByRole('dialog', { name: 'Tarefas dos agentes' })).not.toBeInTheDocument();
+});
+
+
+it('cria uma issue a partir do chat, insere a referência sem enviar e reabre o modal pelo rascunho', async () => {
+  const calls = serve();
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  await screen.findByText(/2 presentes/);
+  const input = screen.getByRole('textbox', { name: 'Mensagem' });
+  await user.clear(input);
+  await user.type(input, 'Vou acompanhar');
+  await user.click(screen.getByRole('button', { name: 'Nova issue' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Nova issue' });
+  await user.type(within(dialog).getByRole('textbox', { name: 'Título' }), 'Ajustar busca');
+  await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Projeto' }), 'portal');
+  await user.click(within(dialog).getByRole('button', { name: 'Criar issue' }));
+  const detail = await screen.findByRole('dialog', { name: '#ISS-27' });
+  expect(within(detail).getByRole('heading', { name: 'Ajustar busca' })).toBeInTheDocument();
+  expect(calls).toContainEqual({ method: 'POST', url: '/api/chat/issues', body: {
+    title: 'Ajustar busca', description: '', type: 'task', priority: 'normal', projectId: 'portal', assignee: null, dueAt: null,
+  }});
+  expect(calls.some((c) => c.url === '/api/chat/messages' && c.method === 'POST')).toBe(false);
+  await user.click(within(detail).getByRole('button', { name: 'Fechar' }));
+  expect(input).toHaveValue('Vou acompanhar #ISS-27 ');
+  await user.click(screen.getByRole('button', { name: '#ISS-27' }));
+  expect(await screen.findByRole('dialog', { name: '#ISS-27' })).toBeInTheDocument();
+});
+
+
+it('recolhe e reabre Conversas sem perder a mensagem em edição', async () => {
+  serve();
+  const user = userEvent.setup();
+  const view = renderView(<ChatView />);
+  await screen.findByText(/2 presentes/);
+  let field = screen.getByRole('textbox', { name: 'Mensagem' });
+  await user.clear(field);
+  await user.type(field, 'Não perder');
+  expect(screen.queryByText(/Enter envia/)).not.toBeInTheDocument();
+  const sidebar = screen.getByRole('complementary', { name: 'Conversas' });
+  const close = within(sidebar).getByRole('button', { name: 'Recolher conversas' });
+  expect(close).toHaveAttribute('aria-expanded', 'true');
+  await user.click(close);
+  expect(screen.getByRole('button', { name: 'Mostrar conversas' })).toHaveFocus();
+  expect(screen.queryByRole('navigation', { name: 'Lista de chats' })).not.toBeInTheDocument();
+  expect(field).toHaveValue('Não perder');
+  view.unmount();
+  renderView(<ChatView />);
+  field = screen.getByRole('textbox', { name: 'Mensagem' });
+  expect(screen.getByRole('button', { name: 'Mostrar conversas' })).toHaveAttribute('aria-expanded', 'false');
+  await user.click(screen.getByRole('button', { name: 'Mostrar conversas' }));
+  expect(screen.getByRole('navigation', { name: 'Lista de chats' })).toBeInTheDocument();
+  expect(within(screen.getByRole('complementary', { name: 'Conversas' })).getByRole('button', { name: 'Recolher conversas' })).toHaveFocus();
+  expect(field).toHaveValue('Não perder');
+});
+
+it('abre Presentes no cabeçalho e insere @menção no rascunho sem ocupar a lateral', async () => {
+  serve();
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  await screen.findByText(/2 presentes/);
+  await user.clear(screen.getByRole('textbox', { name: 'Mensagem' }));
+  const summary = screen.getByText('Presentes', { selector: 'summary' });
+  await user.click(summary);
+  const people = await screen.findByRole('region', { name: 'Presentes nesta conversa' });
+  await user.click(await within(people).findByRole('button', { name: 'Mencionar @gerente' }));
+  expect(summary.closest('details')).not.toHaveAttribute('open');
+  expect(screen.getByRole('textbox', { name: 'Mensagem' })).toHaveValue('@gerente ');
+  expect(screen.getByRole('complementary', { name: 'Tarefas dos agentes' })).not.toHaveTextContent('Gerente');
+});
+
+
+it('mantém formatação, cartões, anexos e gravação na mesma faixa acima da mensagem', async () => {
+  serve();
+  const existing = navigator;
+  vi.stubGlobal('navigator', new Proxy(existing, {
+    get(target, key) {
+      return key === 'mediaDevices' ? { getUserMedia: vi.fn() } : Reflect.get(target, key, target);
+    },
+  }));
+  vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  const controls = screen.getByRole('group', { name: 'Ferramentas da mensagem' });
+  expect(within(controls).getAllByRole('button').map((b) => b.getAttribute('aria-label') || b.textContent?.trim())).toEqual([
+    'Inserir negrito', 'Inserir código', 'Prévia', 'Enquete', 'Lista', 'Nova issue', 'Anexar imagem, vídeo ou áudio', 'Gravar áudio',
+  ]);
+  const field = screen.getByRole('textbox', { name: 'Mensagem' });
+  expect(controls.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(controls).queryByRole('button', { name: 'Enviar' })).not.toBeInTheDocument();
+  await user.click(within(controls).getByRole('button', { name: 'Prévia' }));
+  const preview = within(controls).getByRole('region', { name: 'Prévia da mensagem' });
+  expect(within(controls).getByRole('button', { name: 'Gravar áudio' }).compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

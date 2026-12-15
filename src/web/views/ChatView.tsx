@@ -1,7 +1,7 @@
-import { ArrowDown, ChartBar, ListChecks, CornerDownRight, Film, ListTodo, Mic, Music, PencilLine, Paperclip, Reply, Send, Square, Users, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ArrowDown, ChevronDown, ChartBar, ListChecks, CornerDownRight, Film, Hash, ListTodo, Mic, Music, PencilLine, Paperclip, Reply, Send, Square, Users, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
-import type { AgentPresence, ChatAttachment, ChatCardDraft, ChatMediaKind, ChatMessage, ChatRoom, Presence } from '../../shared/types';
+import type { AgentPresence, ChatAttachment, ChatCardDraft, ChatIssue, ChatIssueAttachment, ChatMediaKind, ChatMessage, ChatRoom, NewChatIssueInput, Presence } from '../../shared/types';
 import { useChat, usePresence } from '../hooks/chat';
 import { api } from '../lib/api';
 import {
@@ -13,6 +13,8 @@ import { ChatRooms } from './ChatRooms';
 import { ChatMarkdown, ChatMarkdownTools } from './ChatMarkdown';
 import { ChatCardEditor } from './ChatCards';
 import { ChatCardMessage } from './ChatCardMessage';
+import { IssueCreateDialog, IssueDetailDialog } from './ChatIssueDialogs';
+import { IssueDraftReferences, IssueReferenceProvider } from './IssueReferences';
 import { ChatAgentPlans, useChatAgentPlans } from './ChatAgentPlans';
 
 function Attachments({ list, roomId }: { list: ChatAttachment[]; roomId?: string }) {
@@ -191,8 +193,47 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cardEditor, setCardEditor] = useState<ChatCardDraft['kind'] | null>(null);
+  const [issueCreateOpen, setIssueCreateOpen] = useState(false);
+  const [issueProjects, setIssueProjects] = useState<{ id: string; name: string }[]>([]);
+  const [issueId, setIssueId] = useState<number>();
+  const [issue, setIssue] = useState<ChatIssue>();
+  const [issueError, setIssueError] = useState<string>();
+  const [uploadFailures, setUploadFailures] = useState<{ issueId: number; message: string }>();
+  const [issueVersion, setIssueVersion] = useState(0);
+  const readIssue = useCallback((id: number) => api.chatIssue(id, roomId), [roomId]);
+  const showIssue = useCallback((id: number) => {
+    setIssueError(undefined);
+    setIssueId(id);
+  }, []);
+  useEffect(() => {
+    if (!issueCreateOpen) return;
+    let active = true;
+    api.issueProjects().then((projects) => { if (active) setIssueProjects(projects); }).catch(() => {
+      if (active) setIssueProjects([]);
+    });
+    return () => { active = false; };
+  }, [issueCreateOpen]);
+  useEffect(() => {
+    if (issueId === undefined) return;
+    const request = new AbortController();
+    api.chatIssue(issueId, roomId, request.signal).then(
+      (data) => { if (!request.signal.aborted) { setIssue(data); setIssueError(undefined); } },
+      (error: Error) => { if (!request.signal.aborted) setIssueError(error.message); },
+    );
+    return () => request.abort();
+  }, [issueId, roomId, issueVersion]);
   const [plansOpen, setPlansOpen] = useState(false);
-  const [peopleOpen, setPeopleOpen] = useState(false);
+  const peopleMenu = useRef<HTMLDetailsElement>(null);
+  const peopleTrigger = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && peopleMenu.current?.open && !peopleMenu.current.contains(event.target)) {
+        peopleMenu.current.open = false;
+      }
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, []);
   const [unread, setUnread] = useState(0);
   const [missing, setMissing] = useState(false);
   const list = useRef<HTMLDivElement>(null);
@@ -437,6 +478,40 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
     }
   }
 
+  function issueFileUrl(item: ChatIssueAttachment) {
+    return '/api/chat/issues/' + issueId + '/files/' + encodeURIComponent(item.id) +
+      (roomId ? '?roomId=' + encodeURIComponent(roomId) : '');
+  }
+
+  async function attachToIssue(id: number, files: File[]) {
+    const failed: string[] = [];
+    for (const file of files) {
+      try {
+        const attachment = await api.uploadIssueFile(id, file, roomId);
+        setIssue((current) => current?.id === id && !current.attachments.some((f) => f.id === attachment.id)
+          ? { ...current, attachments: [...current.attachments, attachment], updatedAt: Math.max(current.updatedAt, attachment.createdAt) } : current);
+      } catch (error) {
+        failed.push(file.name + ': ' + (error as Error).message);
+      }
+    }
+    setUploadFailures(failed.length ? { issueId: id, message: 'Não foi possível anexar: ' + failed.join('; ') } : undefined);
+    setIssueVersion((n) => n + 1);
+  }
+
+  async function makeIssue(value: NewChatIssueInput, files: File[]) {
+    const created = await api.createChatIssue(value, roomId);
+    const tag = '#ISS-' + created.id;
+    patch((current) => {
+      const start = current.text.trimEnd();
+      const text = (start ? start + ' ' : '') + tag + ' ';
+      return text.length <= 8000 ? { ...current, text } : current;
+    });
+    setIssueCreateOpen(false);
+    setIssue(created);
+    showIssue(created.id);
+    if (files.length) await attachToIssue(created.id, files);
+  }
+
   async function sendCard(card: ChatCardDraft) {
     const reply = localDraft.current.replyTo;
     const sent = await api.sendChat('', reply?.id, [], roomId, card);
@@ -449,12 +524,12 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
     const next = `${text}${text && !text.endsWith(' ') ? ' ' : ''}@${slug} `;
     if (next.length > 8000) return setError('A menção ultrapassa o limite de 8.000 caracteres.');
     update({ ...draft, text: next });
-    setPeopleOpen(false);
+    if (peopleMenu.current) peopleMenu.current.open = false;
     requestAnimationFrame(() => input.current?.focus());
   }
 
-  const people = <People data={visiblePresence} onMention={mention} />;
   return (
+    <IssueReferenceProvider readIssue={readIssue} openIssue={showIssue}>
     <div ref={viewport} className="nw-page nw-chat">
       <header className="nw-heading">
         <div>
@@ -467,9 +542,26 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
         <button type="button" className="nw-control nw-people-trigger" onClick={() => setPlansOpen(true)} aria-haspopup="dialog">
           <ListTodo className="size-4" aria-hidden /> Tarefas
         </button>
-        <button type="button" className="nw-control nw-people-trigger" onClick={() => setPeopleOpen(true)} aria-haspopup="dialog">
-          <Users className="size-4" aria-hidden /> Presentes
-        </button>
+        <details ref={peopleMenu} className="nw-presence-menu"
+          onBlur={(event) => {
+            if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && event.currentTarget.open) {
+              event.preventDefault();
+              event.stopPropagation();
+              event.currentTarget.open = false;
+              peopleTrigger.current?.focus();
+            }
+          }}>
+          <summary ref={peopleTrigger} className="nw-control">
+            <Users className="size-4" aria-hidden /> Presentes
+            <ChevronDown className="size-3.5" aria-hidden />
+          </summary>
+          <div className="nw-presence-panel" role="region" aria-label="Presentes nesta conversa">
+            <People data={visiblePresence} onMention={mention} />
+          </div>
+        </details>
         </div>
       </header>
       <div className="nw-chat-layout">
@@ -539,32 +631,37 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
               </div>
             )}
             <PendingFiles files={draft.files} onRemove={removeFile} />
-            <div className="flex flex-wrap items-center gap-1.5">
-              <ChatMarkdownTools value={draft.text} onChange={(text) => patch((current) => ({ ...current, text }))} inputRef={input} />
-              <button type="button" className="nw-control" onClick={() => setCardEditor('poll')} disabled={recording} aria-haspopup="dialog">
-                <ChartBar className="size-4" aria-hidden /> Enquete
-              </button>
-              <button type="button" className="nw-control" onClick={() => setCardEditor('checklist')} disabled={recording} aria-haspopup="dialog">
-                <ListChecks className="size-4" aria-hidden /> Lista
-              </button>
-            </div>
             <input ref={picker} type="file" multiple accept={CHAT_ACCEPT} hidden aria-hidden tabIndex={-1}
               onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
-            <div className="flex items-end gap-2">
-              <button type="button" className="nw-control nw-icon" onClick={() => picker.current?.click()} disabled={recording}
-                aria-label="Anexar imagem, vídeo ou áudio" title="Anexar imagem, vídeo ou áudio">
-                <Paperclip className="size-4" aria-hidden />
-              </button>
-              {canRecord && (recording ? (
-                <button type="button" className="nw-control nw-icon nw-recording" onClick={() => recorder.current?.stop()} aria-label={`Parar gravação (${clock})`}>
-                  <Square className="size-4" aria-hidden /><span className="font-mono text-xs">{clock}</span>
+            <div className="nw-compose-tools" role="group" aria-label="Ferramentas da mensagem">
+              <ChatMarkdownTools value={draft.text} onChange={(text) => patch((current) => ({ ...current, text }))} inputRef={input}>
+                <button type="button" className="nw-control" onClick={() => setCardEditor('poll')} disabled={recording} aria-haspopup="dialog">
+                  <ChartBar className="size-4" aria-hidden /> Enquete
                 </button>
-              ) : (
-                <button type="button" className="nw-control nw-icon" onClick={() => void startRecording()} aria-label="Gravar áudio" title="Gravar áudio">
-                  <Mic className="size-4" aria-hidden />
+                <button type="button" className="nw-control" onClick={() => setCardEditor('checklist')} disabled={recording} aria-haspopup="dialog">
+                  <ListChecks className="size-4" aria-hidden /> Lista
                 </button>
-              ))}
-              <div className="min-w-0 flex-1">
+                <button type="button" className="nw-control" onClick={() => setIssueCreateOpen(true)} disabled={recording} aria-haspopup="dialog">
+                  <Hash className="size-4" aria-hidden /> Nova issue
+                </button>
+                <button type="button" className="nw-control nw-icon" onClick={() => picker.current?.click()} disabled={recording}
+                  aria-label="Anexar imagem, vídeo ou áudio" title="Anexar imagem, vídeo ou áudio">
+                  <Paperclip className="size-4" aria-hidden />
+                </button>
+                {canRecord && (recording ? (
+                  <button type="button" className="nw-control nw-icon nw-recording" onClick={() => recorder.current?.stop()} aria-label={`Parar gravação (${clock})`}>
+                    <Square className="size-4" aria-hidden /><span className="font-mono text-xs">{clock}</span>
+                  </button>
+                ) : (
+                  <button type="button" className="nw-control nw-icon" onClick={() => void startRecording()} aria-label="Gravar áudio" title="Gravar áudio">
+                    <Mic className="size-4" aria-hidden />
+                  </button>
+                ))}
+              </ChatMarkdownTools>
+            </div>
+            <IssueDraftReferences text={draft.text} />
+            <div className="nw-compose-entry">
+              <div className="nw-compose-field min-w-0 flex-1">
                 <textarea ref={input} value={draft.text} onChange={(e) => update({ ...draft, text: e.target.value })}
                   onPaste={(e) => {
                     const files = [...e.clipboardData.files];
@@ -578,25 +675,30 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
                       void submit();
                     }
                   }}
-                  rows={1} maxLength={8000} aria-label="Mensagem" aria-describedby="chat-keys"
+                  rows={1} maxLength={8000} aria-label="Mensagem"
                   placeholder="Escreva uma mensagem…" />
-                <p id="chat-keys" className="nw-note hidden sm:block">Enter envia · Shift + Enter quebra a linha · @ menciona um agente · cole ou arraste imagem, vídeo ou áudio</p>
               </div>
-              <button type="submit" disabled={!canSend} className="nw-control nw-primary">
+              <button type="submit" disabled={!canSend} className="nw-control nw-primary nw-compose-send">
                 <Send className="size-4" aria-hidden />{busy ? 'Enviando…' : uploading ? 'Subindo…' : 'Enviar'}
               </button>
             </div>
           </form>
         </section>
-        <aside className="nw-present" aria-label="Tarefas e presença">
-          <div className="mb-4"><ChatAgentPlans state={agentPlans} /></div>
-          <h2 className="mb-2 font-semibold">Presentes</h2>
-          {people}
+        <aside className="nw-present" aria-label="Tarefas dos agentes">
+          <ChatAgentPlans state={agentPlans} />
         </aside>
       </div>
       {cardEditor && <ChatCardEditor kind={cardEditor} onSubmit={sendCard} onClose={() => setCardEditor(null)} />}
+      {issueCreateOpen && <IssueCreateDialog projects={issueProjects} assignees={[
+        ...(visiblePresence?.members ?? []).map((person) => ({ id: person.email, name: person.email })),
+        ...(visiblePresence?.agents ?? []).map((agent) => ({ id: '@' + agent.slug, name: agent.name })),
+      ]} onCreate={makeIssue} onClose={() => setIssueCreateOpen(false)} />}
+      {issueId !== undefined && <IssueDetailDialog key={issueId} issue={issue?.id === issueId ? issue : undefined}
+        error={issueError} onRetry={() => { setIssueError(undefined); setIssueVersion((n) => n + 1); }}
+        onClose={() => setIssueId(undefined)} onAttach={(files) => attachToIssue(issueId, files)}
+        attachmentUrl={issueFileUrl} uploadError={uploadFailures?.issueId === issueId ? uploadFailures.message : undefined} />}
       {plansOpen && <Sheet title="Tarefas dos agentes" onClose={() => setPlansOpen(false)}><ChatAgentPlans state={agentPlans} nested /></Sheet>}
-      {peopleOpen && <Sheet title="Presentes" onClose={() => setPeopleOpen(false)}>{people}</Sheet>}
     </div>
+    </IssueReferenceProvider>
   );
 }

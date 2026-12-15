@@ -280,6 +280,41 @@ export interface ChatAgentPlan {
   updatedAt: number;
 }
 
+export const CHAT_ISSUE_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;
+export const CHAT_ISSUE_TYPES = ['task', 'bug', 'improvement', 'feature'] as const;
+export type ChatIssuePriority = typeof CHAT_ISSUE_PRIORITIES[number];
+export type ChatIssueType = typeof CHAT_ISSUE_TYPES[number];
+
+export interface NewChatIssueInput {
+  title: string;
+  description: string;
+  priority: ChatIssuePriority;
+  type: ChatIssueType;
+  assignee: string | null;
+  projectId: string | null;
+  dueAt?: number | null;
+}
+
+export interface ChatIssueAttachment {
+  id: string;
+  name: string;
+  size: number;
+  contentType: string;
+  createdAt: number;
+}
+
+export interface ChatIssue extends Omit<NewChatIssueInput, 'projectId' | 'dueAt'> {
+  id: number;
+  roomId?: string;
+  status: 'open' | 'in_progress' | 'done';
+  project: { id: string; name: string } | null;
+  author: { kind: 'human' | 'agent'; name: string };
+  createdAt: number;
+  updatedAt: number;
+  dueAt: number | null;
+  attachments: ChatIssueAttachment[];
+}
+
 export type ChatCardDraft =
   | { kind: 'poll'; title: string; multiple: boolean; options: string[] }
   | { kind: 'checklist'; title: string; items: { text: string; subtasks: string[] }[] };

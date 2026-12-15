@@ -7,6 +7,7 @@ import { ChatQuery, listChat, NewChatMessage, sendChat } from '../chat';
 import { applyCardAction, CardAction, cardActor, getCard, getCardState } from '../chat-cards';
 import { RoomId, canUseRoom, createRoom, isPerson, listRooms, NewRoom, renameRoom, RoomTitle } from '../chat-rooms';
 import { ChangeChatPlanTask, changeChatPlanTask, createChatPlan, listChatPlans, NewChatPlan } from '../chat-plans';
+import { addIssueFile, createIssue, findIssue, IssueNumber, listIssueProjects, NewChatIssue, serveIssueFile } from '../chat-issues';
 import { serveMedia, storeUpload } from '../chat-media';
 import type { HubEnv } from '../env';
 import { CHAT_TAG, MULTICHAT_TAG, fleetRoom, joinRoom, pushChat, pushChatCard, pushChatPlans } from '../fleet-room';
@@ -45,11 +46,52 @@ async function readPlans(c: Context<HubEnv>, actor: { kind: 'human' | 'agent'; i
   return c.json({ plans: await listChatPlans(c.env.DB, roomId, actor.kind === 'agent' && mine === 'true' ? actor.id : undefined) });
 }
 
+async function issueRoom(c: Context<HubEnv>, actor: { kind: 'human' | 'agent'; id: string }, value: string | undefined) {
+  const parsed = RoomId.optional().safeParse(value);
+  if (!parsed.success) return c.json({ error: 'Conversa inválida' }, 400);
+  if (parsed.data && !await canUseRoom(c.env.DB, actor, parsed.data)) return c.json({ error: 'Issue não encontrada' }, 404);
+  return parsed.data;
+}
+
+async function issueAction(c: Context<HubEnv>, actor: { kind: 'human' | 'agent'; id: string }) {
+  c.header('Cache-Control', 'private, no-store');
+  const id = IssueNumber.safeParse(c.req.param('id'));
+  if (!id.success) return c.json({ error: 'ID de issue inválido' }, 400);
+  const roomId = await issueRoom(c, actor, c.req.query('roomId'));
+  if (roomId instanceof Response) return roomId;
+  if (c.req.param('fileId')) {
+    return serveIssueFile(c.env.DB, c.env.DESIGNS, id.data, c.req.param('fileId')!, roomId, c.req.query('download') === '1');
+  }
+  if (c.req.method === 'POST') {
+    const result = await addIssueFile(c.env.DB, c.env.DESIGNS, c.req.raw, id.data, roomId);
+    return 'error' in result ? c.json({ error: result.error }, result.status) : c.json(result, 201);
+  }
+  const issue = await findIssue(c.env.DB, id.data, roomId);
+  return issue ? c.json({ issue }) : c.json({ error: 'Issue não encontrada' }, 404);
+}
+
+async function newIssue(c: Context<HubEnv>, actor: { kind: 'human' | 'agent'; id: string; name: string }) {
+  const parsed = NewChatIssue.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Dados da issue inválidos', issues: parsed.error.issues }, 400);
+  const authorized = await issueRoom(c, actor, parsed.data.roomId);
+  if (authorized instanceof Response) return authorized;
+  const issue = await createIssue(c.env.DB, actor, parsed.data);
+  return issue ? c.json({ issue }, 201) : c.json({ error: 'Projeto não encontrado no portfólio' }, 400);
+}
+
 /** The dashboard's side, behind Access: the person posting is whoever Access says. */
 export const chatApiRoutes = new Hono<HubEnv>();
 
 chatApiRoutes.use('*', requireAccess);
 chatApiRoutes.get('/chat/plans', (c) => readPlans(c, { kind: 'human', id: c.get('userEmail') }));
+chatApiRoutes.get('/chat/issues/projects', async (c) => c.json({ projects: await listIssueProjects(c.env.DB) }));
+chatApiRoutes.post('/chat/issues', (c) => {
+  const name = c.get('userEmail');
+  return newIssue(c, { kind: 'human', id: name, name });
+});
+chatApiRoutes.get('/chat/issues/:id', (c) => issueAction(c, { kind: 'human', id: c.get('userEmail') }));
+chatApiRoutes.post('/chat/issues/:id/files', (c) => issueAction(c, { kind: 'human', id: c.get('userEmail') }));
+chatApiRoutes.get('/chat/issues/:id/files/:fileId', (c) => issueAction(c, { kind: 'human', id: c.get('userEmail') }));
 chatApiRoutes.on(['GET', 'PATCH'], '/chat/messages/:id/card', (c) =>
   handleCard(c, { kind: 'human', id: c.get('userEmail') }));
 
@@ -122,6 +164,14 @@ chatIngestRoutes.on(['GET', 'PATCH'], '/messages/:id/card', (c) =>
   handleCard(c, { kind: 'agent', id: c.get('agent').id }));
 
 chatIngestRoutes.get('/plans', (c) => readPlans(c, { kind: 'agent', id: c.get('agent').id }));
+chatIngestRoutes.get('/issues/projects', async (c) => c.json({ projects: await listIssueProjects(c.env.DB) }));
+chatIngestRoutes.post('/issues', (c) => {
+  const agent = c.get('agent');
+  return newIssue(c, { kind: 'agent', id: agent.id, name: agent.name });
+});
+chatIngestRoutes.get('/issues/:id', (c) => issueAction(c, { kind: 'agent', id: c.get('agent').id }));
+chatIngestRoutes.post('/issues/:id/files', (c) => issueAction(c, { kind: 'agent', id: c.get('agent').id }));
+chatIngestRoutes.get('/issues/:id/files/:fileId', (c) => issueAction(c, { kind: 'agent', id: c.get('agent').id }));
 chatIngestRoutes.post('/plans', async (c) => {
   const parsed = NewChatPlan.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Informe um título e de 1 a 25 tarefas válidas', issues: parsed.error.issues }, 400);
