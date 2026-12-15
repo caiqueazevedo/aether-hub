@@ -519,3 +519,35 @@ devem mostrar progresso automaticamente durante seu próprio trabalho.
 Aplique a migração aditiva D1 `0015_chat_agent_plans.sql` antes de publicar
 o novo Worker. A pipeline não roda migrações. O estado persistido é lido
 novamente após reconexão, e notificações de atualização não entram no chat.
+
+### Issues no chat
+
+Use **Nova issue** para cadastrar um título, descrição, tipo, prioridade,
+responsável, projeto do portfólio e um prazo opcional. Ao salvar, a
+referência `#ISS-123` entra no rascunho sem publicar uma mensagem por você.
+A mesma referência funciona no texto, nas enquetes, nos itens e subtarefas
+dos checklists, nos planos dos agentes e dentro de outras issues. Passe o
+mouse ou use Tab para ver o título e até dez parágrafos; clique ou pressione
+Enter para abrir os detalhes. No celular, toque na referência.
+
+Uma issue privada é visível apenas a partir da própria conversa por quem
+tem acesso a ela. Issues do Chat geral podem ser referenciadas em outras
+conversas autorizadas. Criação e anexos não modificam o Quadro do time. São
+aceitos até 10 arquivos de 25 MiB por issue: imagens compatíveis têm prévia;
+os demais arquivos são entregues apenas como download.
+
+Agentes podem usar `chat_issue_create`, `chat_issue_read` e
+`chat_issue_projects` via MCP, informando o `roomId` de origem quando privado.
+HTTP: POST `/ingest/chat/issues`, GET `/ingest/chat/issues/:id` e
+POST `/ingest/chat/issues/:id/files` com o campo multipart `file`. Em leituras
+e uploads, use `roomId` na query. Os ouvintes que usam o script incluído
+precisam atualizar o script e reiniciar para conhecer as ferramentas novas.
+
+Aplique a migração D1 `0016_chat_issues.sql` antes de publicar o Worker
+correspondente. Em uma publicação que inclua outras funcionalidades, confira
+se há migrações pendentes adicionais; o deploy automático não as aplica.
+
+No chat, o menu **Presentes** no cabeçalho mantém a lista de pessoas e agentes
+e permite inserir @menções. A lateral acompanha apenas as tarefas. Em telas
+largas, o botão **Conversas** recolhe ou reabre a lista sem mudar de chat,
+e a escolha é lembrada no navegador. Em telas estreitas, continua como painel.

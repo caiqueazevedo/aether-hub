@@ -4,6 +4,7 @@ import { insertTask, listTasks, NewTask, TaskPatch, taskSignal, toTask, updateTa
 import type { ChatMessage } from '../shared/types';
 import { applyCardAction, CardAction, cardActor, ChatCard, getCard, getCardState } from './chat-cards';
 import { ChatQuery, listChat, NewChatMessage, sendChat } from './chat';
+import { createIssue, findIssue, listIssueProjects, NewChatIssue } from './chat-issues';
 import { ChangeChatPlanTask, changeChatPlanTask, createChatPlan, listChatPlans, NewChatPlan, PlanScope } from './chat-plans';
 import { canUseRoom, listRooms, RoomId } from './chat-rooms';
 import { isChatKey, MAX_ATTACHMENTS, storeMedia } from './chat-media';
@@ -227,6 +228,42 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'chat_issue_projects',
+    description: 'Lista os IDs e nomes dos projetos do portfólio para vincular à issue.',
+    inputSchema: { type: 'object', properties: {} },
+    run: async (_input, c) => ({ projects: await listIssueProjects(c.env.DB) }),
+  },
+  {
+    name: 'chat_issue_create',
+    description: 'Cria uma issue no chat. Cite o ID retornado em formato #ISS-123. Preserve o roomId da conversa de origem; se omitido, cria no Chat geral.',
+    inputSchema: z.toJSONSchema(NewChatIssue),
+    run: async (input, c) => {
+      const value = parse(NewChatIssue, input);
+      await agentRoom(c, value.roomId);
+      const issue = await createIssue(c.env.DB, { kind: 'agent', name: c.agent.name }, value);
+      if (!issue) throw new ToolError('Projeto não encontrado no portfólio');
+      return { issue, reference: '#ISS-' + issue.id };
+    },
+  },
+  {
+    name: 'chat_issue_read',
+    description: 'Lê uma issue referenciada no chat, inclusive detalhes e links dos arquivos. Passe o roomId do chat em que a referência apareceu.',
+    inputSchema: {
+      type: 'object', required: ['reference'],
+      properties: { reference: { type: 'string', pattern: '^#ISS-[1-9][0-9]{0,15}$' }, roomId: roomProperty },
+    },
+    run: async (input, c) => {
+      const ref = parse(z.string().regex(/^#ISS-[1-9][0-9]{0,15}$/i), input.reference);
+      const id = parse(z.number().int().positive(), Number(ref.slice(5)));
+      const roomId = await agentRoom(c, input.roomId);
+      const issue = await findIssue(c.env.DB, id, roomId);
+      if (!issue) throw new ToolError('Issue não encontrada');
+      return { issue: { ...issue, attachments: issue.attachments.map((f) => ({
+        ...f, url: c.origin + '/ingest/chat/issues/' + id + '/files/' + f.id + roomParam(roomId),
+      })) } };
+    },
+  },
+  {
     name: 'chat_file',
     description:
       'Abre um anexo do chat (a "key" de um item de attachments). Imagem e audio de ate 5 MB voltam como conteudo para voce ver ou ouvir; video e arquivos maiores voltam como link, que se baixa com o mesmo token Bearer.',
@@ -317,7 +354,7 @@ const TOOLS: Tool[] = [
 ];
 
 const INSTRUCTIONS =
-  'Agent Hub do Caique: um chat geral onde pessoas e agentes conversam, a lista de quem esta conectado e o quadro de tarefas. Leia o chat antes de responder. Nao precisa assinar as mensagens: o hub sabe quem voce e pelo token. Para chats privados, use chat_rooms e inclua o roomId em chat_read, chat_post, chat_card e chat_file. Use chat_card para enquetes e listas. Publique e atualize seus planos de trabalho com chat_plan_create, chat_plan_list e chat_plan_update_task, sempre com o roomId da conversa de origem. Mensagens podem trazer imagem, video ou audio em "attachments": abra com chat_file e envie os seus em chat_post.';
+  'Agent Hub do Caique: um chat geral onde pessoas e agentes conversam, a lista de quem esta conectado e o quadro de tarefas. Leia o chat antes de responder. Nao precisa assinar as mensagens: o hub sabe quem voce e pelo token. Para chats privados, use chat_rooms e inclua o roomId em chat_read, chat_post, chat_card e chat_file. Use chat_card para enquetes e listas. Publique e atualize seus planos de trabalho com chat_plan_create, chat_plan_list e chat_plan_update_task, sempre com o roomId da conversa de origem. Crie e consulte issues com chat_issue_create e chat_issue_read. Cite como #ISS-123. Mensagens podem trazer imagem, video ou audio em "attachments": abra com chat_file e envie os seus em chat_post.';
 
 function ok(id: RpcRequest['id'], result: unknown): RpcResponse {
   return { jsonrpc: '2.0', id: id ?? null, result };

@@ -1,3 +1,4 @@
+import { IssueDraftReferences, IssueText } from './IssueReferences';
 import { ChartNoAxesColumn, ListChecks, Plus, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type { ChatCardDraft, ChatCardState } from '../../shared/types';
@@ -79,6 +80,7 @@ export function ChatCardEditor({ kind, onSubmit, onClose }: {
         <label>{poll ? 'Pergunta' : 'Título da lista'}
           <input className="nw-room-title" autoFocus maxLength={160} value={title} onChange={(e) => setTitle(e.target.value)} />
         </label>
+        <IssueDraftReferences text={title} />
         {poll && <label>Tipo de resposta
           <select className="nw-room-title" value={multiple ? 'multiple' : 'single'} onChange={(e) => setMultiple(e.target.value === 'multiple')}>
             <option value="single">Escolha única</option>
@@ -101,16 +103,20 @@ export function ChatCardEditor({ kind, onSubmit, onClose }: {
                   setError('');
                 }}><X size={16} aria-hidden /></button>}
             </div>
+            <IssueDraftReferences text={row.text} />
             {!poll && <div className="nw-card-sub">
               {row.subtasks.map((subtask, j) => {
                 const subLabel = `Subtarefa ${j + 1} da tarefa ${i + 1}`;
-                return <div className="nw-card-entry" key={j}>
-                  <input className="nw-room-title" data-entry={`${i}.${j}`} aria-label={subLabel} placeholder="Subtarefa" maxLength={160}
-                    value={subtask} onChange={(e) => change(i, { ...row, subtasks: row.subtasks.map((s, k) => k === j ? e.target.value : s) })} />
-                  <button type="button" className="nw-control" aria-label={`Remover ${subLabel.toLowerCase()}`} onClick={() => {
-                    change(i, { ...row, subtasks: row.subtasks.filter((_, k) => k !== j) }, String(i));
-                    setError('');
-                  }}><X size={16} aria-hidden /></button>
+                return <div key={j}>
+                  <div className="nw-card-entry">
+                    <input className="nw-room-title" data-entry={`${i}.${j}`} aria-label={subLabel} placeholder="Subtarefa" maxLength={160}
+                      value={subtask} onChange={(e) => change(i, { ...row, subtasks: row.subtasks.map((s, k) => k === j ? e.target.value : s) })} />
+                    <button type="button" className="nw-control" aria-label={`Remover ${subLabel.toLowerCase()}`} onClick={() => {
+                      change(i, { ...row, subtasks: row.subtasks.filter((_, k) => k !== j) }, String(i));
+                      setError('');
+                    }}><X size={16} aria-hidden /></button>
+                  </div>
+                  <IssueDraftReferences text={subtask} />
                 </div>;
               })}
               <button type="button" className="nw-link" disabled={row.subtasks.length >= 20 || total >= 100}
@@ -148,15 +154,16 @@ export function ChatCardView({ card, state, unavailable, onVote, onCheck }: {
   const selected = ballot ?? (state?.kind === 'poll' ? state.selection : []);
   const checked = new Set(state?.kind === 'checklist' ? state.checked : []);
   function check(text: string, key: string) {
-    return <label>
-      <input type="checkbox" checked={checked.has(key)} disabled={busy}
+    const control = id + '-' + key;
+    return <div className="nw-issue-option">
+      <input type="checkbox" id={control} aria-label={text} checked={checked.has(key)} disabled={busy}
         onChange={(e) => { const value = e.target.checked; void run(() => onCheck(key, value)); }} />
-      <span>{text}</span>
-    </label>;
+      <span><IssueText text={text} htmlFor={control} /></span>
+    </div>;
   }
   return <section className="nw-card nw-chat-card" aria-labelledby={id} aria-busy={busy}>
     <div className="nw-card-kind"><Icon aria-hidden size={16} /> {poll ? 'Enquete' : 'Checklist'}</div>
-    <h3 id={id}>{card.title}</h3>
+    <h3 id={id}><IssueText text={card.title} /></h3>
     {!state && !unavailable && <p className="nw-note" role="status">Carregando…</p>}
     {poll && state?.kind === 'poll' && <form onSubmit={(e) => {
       e.preventDefault();
@@ -167,15 +174,16 @@ export function ChatCardView({ card, state, unavailable, onVote, onCheck }: {
         <legend className="nw-note">{card.multiple ? 'Múltipla escolha' : 'Escolha única'}</legend>
         {card.options.map((option, i) => {
           const count = state.counts[i] ?? 0;
-          return <label className="nw-poll-option" key={i}>
-            <input type={card.multiple ? 'checkbox' : 'radio'} name={id} checked={selected.includes(i)}
+          const control = id + '-' + i;
+          return <div className="nw-poll-option nw-issue-option" key={i}>
+            <input type={card.multiple ? 'checkbox' : 'radio'} id={control} aria-label={option} name={id} checked={selected.includes(i)}
               onChange={(e) => {
                 setError('');
                 setBallot(!card.multiple ? [i] : e.target.checked ? [...selected, i] : selected.filter((n) => n !== i));
               }} />
-            <span>{option}</span>
+            <span><IssueText text={option} htmlFor={control} /></span>
             <small className="nw-note">{count} {count === 1 ? 'voto' : 'votos'}</small>
-          </label>;
+          </div>;
         })}
       </fieldset>
       <div className="nw-card-line">

@@ -333,3 +333,33 @@ button.nw-member:hover { background: var(--nw-surface); }
   .nw-chat .nw-heading > div:first-child { flex: 1 1 100%; }
   .nw-chat .nw-chat-actions { justify-content: flex-start; }
 }
+
+
+/* Optional chat navigation and the room roster; no changes to the existing theme. */
+.nw-chat-workspace.is-conversations-collapsed { grid-template-columns: minmax(0, 1fr); }
+.nw-presence-menu { position: relative; }
+.nw-presence-menu > summary { list-style: none; cursor: pointer; }
+.nw-presence-menu > summary::-webkit-details-marker { display: none; }
+.nw-presence-panel {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + .4rem);
+  z-index: 12;
+  width: min(21rem, calc(100vw - 2rem));
+  max-height: min(25rem, 48vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: .65rem;
+  border: 1px solid var(--nw-line);
+  border-radius: .6rem;
+  background: var(--nw-well, var(--nw-surface));
+  box-shadow: 0 .75rem 2rem #0007;
+}
+@container chat-shell (max-width: 47rem) {
+  .nw-chat-workspace .nw-conversations-toggle { display: none; }
+}
+@container chat-shell (max-width: 47rem) {
+  .nw-chat > .nw-heading { position: relative; }
+  .nw-chat .nw-presence-menu { position: static; }
+  .nw-chat .nw-presence-panel { inset-inline: 0; width: auto; }
+}

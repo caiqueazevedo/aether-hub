@@ -89,6 +89,9 @@ function runClaude(prompt) {
       'mcp__agent-hub__chat_plan_list',
       'mcp__agent-hub__chat_plan_create',
       'mcp__agent-hub__chat_plan_update_task',
+      'mcp__agent-hub__chat_issue_projects',
+      'mcp__agent-hub__chat_issue_create',
+      'mcp__agent-hub__chat_issue_read',
       ...(typeof args.allow === 'string' ? args.allow.split(',') : []),
     ];
     cliArgs.push('--allowedTools', allow.join(','));

@@ -1,5 +1,5 @@
-import { Hash, LockKeyhole, MessageSquare, Plus } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Hash, LockKeyhole, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { ChatRoom } from '../../shared/types';
 import { usePresence } from '../hooks/chat';
@@ -9,6 +9,7 @@ import { chatLink } from '../lib/chat';
 import { Sheet } from './WorkspaceParts';
 
 type Editor = 'new' | ChatRoom;
+const ROOM_INDEX_PREF = 'agent-hub.chat.conversations-collapsed';
 
 function RoomEditor({ mode, onClose, onSaved }: { mode: Editor; onClose(): void; onSaved(room: ChatRoom): void }) {
   const { data, loading, error: rosterError, reload } = usePresence();
@@ -68,6 +69,13 @@ export function ChatRooms({ children }: {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   const [mobileList, setMobileList] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem(ROOM_INDEX_PREF) === '1'; } catch { return false; }
+  });
+  const sidebarId = useId();
+  useEffect(() => {
+    try { localStorage.setItem(ROOM_INDEX_PREF, collapsed ? '1' : '0'); } catch { /* storage can be disabled */ }
+  }, [collapsed]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const request = useRef(0);
@@ -146,12 +154,18 @@ export function ChatRooms({ children }: {
     {!ready && !error && <p className="nw-note" role="status">Carregando conversas…</p>}
     {error && <p className="nw-note" role="alert">Não foi possível carregar os chats. <button type="button" className="nw-link" onClick={() => void reload()}>Tentar novamente</button></p>}
   </div>;
-  const toolbar = <button type="button" className="nw-control nw-conversations-trigger" aria-haspopup="dialog"
-    onClick={() => setMobileList(true)}><MessageSquare className="size-4" aria-hidden /> Conversas</button>;
+  const toolbar = <>
+    <button type="button" className="nw-control nw-conversations-toggle" aria-expanded={!collapsed} aria-controls={sidebarId}
+      aria-label={collapsed ? 'Mostrar conversas' : 'Recolher conversas'} onClick={() => setCollapsed((value) => !value)}>
+      {collapsed ? <PanelLeftOpen className="size-4" aria-hidden /> : <PanelLeftClose className="size-4" aria-hidden />} Conversas
+    </button>
+    <button type="button" className="nw-control nw-conversations-trigger" aria-haspopup="dialog"
+      onClick={() => setMobileList(true)}><MessageSquare className="size-4" aria-hidden /> Conversas</button>
+  </>;
 
-  return <div className="nw-page nw-chat-container"><div className="nw-chat-workspace" ref={workspace}>
-    <aside className="nw-room-index" aria-label="Conversas">
-      <h2>Conversas</h2>{!mobileList && list}
+  return <div className="nw-page nw-chat-container"><div className={`nw-chat-workspace${collapsed ? ' is-conversations-collapsed' : ''}`} ref={workspace}>
+    <aside id={sidebarId} className="nw-room-index" aria-label="Conversas" hidden={collapsed}>
+      <h2>Conversas</h2>{!mobileList && !collapsed && list}
     </aside>
     {id !== null && !room
       ? <section className="nw-room-unavailable">{toolbar}
