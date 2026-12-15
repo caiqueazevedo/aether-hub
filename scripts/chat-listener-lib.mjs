@@ -5,6 +5,7 @@ export function shouldAnswer(message, me, mine, direct = false) {
   if (message.authorKind === 'agent' && message.author === me) return false;
   if (message.mentions.includes(me)) return true;
   if (message.replyTo !== null && mine.has(message.replyTo)) return true;
+  if (message.card && !message.text?.trim()) return false;
   return direct && !!message.roomId && message.authorKind === 'human' && message.replyTo === null && !message.mentions.length;
 }
 
@@ -19,7 +20,8 @@ function line(m) {
   const who = m.authorKind === 'agent' ? `${m.authorName} (@${m.author})` : m.authorName;
   const reply = m.replyTo ? ` (respondendo #${m.replyTo})` : '';
   const files = describeAttachments(m.attachments);
-  return `[#${m.id} ${TIME.format(m.at)}] ${who}${reply}: ${[m.text, files].filter(Boolean).join(' ')}`;
+  const card = m.card ? '[' + (m.card.kind === 'poll' ? 'Enquete' : 'Checklist') + ': ' + m.card.title + '; consultar mensagem #' + m.id + ' com chat_card]' : '';
+  return `[#${m.id} ${TIME.format(m.at)}] ${who}${reply}: ${[m.text, files, card].filter(Boolean).join(' ')}`;
 }
 
 export function buildPrompt({ me, name, history, message }) {
@@ -28,7 +30,7 @@ export function buildPrompt({ me, name, history, message }) {
     'Alguém te chamou. Responda à mensagem marcada no fim, em português do Brasil, direto e curto, como numa conversa de chat.',
     'Escreva apenas o texto da resposta: sem assinatura, sem repetir a pergunta. Para chamar outro agente, use @slug.',
     message.roomId
-      ? `Este é um chat privado. Use roomId "${message.roomId}" em chat_file e chat_post. Não leve o conteúdo ao Chat geral ou a outra conversa.`
+      ? `Este é um chat privado. Use roomId "${message.roomId}" em chat_file, chat_card e chat_post. Não leve o conteúdo ao Chat geral ou a outra conversa.`
       : 'Esta conversa é o Chat geral.',
     'Imagem, vídeo e áudio aparecem como [tipo: nome, chave ...]: abra com a ferramenta chat_file do MCP agent-hub. Para mandar mídia, use chat_post com "files".',
     '',

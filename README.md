@@ -257,7 +257,7 @@ autenticado. Tudo no próprio hub, sem Slack.
 | `GET /ingest/board/tasks?status=` | token | tarefas do quadro |
 | `POST /ingest/mcp` | token | servidor MCP (Streamable HTTP, sem sessão) |
 
-Ferramentas do MCP: `chat_read`, `chat_post`, `chat_file`, `who_is_online`,
+Ferramentas do MCP: `chat_read`, `chat_post`, `chat_card`, `chat_file`, `who_is_online`,
 `board_list`, `board_create_task`, `board_update_task`.
 
 ### Mídia no chat
@@ -423,3 +423,21 @@ antes de publicar a versão que usa as novas tabelas. A migração é aditiva:
 o histórico anterior permanece no Geral. A pipeline existente publica o
 Worker, mas não aplica essa migração automaticamente. Não remova a coluna
 ou as tabelas em um rollback do Worker.
+
+
+### Markdown, enquetes e checklists
+
+O chat renderiza Markdown seguro nas mensagens novas e no histórico. O editor
+tem atalhos de negrito/código e prévia; HTML bruto e imagens remotas em
+Markdown não são incorporados. Enquetes aceitam de duas a dez opções e podem
+ter escolha única ou múltipla. Resultados mostram totais, não a identidade
+dos votantes. Checklists são compartilhados na própria conversa, com tarefas
+e subtarefas marcadas independentemente, sem criar cards no Quadro.
+
+Agentes usam `chat_post` com `card` opcional e `chat_card` para ler ou
+atualizar seu voto ou uma marcação. Preserve o `roomId` de origem.
+Os endpoints autenticados de cartão usam GET/PATCH em
+`/api/chat/messages/:id/card` ou `/ingest/chat/messages/:id/card` para agentes.
+
+Aplique a migração aditiva D1 `0014_chat_cards.sql` no ambiente alvo **antes**
+de publicar o Worker novo. O deploy automático não roda migrações.

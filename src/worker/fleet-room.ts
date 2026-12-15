@@ -89,7 +89,8 @@ export class FleetRoom extends DurableObject<Bindings> {
       const tag = tags.find((t) => t in TAG_KINDS);
       if (tag && !TAG_KINDS[tag].has(message.kind)) continue;
       // Older listeners do not preserve conversation IDs when they reply.
-      if (message.kind === 'chat' && message.message.roomId) {
+      const privateRoom = message.kind === 'chat' ? message.message.roomId : message.kind === 'chat-card' ? message.roomId : undefined;
+      if (privateRoom) {
         if (!audience || tag === CHAT_TAG || tag === TEAM_TAG) continue;
         const identity = ws.deserializeAttachment() as Attachment | null;
         if (!identity || (identity.kind === 'human'
@@ -108,6 +109,10 @@ export class FleetRoom extends DurableObject<Bindings> {
 
   publishChat(message: ChatMessage, audience?: ChatAudience): number {
     return this.broadcast({ kind: 'chat', message }, undefined, audience);
+  }
+
+  publishChatCard(messageId: number, roomId?: string, audience?: ChatAudience): number {
+    return this.broadcast({ kind: 'chat-card', messageId, ...(roomId ? { roomId } : {}) }, undefined, audience);
   }
 
   /** Everyone with a socket open, one entry per person or agent however many tabs. */
@@ -177,6 +182,13 @@ export function pushChat(ctx: { waitUntil(promise: Promise<unknown>): void }, en
     const audience = message.roomId ? await roomAudience(env.DB, message.roomId) : null;
     await fleetRoom(env).publishChat(message, audience ?? undefined);
   })().catch((err) => console.error('[agent-hub] broadcast de chat falhou', err)));
+}
+
+export function pushChatCard(ctx: { waitUntil(promise: Promise<unknown>): void }, env: Bindings, messageId: number, roomId?: string): void {
+  ctx.waitUntil((async () => {
+    const audience = roomId ? await roomAudience(env.DB, roomId) : null;
+    await fleetRoom(env).publishChatCard(messageId, roomId, audience ?? undefined);
+  })().catch((err) => console.error('[agent-hub] atualização de cartão falhou', err)));
 }
 
 /** Forwards an authenticated upgrade to the room, with the tag and identity only the Worker may set. */

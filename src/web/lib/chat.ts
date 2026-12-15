@@ -50,8 +50,9 @@ const KIND_LABEL: Record<ChatMediaKind, string> = { image: 'Imagem', video: 'Ví
 export const kindLabel = (kind: ChatMediaKind) => KIND_LABEL[kind];
 
 /** A line that stands for a message where there is no room for it: a reply, a notice. */
-export function previewText(m: Pick<ChatMessage, 'text' | 'attachments'>): string {
+export function previewText(m: Pick<ChatMessage, 'text' | 'attachments' | 'card'>): string {
   if (m.text) return m.text;
+  if (m.card) return m.card.title;
   const files = m.attachments ?? [];
   if (!files.length) return '';
   return files.length === 1 ? `[${kindLabel(files[0].kind)}]` : `[${files.length} anexos]`;

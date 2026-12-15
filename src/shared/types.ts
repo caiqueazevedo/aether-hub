@@ -242,6 +242,7 @@ export type FleetMessage =
   | { kind: 'services'; agentId: string; services: FleetService[] }
   | { kind: 'talk'; talk: AgentTalk[] }
   | { kind: 'chat'; message: ChatMessage }
+  | { kind: 'chat-card'; messageId: number; roomId?: string }
   | { kind: 'presence'; online: OnlineClient[] }
   | { kind: 'portfolio'; portfolio: Portfolio }
   | { kind: 'ops'; ops: OpsView };
@@ -257,6 +258,18 @@ export interface ChatRoom {
   createdAt: number;
 }
 
+export type ChatCardDraft =
+  | { kind: 'poll'; title: string; multiple: boolean; options: string[] }
+  | { kind: 'checklist'; title: string; items: { text: string; subtasks: string[] }[] };
+
+export type ChatCardState =
+  | { kind: 'poll'; counts: number[]; selection: number[] }
+  | { kind: 'checklist'; checked: string[] };
+
+export type ChatCardAction =
+  | { kind: 'poll'; selection: number[] }
+  | { kind: 'checklist'; key: string; checked: boolean };
+
 export interface ChatMessage {
   /** Absent for the shared lobby and older clients. */
   roomId?: string;
@@ -271,6 +284,7 @@ export interface ChatMessage {
   replyTo: number | null;
   /** Images, videos and audio sent with the message. */
   attachments: ChatAttachment[];
+  card?: ChatCardDraft;
   at: number;
 }
 

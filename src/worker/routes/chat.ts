@@ -1,20 +1,44 @@
 import { z } from 'zod';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { TASK_STATUSES } from '../../shared/types';
 import { requireAccess } from '../auth';
 import { listTasks } from '../backlog';
 import { ChatQuery, listChat, NewChatMessage, sendChat } from '../chat';
-import { canUseRoom, createRoom, isPerson, listRooms, NewRoom, renameRoom, RoomTitle } from '../chat-rooms';
+import { applyCardAction, CardAction, cardActor, getCard, getCardState } from '../chat-cards';
+import { RoomId, canUseRoom, createRoom, isPerson, listRooms, NewRoom, renameRoom, RoomTitle } from '../chat-rooms';
 import { serveMedia, storeUpload } from '../chat-media';
 import type { HubEnv } from '../env';
-import { CHAT_TAG, MULTICHAT_TAG, fleetRoom, joinRoom, pushChat } from '../fleet-room';
+import { CHAT_TAG, MULTICHAT_TAG, fleetRoom, joinRoom, pushChat, pushChatCard } from '../fleet-room';
 import { handleMcp } from '../mcp';
 import { buildPresence, touchAgent, touchMember } from '../presence';
+
+const CardAddress = z.object({ roomId: RoomId.optional(), id: z.coerce.number().int().positive() });
+
+async function handleCard(c: Context<HubEnv>, actor: { kind: 'human' | 'agent'; id: string }) {
+  c.header('Cache-Control', 'private, no-store');
+  const address = CardAddress.safeParse({ roomId: c.req.query('roomId'), id: c.req.param('id') });
+  if (!address.success) return c.json({ error: 'Endereço do cartão inválido' }, 400);
+  const { roomId, id } = address.data;
+  if (roomId && !await canUseRoom(c.env.DB, actor, roomId)) return c.json({ error: 'Cartão não encontrado' }, 404);
+  const card = await getCard(c.env.DB, id, roomId);
+  if (!card) return c.json({ error: 'Cartão não encontrado' }, 404);
+  const key = cardActor(actor);
+  if (c.req.method === 'PATCH') {
+    const action = CardAction.safeParse(await c.req.json().catch(() => null));
+    if (!action.success) return c.json({ error: 'Ação de cartão inválida' }, 400);
+    const error = await applyCardAction(c.env.DB, id, card, key, action.data);
+    if (error) return c.json({ error }, 400);
+    pushChatCard(c.executionCtx, c.env, id, roomId);
+  }
+  return c.json({ state: await getCardState(c.env.DB, id, card, key) });
+}
 
 /** The dashboard's side, behind Access: the person posting is whoever Access says. */
 export const chatApiRoutes = new Hono<HubEnv>();
 
 chatApiRoutes.use('*', requireAccess);
+chatApiRoutes.on(['GET', 'PATCH'], '/chat/messages/:id/card', (c) =>
+  handleCard(c, { kind: 'human', id: c.get('userEmail') }));
 
 chatApiRoutes.get('/chat/rooms', async (c) =>
   c.json({ rooms: await listRooms(c.env.DB, { kind: 'human', id: c.get('userEmail') }) }));
@@ -81,6 +105,8 @@ chatApiRoutes.get('/presence', async (c) => {
 
 /** The agents' side, under /ingest: the bearer token already named the agent. */
 export const chatIngestRoutes = new Hono<HubEnv>();
+chatIngestRoutes.on(['GET', 'PATCH'], '/messages/:id/card', (c) =>
+  handleCard(c, { kind: 'agent', id: c.get('agent').id }));
 
 chatIngestRoutes.get('/rooms', async (c) =>
   c.json({ rooms: await listRooms(c.env.DB, { kind: 'agent', id: c.get('agent').id }) }));
