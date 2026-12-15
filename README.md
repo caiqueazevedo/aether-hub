@@ -363,7 +363,18 @@ pnpm typecheck
 Em qualquer outro valor, sem `ACCESS_TEAM_DOMAIN`/`ACCESS_AUD` a API responde
 500 (fail closed).
 
-## Deploy (primeira vez)
+## Deploy de produção
+
+O Worker `agent-hub` é publicado pelo Cloudflare Workers Builds a cada push para
+`master`. O build instala as dependências pelo lockfile, roda typecheck e testes,
+compila o app e só então publica. Outras branches não publicam nem geram previews.
+
+O pipeline não executa migrações D1. Quando uma release precisar de migração,
+planeje e valide a compatibilidade com a versão ativa antes de aplicá-la. Para
+verificar uma publicação, consulte **Deployments** no Worker e confira o commit
+ativo antes de testar a interface.
+
+## Primeira instalação do Worker
 
 1. `wrangler d1 create agent-hub` e colar o `database_id` no `wrangler.jsonc`.
 2. `pnpm db:migrate:remote`.
