@@ -23,6 +23,17 @@
   --err: #fb7185;
   --err-40: rgb(251 113 133 / 0.4);
   --special: #3b82f6;
+  --white: #ffffff;
+  --white-80: rgb(255 255 255 / 0.8);
+  --white-60: rgb(255 255 255 / 0.6);
+  --white-40: rgb(255 255 255 / 0.4);
+  --white-30: rgb(255 255 255 / 0.3);
+  --white-25: rgb(255 255 255 / 0.25);
+  --white-20: rgb(255 255 255 / 0.2);
+  --white-10: rgb(255 255 255 / 0.1);
+  --white-05: rgb(255 255 255 / 0.05);
+  --white-03: rgb(255 255 255 / 0.03);
+  --black-40: rgb(0 0 0 / 0.4);
   --blur-glass: blur(24px) saturate(140%);
   --ease-default: cubic-bezier(0.4, 0, 0.2, 1);
   --hex: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
@@ -52,6 +63,22 @@
   --color-ok: var(--ok);
   --color-err: var(--err);
   --color-special: var(--special);
+  --color-acc-glow: var(--acc-glow);
+  --color-signal: var(--signal);
+  --color-signal-cyan-40: var(--signal-cyan-40);
+  --color-err-40: var(--err-40);
+  --color-glass: var(--glass);
+  --color-glass-edge: var(--glass-edge);
+
+  /* No line height of its own: 11px text sits on the line of whatever holds it. */
+  --text-2xs: 11px;
+  --text-wordmark: 22px;
+  --text-wordmark--line-height: 32px;
+
+  --tracking-heading: -0.015em;
+  --tracking-logo: -0.04em;
+  --tracking-eyebrow: 0.12em;
+
   --radius-glass: 14px;
   --radius-glass-sm: 9px;
 }
@@ -98,6 +125,241 @@ body::before {
   font-family: var(--font-mono);
   font-size: 12px;
   color: rgb(255 255 255 / 0.6);
+}
+
+/*
+ * Component classes of the design system (buttons, fields, rows, tabs). A layer
+ * below the utilities, so a utility on the same element still wins over them.
+ */
+@layer components {
+  .ah-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: var(--radius-glass-sm);
+    border: 1px solid var(--white-10);
+    background: transparent;
+    font-size: 14px;
+    line-height: 20px;
+    cursor: pointer;
+    transition:
+      color 0.15s,
+      background-color 0.15s,
+      border-color 0.15s;
+    white-space: nowrap;
+  }
+  .ah-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+  .ah-btn--secondary {
+    color: var(--white-80);
+    padding: 8px 16px;
+  }
+  .ah-btn--secondary:hover:not(:disabled) {
+    background: var(--white-05);
+  }
+  .ah-btn--control {
+    color: var(--white-80);
+    padding: 6px 10px;
+  }
+  .ah-btn--control:hover:not(:disabled) {
+    border-color: var(--white-25);
+    background: var(--white-05);
+  }
+  .ah-btn--accent {
+    border-color: var(--acc-40);
+    background: var(--acc-faint);
+    color: var(--white);
+    padding: 8px 16px;
+  }
+  .ah-btn--pressed {
+    border-color: var(--acc-40);
+    background: var(--acc-faint);
+    color: var(--white);
+  }
+  .ah-btn--pressed:disabled {
+    opacity: 1;
+  }
+  .ah-btn--glass {
+    background: var(--glass);
+    border-color: var(--glass-edge);
+    border-radius: var(--radius-glass);
+    backdrop-filter: var(--blur-glass);
+    -webkit-backdrop-filter: var(--blur-glass);
+    color: var(--white-80);
+    padding: 8px 12px;
+  }
+  .ah-btn--glass:hover:not(:disabled) {
+    border-color: var(--white-25);
+    color: var(--white);
+  }
+  .ah-btn--danger {
+    color: var(--err);
+    padding: 8px 12px;
+  }
+  .ah-btn--danger:hover:not(:disabled) {
+    border-color: var(--err-40);
+  }
+  .ah-btn--icon {
+    padding: 8px;
+    color: var(--white-60);
+  }
+  .ah-btn--icon:hover:not(:disabled) {
+    border-color: var(--white-25);
+    color: var(--white);
+  }
+  .ah-btn--ghost {
+    border-color: transparent;
+    padding: 6px;
+    color: inherit;
+  }
+  .ah-btn--ghost:hover:not(:disabled) {
+    background: var(--white-05);
+  }
+  .ah-btn--ghost:disabled {
+    opacity: 0.3;
+  }
+
+  .ah-link {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--acc);
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  .ah-link:hover {
+    text-decoration: underline;
+  }
+
+  .ah-back {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--white-60);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: fit-content;
+    cursor: pointer;
+  }
+  .ah-back:hover {
+    color: var(--white);
+  }
+
+  .ah-card {
+    transition: border-color 0.15s;
+    cursor: pointer;
+  }
+  .ah-card:hover {
+    border-color: var(--white-25);
+  }
+  .ah-card--working {
+    border-color: var(--acc-40);
+  }
+  .ah-card:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: 2px;
+  }
+
+  .ah-row {
+    border-radius: var(--radius-glass-sm);
+    padding: 8px 12px;
+    list-style: none;
+  }
+  .ah-row:hover {
+    background: var(--white-03);
+  }
+  .ah-row--highlight,
+  .ah-row--highlight:hover {
+    background: var(--acc-faint);
+  }
+
+  .ah-field {
+    border-radius: var(--radius-glass-sm);
+    border: 1px solid var(--white-10);
+    background: var(--black-40);
+    padding: 8px 12px;
+    color: var(--white);
+    outline: none;
+    font-size: 16px;
+    line-height: 24px;
+  }
+  .ah-field::placeholder {
+    color: var(--white-30);
+  }
+  .ah-field:focus {
+    border-color: var(--acc-40);
+  }
+
+  .ah-select {
+    border-radius: var(--radius-glass-sm);
+    border: 1px solid var(--white-10);
+    background: #000;
+    padding: 4px 8px;
+    font-size: 14px;
+    line-height: 20px;
+    color: rgb(255 255 255 / 0.9);
+    outline: none;
+    /* The native option list follows it: dark, so its text stays readable. */
+    color-scheme: dark;
+  }
+  .ah-select:focus {
+    border-color: var(--acc-40);
+  }
+  .ah-select:disabled {
+    opacity: 0.5;
+  }
+
+
+  .ah-tab {
+    margin-bottom: -1px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    padding: 8px 16px;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--white-60);
+    cursor: pointer;
+    transition:
+      color 0.15s,
+      border-color 0.15s;
+  }
+  .ah-tab:hover {
+    color: var(--white);
+  }
+  .ah-tab[aria-selected='true'] {
+    border-bottom-color: var(--acc);
+    color: var(--white);
+  }
+
+  .ah-day {
+    position: relative;
+    display: flex;
+    aspect-ratio: 1;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-glass-sm);
+    font-size: 14px;
+    border: 1px solid transparent;
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+  .ah-day:hover:not(:disabled) {
+    background: var(--white-05);
+  }
+  .ah-day[aria-pressed='true'] {
+    border-color: var(--acc-40);
+    background: var(--acc-faint);
+    color: var(--white);
+  }
+  .ah-day:disabled {
+    opacity: 0.2;
+    cursor: default;
+  }
 }
 
 /* Pointy-top hex tile: a 1.5px edge (::before) around a dark fill (::after), with a glow. */

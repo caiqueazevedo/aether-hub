@@ -5,6 +5,7 @@ import type { HubEnv } from '../env';
 import { pushToFleet } from '../fleet-room';
 import { IngestBody, ingest } from '../ingest';
 import { boardIngestRoutes, chatIngestRoutes, mcpIngestRoutes } from './chat';
+import { cockpitIngestRoutes } from './cockpit';
 import { serviceIngestRoutes } from './services';
 import { teamRoutes } from './team';
 
@@ -17,6 +18,7 @@ ingestRoutes.route('/services', serviceIngestRoutes);
 ingestRoutes.route('/chat', chatIngestRoutes);
 ingestRoutes.route('/board', boardIngestRoutes);
 ingestRoutes.route('/mcp', mcpIngestRoutes);
+ingestRoutes.route('/cockpit', cockpitIngestRoutes);
 
 /**
  * The control answer rides on every ingest response, so an agent that reports

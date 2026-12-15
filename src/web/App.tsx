@@ -12,6 +12,7 @@ import { BacklogView } from './views/BacklogView';
 import { BoardView } from './views/BoardView';
 import { ChatView } from './views/ChatView';
 import { ConnectionsView } from './views/ConnectionsView';
+import { CockpitView } from './views/CockpitView';
 import { RequestView } from './views/RequestView';
 import { SegmentsView } from './views/SegmentsView';
 import { SegmentView } from './views/SegmentView';
@@ -53,7 +54,9 @@ function Shell() {
       <Sidebar segments={segments.data} agents={agents.data} connected={connected} />
       <main className="min-w-0 flex-1">
         <Routes>
-          <Route path="/" element={<Page><SegmentsView /></Page>} />
+          <Route path="/" element={<Page><CockpitView /></Page>} />
+          <Route path="/execucao" element={<Page><CockpitView tab="execucao" /></Page>} />
+          <Route path="/segmentos" element={<Page><SegmentsView /></Page>} />
           <Route path="/s/:segment" element={<SegmentView />} />
           <Route path="/agents/:slug" element={<Page><AgentView /></Page>} />
           <Route path="/backlog" element={<Page><BacklogView /></Page>} />
