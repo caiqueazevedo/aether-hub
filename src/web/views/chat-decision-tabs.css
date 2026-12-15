@@ -1,0 +1,23 @@
+.chat-decisions { min-width: 0; overflow-wrap: anywhere; }
+.chat-decisions [role="tablist"] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: .2rem;
+  background: var(--nw-well);
+  border-radius: .65rem;
+}
+.chat-decisions [role="tab"] {
+  min-height: 2.25rem;
+  color: var(--nw-muted);
+  border-radius: .5rem;
+  font-size: .8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chat-decisions [role="tab"][aria-selected="true"] { background: var(--nw-active); color: var(--acc-strong); }
+.chat-decisions [role="tab"]:hover { color: var(--nw-label); }
+.chat-decisions [role="tab"]:focus-visible { outline: 2px solid currentColor; }
+.chat-decision-option { display: flex; align-items: baseline; gap: .5rem; padding: .3rem 0; }
+.chat-decision-option input { flex: none; accent-color: var(--acc-strong); }
+.chat-decision-option label { cursor: pointer; }
+.chat-decision-blocked { color: var(--warn, #f3b866); }

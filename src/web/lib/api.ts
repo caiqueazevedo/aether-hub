@@ -17,6 +17,8 @@ import type {
   ChatCardAction,
   ChatCardDraft,
   ChatCardState,
+  ChatDecision,
+  ChatDecisionPanel,
   ChatIssue,
   ChatIssueAttachment,
   NewChatIssueInput,
@@ -115,6 +117,13 @@ export const api = {
   services: () => request<{ services: FleetService[] }>('/api/services').then((r) => r.services),
   serviceAction: (agentSlug: string, name: string, action: 'start' | 'stop' | 'restart') =>
     request<{ service: FleetService }>(`/api/services/${agentSlug}/${name}/${action}`, { method: 'POST' }).then((r) => r.service),
+  chatDecisions: (roomId?: string, signal?: AbortSignal) => request<ChatDecisionPanel>(
+    '/api/chat/decisions' + (roomId ? '?roomId=' + encodeURIComponent(roomId) : ''), { signal },
+  ),
+  answerChatDecision: (id: string, selection: number[], roomId?: string) =>
+    request<{ decision: ChatDecision; message?: ChatMessage }>('/api/chat/decisions/' + encodeURIComponent(id) + '/answer', {
+      method: 'POST', body: JSON.stringify({ selection, roomId }),
+    }),
   issueProjects: () => request<{ projects: { id: string; name: string }[] }>('/api/chat/issues/projects').then((r) => r.projects),
   chatIssue: (id: number, roomId?: string, signal?: AbortSignal) => request<{ issue: ChatIssue }>(
     '/api/chat/issues/' + id + (roomId ? '?roomId=' + encodeURIComponent(roomId) : ''), { signal },

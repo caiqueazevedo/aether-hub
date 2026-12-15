@@ -25,7 +25,8 @@ interface IssueRow {
   description: string;
   priority: ChatIssuePriority;
   type: ChatIssueType;
-  status: ChatIssue['status'];
+  status: Exclude<ChatIssue['status'], 'blocked'>;
+  blocking_decisions?: number;
   assignee: string | null;
   project_id: string | null;
   project_name: string | null;
@@ -52,7 +53,8 @@ const toFile = (row: FileRow): ChatIssueAttachment => ({
 function toIssue(row: IssueRow, attachments: ChatIssueAttachment[]): ChatIssue {
   return {
     id: row.id, ...(row.room_id ? { roomId: row.room_id } : {}), title: row.title, description: row.description,
-    priority: row.priority, type: row.type, status: row.status, assignee: row.assignee,
+    priority: row.priority, type: row.type, status: row.blocking_decisions ? 'blocked' : row.status, assignee: row.assignee,
+    ...(row.blocking_decisions ? { blockingDecisions: row.blocking_decisions } : {}),
     project: row.project_id ? { id: row.project_id, name: row.project_name ?? row.project_id } : null,
     author: { kind: row.author_kind, name: row.author_name },
     dueAt: row.due_at, createdAt: row.created_at, updatedAt: row.updated_at, attachments,
@@ -66,7 +68,8 @@ export async function listIssueProjects(db: D1Database): Promise<ProjectOption[]
 
 /** The caller authenticates the supplied chat before looking up any scoped issue. */
 async function issueRow(db: D1Database, id: number, roomId?: string) {
-  return db.prepare('SELECT * FROM chat_issues WHERE id = ? AND (room_id IS NULL OR room_id = ?)').bind(id, roomId ?? null).first<IssueRow>();
+  return db.prepare(`SELECT i.*, (SELECT COUNT(*) FROM chat_decisions d WHERE d.issue_id = i.id AND d.answered_at IS NULL) AS blocking_decisions
+    FROM chat_issues i WHERE i.id = ? AND (i.room_id IS NULL OR i.room_id = ?)`).bind(id, roomId ?? null).first<IssueRow>();
 }
 
 export async function findIssue(db: D1Database, id: number, roomId?: string): Promise<ChatIssue | null> {
