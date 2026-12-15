@@ -175,7 +175,11 @@ export interface RequestMessage {
 }
 
 /** The team orchestrator's own task states. */
-export const TASK_STATUSES = ['backlog', 'in_progress', 'done', 'blocked', 'split'] as const;
+/**
+ * The board pipeline the owner watches. The first six are columns in order;
+ * `blocked` and `split` are states a task can rest in, shown on the card.
+ */
+export const TASK_STATUSES = ['backlog', 'todo', 'developing', 'testing', 'deploy', 'done', 'blocked', 'split'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 export interface BoardTask {
@@ -228,8 +232,60 @@ export type FleetMessage =
   | { kind: 'task'; task: BoardTask }
   | { kind: 'services'; agentId: string; services: FleetService[] }
   | { kind: 'talk'; talk: AgentTalk[] }
+  | { kind: 'chat'; message: ChatMessage }
+  | { kind: 'presence'; online: OnlineClient[] }
   | { kind: 'portfolio'; portfolio: Portfolio }
   | { kind: 'ops'; ops: OpsView };
+
+// --- Chat and connections ---------------------------------------------------
+
+export type ChatAuthorKind = 'human' | 'agent' | 'system';
+
+export interface ChatMessage {
+  id: number;
+  authorKind: ChatAuthorKind;
+  /** Email for a person, slug for an agent. */
+  author: string;
+  authorName: string;
+  text: string;
+  /** Agent slugs called with @slug. */
+  mentions: string[];
+  replyTo: number | null;
+  at: number;
+}
+
+/** A socket open on the hub right now: a dashboard tab or an agent's listener. */
+export interface OnlineClient {
+  kind: 'human' | 'agent';
+  id: string;
+  name: string;
+  connections: number;
+  since: number;
+}
+
+export interface MemberPresence {
+  email: string;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  online: boolean;
+}
+
+export interface AgentPresence {
+  slug: string;
+  name: string;
+  kind: AgentKind;
+  icon: AgentIcon | null;
+  status: AgentStatus;
+  lastSeenAt: number | null;
+  /** Has a live socket (the chat listener) open now. */
+  online: boolean;
+}
+
+export interface Presence {
+  me: string;
+  members: MemberPresence[];
+  agents: AgentPresence[];
+}
 
 // --- Cockpit ----------------------------------------------------------------
 

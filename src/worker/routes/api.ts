@@ -7,7 +7,8 @@ import { agentBySlug, summarize, summarizeAll, toEvent, toRun } from '../db';
 import type { AgentRow, EventRow, HubEnv, RunRow } from '../env';
 import { parentError, ParentRef } from '../hierarchy';
 import { resolveSegment, SegmentRef } from '../segments';
-import { fleetRoom, pushToFleet, ROOM_TAG_HEADER } from '../fleet-room';
+import { joinRoom, pushToFleet } from '../fleet-room';
+import { touchMember } from '../presence';
 import { dayRange, localDate, monthRange } from '../time';
 
 export const apiRoutes = new Hono<HubEnv>();
@@ -17,9 +18,9 @@ apiRoutes.use('*', requireAccess);
 apiRoutes.get('/ws', async (c) => {
   if (c.req.header('Upgrade') !== 'websocket') return c.json({ error: 'Esperado WebSocket' }, 426);
   // A client cannot pick its own room tag: the dashboard's socket is always untagged.
-  const upgrade = new Request(c.req.raw);
-  upgrade.headers.delete(ROOM_TAG_HEADER);
-  return fleetRoom(c.env).fetch(upgrade);
+  const email = c.get('userEmail');
+  await touchMember(c.env.DB, email, Date.now());
+  return joinRoom(c.env, c.req.raw, { kind: 'human', id: email, name: email });
 });
 
 apiRoutes.get('/agents', async (c) => {
@@ -181,6 +182,20 @@ apiRoutes.get('/agents/:slug', async (c) => {
   const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
   if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
   return c.json({ agent: await summarize(c.env.DB, agent) });
+});
+
+/**
+ * Issues a fresh token for an existing agent; the old one stops working at
+ * once. How a team whose saved tokens fell out of step with this database
+ * (another hub instance issued them) gets back in without losing the
+ * agent's history. Shown once, like at registration.
+ */
+apiRoutes.post('/agents/:slug/token', async (c) => {
+  const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
+  if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
+  const token = generateAgentToken();
+  await c.env.DB.prepare('UPDATE agents SET token_hash = ?, updated_at = ? WHERE id = ?').bind(await sha256Hex(token), Date.now(), agent.id).run();
+  return c.json({ token });
 });
 
 const StateBody = z.object({ state: z.enum(['online', 'paused', 'off']) });

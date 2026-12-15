@@ -7,4 +7,6 @@ coverage/
 graphify-out/
 .fake-agents.json
 .worktrees/
+
+.chat-listener-*.json
 .cockpit-sync.json

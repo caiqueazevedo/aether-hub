@@ -1,36 +1,65 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "agent-hub",
-  "main": "src/worker/index.ts",
-  "compatibility_date": "2026-08-15",
-  "compatibility_flags": ["nodejs_compat"],
-  "assets": {
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/ingest/*", "/hooks/*"]
-  },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "agent-hub",
-      "database_id": "b9cc6c66-b62f-4ce9-beae-d18da9001746",
-      "migrations_dir": "migrations"
-    }
-  ],
-  "durable_objects": {
-    "bindings": [{ "name": "FLEET_ROOM", "class_name": "FleetRoom" }]
-  },
-  // Design files the owner attaches to a request (zips, images, folders).
-  // Local dev emulates it; production needs the bucket created before a deploy.
-  "r2_buckets": [{ "binding": "DESIGNS", "bucket_name": "agent-hub-designs" }],
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FleetRoom"] }],
-  "triggers": { "crons": ["*/15 * * * *"] },
-  "vars": {
-    // Empty in dev: the Access check is skipped only when ENVIRONMENT is "dev".
-    "ENVIRONMENT": "production",
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": "",
-    // Agents of this segment (the autonomous team) read and write the backlog.
-    "TEAM_SEGMENT": "aetherius"
-  },
-  "observability": { "enabled": true }
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "agent-hub",
+	"main": "src/worker/index.ts",
+	"compatibility_date": "2026-08-15",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"assets": {
+		"not_found_handling": "single-page-application",
+		"run_worker_first": [
+			"/api/*",
+			"/ingest/*",
+			"/hooks/*"
+		]
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "agent-hub",
+			"database_id": "e54ba28a-bb1c-44e6-809c-9b30d47aeeeb",
+			"migrations_dir": "migrations"
+		}
+	],
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "FLEET_ROOM",
+				"class_name": "FleetRoom"
+			}
+		]
+	},
+	// Design files the owner attaches to a request (zips, images, folders).
+	// Local dev emulates it; production needs the bucket created before a deploy.
+	"r2_buckets": [
+		{
+			"binding": "DESIGNS",
+			"bucket_name": "agent-hub-designs"
+		}
+	],
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": [
+				"FleetRoom"
+			]
+		}
+	],
+	"triggers": {
+		"crons": [
+			"*/15 * * * *"
+		]
+	},
+	"vars": {
+		// Empty in dev: the Access check is skipped only when ENVIRONMENT is "dev".
+		"ENVIRONMENT": "production",
+		"ACCESS_TEAM_DOMAIN": "lingering-wave-60a8.cloudflareaccess.com",
+		"ACCESS_AUD": "943d7b503273e2d952b361ca9c9b09336332202d3bb62ea1a1182aff3fcc8e96",
+		// Agents of this segment (the autonomous team) read and write the backlog.
+		"TEAM_SEGMENT": "aetherius"
+	},
+	"observability": {
+		"enabled": true
+	}
 }

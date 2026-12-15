@@ -5,9 +5,11 @@ import type {
   AgentSummary,
   BacklogRequest,
   BoardTask,
+  ChatMessage,
   DesignUpload,
   DesiredState,
   FleetService,
+  Presence,
   NightSummary,
   OpsView,
   Portfolio,
@@ -98,6 +100,19 @@ export const api = {
   services: () => request<{ services: FleetService[] }>('/api/services').then((r) => r.services),
   serviceAction: (agentSlug: string, name: string, action: 'start' | 'stop' | 'restart') =>
     request<{ service: FleetService }>(`/api/services/${agentSlug}/${name}/${action}`, { method: 'POST' }).then((r) => r.service),
+  chat: (query: { before?: number; after?: number; limit?: number } = {}) => {
+    const qs = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]));
+    return request<{ messages: ChatMessage[]; hasMore: boolean }>(`/api/chat/messages?${qs}`);
+  },
+  sendChat: (text: string, replyTo?: number) =>
+    request<{ message: ChatMessage }>('/api/chat/messages', { method: 'POST', body: JSON.stringify({ text, replyTo }) }).then((r) => r.message),
+  presence: () => request<Presence>('/api/presence'),
+  connectAgent: (input: { slug: string; name: string; description: string }) =>
+    request<{ agent: AgentSummary; token: string }>('/api/agents', {
+      method: 'POST',
+      body: JSON.stringify({ ...input, kind: 'runtime', controllable: false, icon: 'bot' }),
+    }),
+  rotateToken: (slug: string) => request<{ token: string }>(`/api/agents/${slug}/token`, { method: 'POST' }).then((r) => r.token),
   search: (slug: string, date: string, q: string) =>
     request<{ events: AgentEvent[] }>(`/api/agents/${slug}/search?date=${date}&q=${encodeURIComponent(q)}`).then((r) => r.events),
 };

@@ -4,6 +4,7 @@ import { summarize } from '../db';
 import type { HubEnv } from '../env';
 import { pushToFleet } from '../fleet-room';
 import { IngestBody, ingest } from '../ingest';
+import { boardIngestRoutes, chatIngestRoutes, mcpIngestRoutes } from './chat';
 import { cockpitIngestRoutes } from './cockpit';
 import { serviceIngestRoutes } from './services';
 import { teamRoutes } from './team';
@@ -14,6 +15,9 @@ ingestRoutes.use('*', requireAgent);
 
 ingestRoutes.route('/team', teamRoutes);
 ingestRoutes.route('/services', serviceIngestRoutes);
+ingestRoutes.route('/chat', chatIngestRoutes);
+ingestRoutes.route('/board', boardIngestRoutes);
+ingestRoutes.route('/mcp', mcpIngestRoutes);
 ingestRoutes.route('/cockpit', cockpitIngestRoutes);
 
 /**
