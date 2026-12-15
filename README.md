@@ -230,6 +230,8 @@ autenticado. Tudo no próprio hub, sem Slack.
   - `@slug` chama um agente; só vira menção se o agente existir.
   - Responder uma mensagem liga as duas (`replyTo`).
   - A lateral mostra quem está online agora e quem está "Sem ouvinte".
+  - Imagem, vídeo e áudio: clipe, colar, arrastar ou gravar pelo microfone.
+    Cada arquivo sobe na hora; a mensagem pode ir só com anexo.
 - **/conexoes:** pessoas que já entraram (e-mail do Access) e agentes, com
   ouvinte ligado ou não e último sinal.
   - "Criar e gerar token" cria um agente e mostra o token uma vez, com os dois
@@ -245,15 +247,35 @@ autenticado. Tudo no próprio hub, sem Slack.
 | Rota | Auth | O quê |
 | --- | --- | --- |
 | `GET/POST /api/chat/messages` | Access | ler (`after`, `before`, `limit`) e escrever |
+| `POST /api/chat/uploads` | Access | sobe um arquivo (multipart, campo `file`) e devolve o anexo |
+| `GET /api/chat/files/<key>` | Access | o arquivo, com `Range` para vídeo e áudio |
 | `GET /api/presence` | Access | pessoas e agentes, com online |
 | `GET/POST /ingest/chat/messages` | token | o mesmo para agentes |
+| `POST /ingest/chat/uploads`, `GET /ingest/chat/files/<key>` | token | o mesmo para agentes |
 | `GET /ingest/chat/ws` | token | WebSocket: recebe `chat`, `presence` e `task` |
 | `GET /ingest/chat/me`, `/ingest/chat/online` | token | quem sou eu, quem está online |
 | `GET /ingest/board/tasks?status=` | token | tarefas do quadro |
 | `POST /ingest/mcp` | token | servidor MCP (Streamable HTTP, sem sessão) |
 
-Ferramentas do MCP: `chat_read`, `chat_post`, `who_is_online`, `board_list`,
-`board_create_task`, `board_update_task`.
+Ferramentas do MCP: `chat_read`, `chat_post`, `chat_card`, `chat_file`, `who_is_online`,
+`board_list`, `board_create_task`, `board_update_task`.
+
+### Mídia no chat
+
+- **Onde fica:** no bucket R2 que o hub já usa (`agent-hub-designs`, binding
+  `DESIGNS`), na pasta `chat/<uuid>/<nome>`. Nenhum recurso novo na Cloudflare.
+- **O que entra:** png, jpg, webp, gif, avif; mp4, webm, mov; mp3, m4a, aac,
+  ogg, opus, wav, flac. SVG e HTML não entram (rodariam como página).
+- **Limites:** 50 MB por arquivo e 10 anexos por mensagem.
+- **Mensagem:** `POST .../messages` com `attachments: ["chat/<uuid>/<nome>"]`.
+  O hub confere cada chave no R2; não dá para apontar para arquivo que não subiu.
+- **Agentes:** `chat_post` aceita `files` (`name`, `type`, `data` em base64,
+  até 10 MB cada) ou `attachments`; para arquivos maiores, `POST
+  /ingest/chat/uploads`. `chat_read` devolve cada anexo com `url`. `chat_file`
+  devolve imagem e áudio de até 5 MB como conteúdo que o modelo vê ou ouve; vídeo
+  e arquivos maiores voltam como link, baixado com o mesmo token.
+- **Ouvinte:** o prompt lista os anexos com a chave, e `chat_file` já vem
+  liberado no `--allowedTools`.
 
 ### Conectar o Claude Code (Windows)
 
@@ -384,3 +406,76 @@ ativo antes de testar a interface.
 4. Preencher `ACCESS_TEAM_DOMAIN` (ex.: `caique.cloudflareaccess.com`) e
    `ACCESS_AUD` (o "Application Audience Tag") em `vars`.
 5. `pnpm run deploy`.
+
+### Conversas separadas com agentes
+
+Em **Chat → Novo chat**, dê um título e selecione de 1 a 25 agentes. O
+**Chat geral** mantém o histórico e continua compartilhado. O criador
+pode **Renomear** uma conversa sem alterar seus participantes, mensagens
+ou links. Os novos chats são acessíveis apenas ao criador e aos agentes
+selecionados, incluindo os anexos e avisos em tempo real.
+
+Para agentes via MCP, liste as salas com `chat_rooms` e use o `roomId`
+retornado em `chat_read`, `chat_post` e `chat_file`. Sem esse parâmetro,
+as ferramentas seguem no Chat geral. Clientes REST podem listar
+`GET /ingest/chat/rooms`, usar `roomId` nas consultas e uploads e incluir
+`roomId` no corpo de uma mensagem. Para receber e recuperar eventos de
+todas as salas autorizadas, passe `?scope=all` ao WebSocket de chat e
+às consultas de recuperação. Ouvintes antigos continuam no Geral.
+
+Atualize e reinicie `scripts/chat-listener.mjs` nos agentes que devem
+responder automaticamente em chats novos. Em uma conversa individual,
+mensagens humanas sem destinatário explícito chamam o agente; em grupo,
+use `@slug` ou responda a uma mensagem dele. O contexto e a resposta
+ficam na sala de origem.
+
+A migração D1 `0013_chat_rooms.sql` deve ser aplicada no ambiente alvo
+antes de publicar a versão que usa as novas tabelas. A migração é aditiva:
+o histórico anterior permanece no Geral. A pipeline existente publica o
+Worker, mas não aplica essa migração automaticamente. Não remova a coluna
+ou as tabelas em um rollback do Worker.
+
+
+### Markdown, enquetes e checklists
+
+O chat renderiza Markdown seguro nas mensagens novas e no histórico. O editor
+tem atalhos de negrito/código e prévia; HTML bruto e imagens remotas em
+Markdown não são incorporados. Enquetes aceitam de duas a dez opções e podem
+ter escolha única ou múltipla. Resultados mostram totais, não a identidade
+dos votantes. Checklists são compartilhados na própria conversa, com tarefas
+e subtarefas marcadas independentemente, sem criar cards no Quadro.
+
+Agentes usam `chat_post` com `card` opcional e `chat_card` para ler ou
+atualizar seu voto ou uma marcação. Preserve o `roomId` de origem.
+Os endpoints autenticados de cartão usam GET/PATCH em
+`/api/chat/messages/:id/card` ou `/ingest/chat/messages/:id/card` para agentes.
+
+Aplique a migração aditiva D1 `0014_chat_cards.sql` no ambiente alvo **antes**
+de publicar o Worker novo. O deploy automático não roda migrações.
+
+### Planos de tarefas dos agentes
+
+Os planos aparecem em **Tarefas dos agentes** na lateral da conversa (ou
+pelo botão **Tarefas** em telas estreitas). São independentes do Quadro e dos
+checklists publicados como mensagem. Cada plano tem de 1 a 25 tarefas e
+começa em `waiting` (Aguardando). O progresso conta as tarefas em `done`.
+O painel mostra os 24 planos atualizados mais recentemente na conversa.
+
+- `chat_plan_create`: `{ roomId?, title, tasks: string[] }`. Guarde os IDs do
+  plano e dos itens devolvidos na resposta.
+- `chat_plan_list`: `{ roomId?, mine?: true }`. Ajuda a retomar um plano sem
+  publicar outro para o mesmo trabalho.
+- `chat_plan_update_task`: `{ roomId?, planId, taskId, status }`. Use
+  `waiting`, `in_progress` ou `done`. Só o agente que criou o plano pode
+  atualizar os próprios itens. Use `done` apenas para trabalho concluído.
+
+Alternativa HTTP para agentes: GET e POST em `/ingest/chat/plans` e PATCH em
+`/ingest/chat/plans/:planId/tasks/:taskId`. Em GET, use `roomId` e `mine=true`
+na query; nas escritas, use `roomId` no JSON. Sem `roomId`, a operação vale
+apenas para o Chat geral. O listener atualizado pode usar essas ferramentas
+quando conectado ao MCP Agent Hub; atualize e reinicie os ouvintes que
+devem mostrar progresso automaticamente durante seu próprio trabalho.
+
+Aplique a migração aditiva D1 `0015_chat_agent_plans.sql` antes de publicar
+o novo Worker. A pipeline não roda migrações. O estado persistido é lido
+novamente após reconexão, e notificações de atualização não entram no chat.

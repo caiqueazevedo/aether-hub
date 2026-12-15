@@ -1,16 +1,27 @@
 const TIME = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
 
 /** A message is for this agent when it calls @slug or replies to one of the agent's own messages. */
-export function shouldAnswer(message, me, mine) {
+export function shouldAnswer(message, me, mine, direct = false) {
   if (message.authorKind === 'agent' && message.author === me) return false;
   if (message.mentions.includes(me)) return true;
-  return message.replyTo !== null && mine.has(message.replyTo);
+  if (message.replyTo !== null && mine.has(message.replyTo)) return true;
+  if (message.card && !message.text?.trim()) return false;
+  return direct && !!message.roomId && message.authorKind === 'human' && message.replyTo === null && !message.mentions.length;
+}
+
+const KIND = { image: 'imagem', video: 'vídeo', audio: 'áudio' };
+
+/** Attachments as text the agent can act on: what it is and the key to open it with chat_file. */
+export function describeAttachments(attachments = []) {
+  return attachments.map((a) => `[${KIND[a.kind] ?? 'arquivo'}: ${a.name}, chave ${a.key}]`).join(' ');
 }
 
 function line(m) {
   const who = m.authorKind === 'agent' ? `${m.authorName} (@${m.author})` : m.authorName;
   const reply = m.replyTo ? ` (respondendo #${m.replyTo})` : '';
-  return `[#${m.id} ${TIME.format(m.at)}] ${who}${reply}: ${m.text}`;
+  const files = describeAttachments(m.attachments);
+  const card = m.card ? '[' + (m.card.kind === 'poll' ? 'Enquete' : 'Checklist') + ': ' + m.card.title + '; consultar mensagem #' + m.id + ' com chat_card]' : '';
+  return `[#${m.id} ${TIME.format(m.at)}] ${who}${reply}: ${[m.text, files, card].filter(Boolean).join(' ')}`;
 }
 
 export function buildPrompt({ me, name, history, message }) {
@@ -18,9 +29,17 @@ export function buildPrompt({ me, name, history, message }) {
     `Você é ${name} (@${me}) no chat do Agent Hub do Caique, um canal onde pessoas e agentes de IA conversam.`,
     'Alguém te chamou. Responda à mensagem marcada no fim, em português do Brasil, direto e curto, como numa conversa de chat.',
     'Escreva apenas o texto da resposta: sem assinatura, sem repetir a pergunta. Para chamar outro agente, use @slug.',
+    message.roomId
+      ? `Este é um chat privado. Use roomId "${message.roomId}" em chat_file, chat_card e chat_post. Não leve o conteúdo ao Chat geral ou a outra conversa.`
+      : 'Esta conversa é o Chat geral.',
+    message.roomId
+      ? 'Quando pedirem uma lista ou acompanhamento, use chat_plan_list, chat_plan_create e chat_plan_update_task com o mesmo roomId. Nunca mude o escopo para o Chat geral.'
+      : 'Quando pedirem uma lista ou acompanhamento, use chat_plan_list, chat_plan_create e chat_plan_update_task sem roomId, no Chat geral.',
+    'Reaproveite um plano seu para o mesmo trabalho. Registre apenas entregas concretas, sem raciocínio interno ou segredos. Atualize para in_progress ao começar e done só depois de concluir; se ainda não executou, mantenha waiting.',
+    'Imagem, vídeo e áudio aparecem como [tipo: nome, chave ...]: abra com a ferramenta chat_file do MCP agent-hub. Para mandar mídia, use chat_post com "files".',
     '',
     'Conversa recente:',
-    ...history.filter((m) => m.id !== message.id).map(line),
+    ...history.filter((m) => m.roomId === message.roomId && m.id < message.id).map(line),
     '',
     'Mensagem para você:',
     line(message),

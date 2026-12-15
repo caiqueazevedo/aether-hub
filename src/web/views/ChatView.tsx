@@ -1,12 +1,46 @@
-import { ArrowDown, CornerDownRight, Reply, Send, Users, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowDown, ChartBar, ListChecks, CornerDownRight, Film, ListTodo, Mic, Music, PencilLine, Paperclip, Reply, Send, Square, Users, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
-import type { AgentPresence, ChatMessage, Presence } from '../../shared/types';
+import type { AgentPresence, ChatAttachment, ChatCardDraft, ChatMediaKind, ChatMessage, ChatRoom, Presence } from '../../shared/types';
 import { useChat, usePresence } from '../hooks/chat';
 import { api } from '../lib/api';
-import { splitMentions } from '../lib/chat';
+import {
+  CHAT_ACCEPT, chatLink, checkChatFile, fileUrl, formatBytes, kindLabel, MAX_CHAT_FILES, previewText, recorderType,
+} from '../lib/chat';
 import { formatAgo, formatLongDate, formatShortTime, localDate } from '../lib/format';
 import { Avatar, LoadingRows, Sheet } from './WorkspaceParts';
+import { ChatRooms } from './ChatRooms';
+import { ChatMarkdown, ChatMarkdownTools } from './ChatMarkdown';
+import { ChatCardEditor } from './ChatCards';
+import { ChatCardMessage } from './ChatCardMessage';
+import { ChatAgentPlans, useChatAgentPlans } from './ChatAgentPlans';
+
+function Attachments({ list, roomId }: { list: ChatAttachment[]; roomId?: string }) {
+  if (!list?.length) return null;
+  return (
+    <ul className="nw-media" aria-label="Anexos">
+      {list.map((a) => {
+        const src = fileUrl(a, roomId);
+        return (
+          <li key={a.key} className={`nw-media-${a.kind}`}>
+            {a.kind === 'image' ? (
+              <a href={src} target="_blank" rel="noreferrer" aria-label={`Abrir imagem ${a.name}`}>
+                <img src={src} alt={a.name} loading="lazy" />
+              </a>
+            ) : a.kind === 'video' ? (
+              <video src={src} controls preload="metadata" aria-label={`Vídeo ${a.name}`} />
+            ) : (
+              <audio src={src} controls preload="metadata" aria-label={`Áudio ${a.name}`} />
+            )}
+            {a.kind !== 'image' && (
+              <a href={src} download={a.name} className="nw-note block truncate hover:underline">{a.name} · {formatBytes(a.size)}</a>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 function MessageRow({ message, replied, me, agent, onReply, day }: {
   message: ChatMessage; replied?: ChatMessage; me?: string; agent?: AgentPresence; onReply(): void; day?: string;
@@ -26,16 +60,14 @@ function MessageRow({ message, replied, me, agent, onReply, day }: {
             </time>
           </p>
           {message.replyTo != null && (
-            <Link to={`#m-${message.replyTo}`} className="nw-note my-1 flex items-center gap-1 hover:underline">
+            <Link to={chatLink(message.roomId, message.replyTo)} className="nw-note my-1 flex items-center gap-1 hover:underline">
               <CornerDownRight className="size-3 shrink-0" aria-hidden />
-              <span className="truncate">{replied ? `${replied.authorName}: ${replied.text}` : 'Ver mensagem anterior'}</span>
+              <span className="truncate">{replied ? `${replied.authorName}: ${previewText(replied)}` : 'Ver mensagem anterior'}</span>
             </Link>
           )}
-          <p className="mt-0.5 whitespace-pre-wrap">
-            {splitMentions(message.text, message.mentions).map((part, i) =>
-              part.kind === 'mention' ? <span key={i} className="rounded bg-acc-faint px-1 font-semibold text-acc-strong">@{part.slug}</span> : part.text,
-            )}
-          </p>
+          {message.text && <ChatMarkdown text={message.text} mentions={message.mentions} />}
+          {message.card && <ChatCardMessage messageId={message.id} roomId={message.roomId} card={message.card} />}
+          <Attachments list={message.attachments} roomId={message.roomId} />
           <button type="button" onClick={onReply} className="nw-link nw-reply" aria-label={`Responder a ${message.authorName}`}>
             <Reply aria-hidden className="size-3.5" /> Responder
           </button>
@@ -87,19 +119,79 @@ function People({ data, onMention }: { data?: Presence | null; onMention(slug: s
   );
 }
 
-type Draft = { text: string; replyTo: ChatMessage | null };
-const emptyDraft: Draft = { text: '', replyTo: null };
+/** A file picked for the next message: it goes up at once, so sending only waits for what is still uploading. */
+type PendingFile = {
+  id: string;
+  name: string;
+  kind: ChatMediaKind;
+  size: number;
+  /** A local preview of a picked image, only in this tab. */
+  preview?: string;
+  status: 'uploading' | 'ready' | 'error';
+  attachment?: ChatAttachment;
+  error?: string;
+};
+type Draft = { text: string; replyTo: ChatMessage | null; files: PendingFile[] };
+const emptyDraft: Draft = { text: '', replyTo: null, files: [] };
+const hasContent = (d: Draft) => !!(d.text || d.replyTo || d.files.length);
+
+function PendingFiles({ files, onRemove }: { files: PendingFile[]; onRemove(id: string): void }) {
+  if (!files.length) return null;
+  return (
+    <ul className="nw-pending" aria-label="Anexos da mensagem">
+      {files.map((f) => (
+        <li key={f.id} className={f.status === 'error' ? 'is-error' : undefined}>
+          {f.preview ? <img src={f.preview} alt="" /> : f.kind === 'video' ? <Film className="size-5" aria-hidden /> : <Music className="size-5" aria-hidden />}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{f.name}</span>
+            <span className={f.status === 'error' ? 'text-err text-xs' : 'nw-note'}>
+              {f.status === 'uploading' ? 'Enviando…' : f.status === 'error' ? f.error : `${kindLabel(f.kind)} · ${formatBytes(f.size)}`}
+            </span>
+          </span>
+          <button type="button" className="nw-link" onClick={() => onRemove(f.id)} aria-label={`Remover ${f.name}`}>
+            <X className="size-4" aria-hidden />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function useClock(running: boolean) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!running) return setSeconds(0);
+    const started = Date.now();
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 500);
+    return () => clearInterval(timer);
+  }, [running]);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
 // Only in this tab's memory. Never persist message content to local storage.
 const drafts = new Map<string, Draft>();
 
 export function ChatView() {
-  const chat = useChat();
+  return <ChatRooms>{(room, toolbar, rename) =>
+    <Conversation key={room?.id ?? 'general'} room={room} toolbar={toolbar} onRename={rename} />}
+  </ChatRooms>;
+}
+
+function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: ReactNode; onRename(): void }) {
+  const roomId = room?.id;
+  const chat = useChat(roomId);
+  const agentPlans = useChatAgentPlans(roomId);
   const presence = usePresence();
   const me = presence.data?.me;
+  const draftKey = me ? JSON.stringify([me, roomId ?? null]) : undefined;
+  const localDraft = useRef<Draft>(emptyDraft);
+  const mounted = useRef(true);
+  const activeStream = useRef<MediaStream | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [failed, setFailed] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cardEditor, setCardEditor] = useState<ChatCardDraft['kind'] | null>(null);
+  const [plansOpen, setPlansOpen] = useState(false);
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [missing, setMissing] = useState(false);
@@ -109,27 +201,140 @@ export function ChatView() {
   const bottom = useRef(true);
   const previousLast = useRef<number | undefined>(undefined);
   const anchor = useRef<{ id: number; top: number } | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const clock = useClock(recording);
+  const canRecord = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && !!recorderType();
   const { hash, key } = useLocation();
   const target = /^#m-\d+$/.test(hash) ? Number(hash.slice(3)) : 0;
   const byId = new Map(chat.messages.map((m) => [m.id, m]));
-  const agents = new Map(presence.data?.agents.map((a) => [a.slug, a]));
-  const count = (presence.data?.members.filter((m) => m.online).length ?? 0) +
-    (presence.data?.agents.filter((a) => a.online).length ?? 0);
+  const visiblePresence = room && presence.data ? {
+    ...presence.data,
+    members: presence.data.members.filter((m) => m.email === me),
+    agents: presence.data.agents.filter((a) => room.agents.includes(a.slug)),
+  } : presence.data;
+  const agents = new Map(visiblePresence?.agents.map((a) => [a.slug, a]));
+  const count = (visiblePresence?.members.filter((m) => m.online).length ?? 0) +
+    (visiblePresence?.agents.filter((a) => a.online).length ?? 0);
   const last = chat.messages.at(-1)?.id;
   const first = chat.messages[0]?.id;
   const [jump, setJump] = useState(0);
 
   useLayoutEffect(() => {
-    if (me) setDraft(drafts.get(me) ?? emptyDraft);
-  }, [me]);
+    if (!draftKey) return;
+    const sync = () => {
+      localDraft.current = drafts.get(draftKey) ?? emptyDraft;
+      setDraft(localDraft.current);
+    };
+    // A pending upload can finish while a different conversation is open.
+    window.addEventListener('hub-chat-draft:' + draftKey, sync);
+    sync();
+    return () => window.removeEventListener('hub-chat-draft:' + draftKey, sync);
+  }, [draftKey]);
+
+  function patch(change: (current: Draft) => Draft) {
+    const next = change(draftKey ? drafts.get(draftKey) ?? emptyDraft : localDraft.current);
+    localDraft.current = next;
+    if (draftKey) {
+      if (hasContent(next)) drafts.set(draftKey, next);
+      else drafts.delete(draftKey);
+      window.dispatchEvent(new Event('hub-chat-draft:' + draftKey));
+    } else if (mounted.current) setDraft(next);
+  }
 
   function update(next: Draft) {
-    setDraft(next);
-    if (me) {
-      if (next.text || next.replyTo) drafts.set(me, next);
-      else drafts.delete(me);
+    patch(() => next);
+  }
+
+  function setFile(id: string, change: Partial<PendingFile>) {
+    patch((d) => ({ ...d, files: d.files.map((f) => (f.id === id ? { ...f, ...change } : f)) }));
+  }
+
+  function removeFile(id: string) {
+    patch((d) => {
+      const gone = d.files.find((f) => f.id === id);
+      if (gone?.preview) URL.revokeObjectURL(gone.preview);
+      return { ...d, files: d.files.filter((f) => f.id !== id) };
+    });
+  }
+
+  function addFiles(picked: File[]) {
+    if (!picked.length) return;
+    const room = MAX_CHAT_FILES - draft.files.length;
+    if (room <= 0) return setError(`No máximo ${MAX_CHAT_FILES} anexos por mensagem.`);
+    if (picked.length > room) setError(`No máximo ${MAX_CHAT_FILES} anexos por mensagem: ficaram os ${room} primeiros.`);
+    const problems: string[] = [];
+    const pending: { item: PendingFile; file: File }[] = [];
+    for (const file of picked.slice(0, room)) {
+      const problem = checkChatFile(file);
+      if (problem) {
+        problems.push(problem);
+        continue;
+      }
+      const kind = file.type.split('/')[0] as ChatMediaKind;
+      pending.push({
+        file,
+        item: {
+          id: crypto.randomUUID(), name: file.name, kind, size: file.size, status: 'uploading',
+          preview: kind === 'image' && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : undefined,
+        },
+      });
+    }
+    if (problems.length) setError(problems.join(' '));
+    if (!pending.length) return;
+    patch((d) => ({ ...d, files: [...d.files, ...pending.map((p) => p.item)] }));
+    for (const { item, file } of pending) {
+      api.uploadChatFile(file, roomId).then(
+        (attachment) => setFile(item.id, { status: 'ready', attachment }),
+        (err: Error) => setFile(item.id, { status: 'error', error: err.message }),
+      );
     }
   }
+
+  async function startRecording() {
+    setError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mounted.current) { stream.getTracks().forEach((t) => t.stop()); return; }
+      activeStream.current = stream;
+      const type = recorderType();
+      const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        activeStream.current = null;
+        recorder.current = null;
+        setRecording(false);
+        const mime = (rec.mimeType || type || 'audio/webm').split(';')[0];
+        const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        if (chunks.length) addFiles([new File(chunks, `audio-${stamp}.${ext}`, { type: mime })]);
+      };
+      recorder.current = rec;
+      rec.start();
+      setRecording(true);
+    } catch {
+      setError('Não consegui usar o microfone. Confira a permissão do navegador.');
+    }
+  }
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const rec = recorder.current;
+      if (rec && rec.state !== 'inactive') {
+        rec.onstop = null;
+        rec.ondataavailable = null;
+        rec.stop();
+      }
+      activeStream.current?.getTracks().forEach((t) => t.stop());
+      activeStream.current = null;
+    };
+  }, []);
 
   function goToEnd() {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
@@ -202,26 +407,41 @@ export function ChatView() {
     if (bottom.current) goToEnd();
   }, [draft.text, draft.replyTo]);
 
+  const uploading = draft.files.some((f) => f.status === 'uploading');
+  const broken = draft.files.some((f) => f.status === 'error');
+  const readyFiles = draft.files.filter((f) => f.status === 'ready' && f.attachment);
+  const canSend = !busy && !failed && !uploading && !broken && !recording && (!!draft.text.trim() || readyFiles.length > 0);
+
   async function submit(e?: FormEvent) {
     e?.preventDefault();
     const body = draft.text.trim();
-    if (!body || busy || failed) return;
+    if (!canSend) {
+      if (broken) setError('Remova os anexos que falharam antes de enviar.');
+      return;
+    }
     const outgoing = draft;
     setBusy(true);
     setError(null);
     update(emptyDraft);
     try {
-      const sent = await api.sendChat(body, outgoing.replyTo?.id);
+      const sent = await api.sendChat(body, outgoing.replyTo?.id, readyFiles.map((f) => f.attachment!.key), roomId);
+      outgoing.files.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
       chat.append(sent);
     } catch (err) {
       setError((err as Error).message);
       // Never replace the next draft with a previous, failed send.
-      setDraft((current) => current === emptyDraft ? outgoing : current);
-      if (me && !drafts.has(me)) drafts.set(me, outgoing);
+      patch((current) => current === emptyDraft ? outgoing : current);
       setFailed(outgoing);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function sendCard(card: ChatCardDraft) {
+    const reply = localDraft.current.replyTo;
+    const sent = await api.sendChat('', reply?.id, [], roomId, card);
+    if (reply) patch((current) => current.replyTo?.id === reply.id ? { ...current, replyTo: null } : current);
+    chat.append(sent);
   }
 
   function mention(slug: string) {
@@ -233,20 +453,39 @@ export function ChatView() {
     requestAnimationFrame(() => input.current?.focus());
   }
 
-  const people = <People data={presence.data} onMention={mention} />;
+  const people = <People data={visiblePresence} onMention={mention} />;
   return (
     <div ref={viewport} className="nw-page nw-chat">
       <header className="nw-heading">
         <div>
-          <h1>Chat geral</h1>
-          <p className="nw-note">Sala compartilhada{presence.data && <span className="text-ok"> · {count} {count === 1 ? 'presente' : 'presentes'}</span>}</p>
+          <h1 tabIndex={-1} data-chat-title>{room?.title ?? 'Chat geral'}</h1>
+          <p className="nw-note">{room ? 'Só você e ' + room.agents.map((a) => agents.get(a)?.name ?? '@' + a).join(', ') : 'Sala compartilhada'}{presence.data && <span className="text-ok"> · {count} {count === 1 ? 'presente' : 'presentes'}</span>}</p>
         </div>
+        <div className="nw-chat-actions">
+        {toolbar}
+        {room && <button type="button" className="nw-control" onClick={onRename}><PencilLine className="size-4" aria-hidden /> Renomear</button>}
+        <button type="button" className="nw-control nw-people-trigger" onClick={() => setPlansOpen(true)} aria-haspopup="dialog">
+          <ListTodo className="size-4" aria-hidden /> Tarefas
+        </button>
         <button type="button" className="nw-control nw-people-trigger" onClick={() => setPeopleOpen(true)} aria-haspopup="dialog">
           <Users className="size-4" aria-hidden /> Presentes
         </button>
+        </div>
       </header>
       <div className="nw-chat-layout">
-        <section className="nw-room" aria-label="Mensagens">
+        <section className={`nw-room${dragging ? ' is-dragging' : ''}`} aria-label="Mensagens"
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes('Files')) return;
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
+          onDrop={(e) => {
+            if (!e.dataTransfer.files.length) return;
+            e.preventDefault();
+            setDragging(false);
+            addFiles([...e.dataTransfer.files]);
+          }}>
           <div ref={list} className="nw-timeline" tabIndex={0} role="log" aria-label="Histórico do chat" aria-live="off"
             onScroll={(e) => {
               const el = e.currentTarget;
@@ -262,7 +501,7 @@ export function ChatView() {
             )}
             {chat.loading && <LoadingRows label="Carregando conversa" />}
             {(chat.error || chat.olderError || missing) && <p role="alert" className="text-err">{chat.error || chat.olderError || 'Mensagem não encontrada no histórico.'}</p>}
-            {!chat.loading && !chat.messages.length && !chat.error && <p className="nw-note py-6 text-center">Mande a primeira mensagem. Use @ para chamar um agente.</p>}
+            {!chat.loading && !chat.messages.length && !chat.error && <p className="nw-note py-6 text-center">{room?.agents.length === 1 ? 'Mande a primeira mensagem.' : 'Mande a primeira mensagem. Use @ para chamar um agente.'}</p>}
             <ol>
               {chat.messages.map((m, i) => {
                 const day = localDate(m.at);
@@ -282,7 +521,7 @@ export function ChatView() {
             {draft.replyTo && (
               <p className="nw-note flex items-center gap-2">
                 <CornerDownRight className="size-3 shrink-0" aria-hidden />
-                <span className="min-w-0 flex-1 truncate">Respondendo a {draft.replyTo.authorName}: {draft.replyTo.text}</span>
+                <span className="min-w-0 flex-1 truncate">Respondendo a {draft.replyTo.authorName}: {previewText(draft.replyTo)}</span>
                 <button type="button" onClick={() => update({ ...draft, replyTo: null })} aria-label="Cancelar resposta" className="nw-link">
                   <X className="size-4" aria-hidden />
                 </button>
@@ -291,17 +530,48 @@ export function ChatView() {
             {error && (
               <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-err">
                 <span>{error}</span>
-                {failed && failed !== draft && <span className="max-w-full truncate">Não enviada: {failed.text}</span>}
+                {failed && failed !== draft && <span className="max-w-full truncate">Não enviada: {failed.text || previewText({ text: '', attachments: failed.files.flatMap((f) => (f.attachment ? [f.attachment] : [])) })}</span>}
                 {failed && failed !== draft && <button type="button" className="nw-link" onClick={() => {
-                  update({ ...draft, text: `${failed.text}\n${draft.text}`.slice(0, 8000) });
+                  update({ ...draft, text: [failed.text, draft.text].filter(Boolean).join('\n').slice(0, 8000), files: [...failed.files, ...draft.files].slice(0, MAX_CHAT_FILES) });
                   setFailed(null); setError(null);
                 }} disabled={failed.text.length + draft.text.length >= 8000}>Juntar ao rascunho</button>}
                 <button type="button" className="nw-link" onClick={() => {setFailed(null); setError(null);}}>Fechar aviso</button>
               </div>
             )}
+            <PendingFiles files={draft.files} onRemove={removeFile} />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <ChatMarkdownTools value={draft.text} onChange={(text) => patch((current) => ({ ...current, text }))} inputRef={input} />
+              <button type="button" className="nw-control" onClick={() => setCardEditor('poll')} disabled={recording} aria-haspopup="dialog">
+                <ChartBar className="size-4" aria-hidden /> Enquete
+              </button>
+              <button type="button" className="nw-control" onClick={() => setCardEditor('checklist')} disabled={recording} aria-haspopup="dialog">
+                <ListChecks className="size-4" aria-hidden /> Lista
+              </button>
+            </div>
+            <input ref={picker} type="file" multiple accept={CHAT_ACCEPT} hidden aria-hidden tabIndex={-1}
+              onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
             <div className="flex items-end gap-2">
+              <button type="button" className="nw-control nw-icon" onClick={() => picker.current?.click()} disabled={recording}
+                aria-label="Anexar imagem, vídeo ou áudio" title="Anexar imagem, vídeo ou áudio">
+                <Paperclip className="size-4" aria-hidden />
+              </button>
+              {canRecord && (recording ? (
+                <button type="button" className="nw-control nw-icon nw-recording" onClick={() => recorder.current?.stop()} aria-label={`Parar gravação (${clock})`}>
+                  <Square className="size-4" aria-hidden /><span className="font-mono text-xs">{clock}</span>
+                </button>
+              ) : (
+                <button type="button" className="nw-control nw-icon" onClick={() => void startRecording()} aria-label="Gravar áudio" title="Gravar áudio">
+                  <Mic className="size-4" aria-hidden />
+                </button>
+              ))}
               <div className="min-w-0 flex-1">
                 <textarea ref={input} value={draft.text} onChange={(e) => update({ ...draft, text: e.target.value })}
+                  onPaste={(e) => {
+                    const files = [...e.clipboardData.files];
+                    if (!files.length) return;
+                    e.preventDefault();
+                    addFiles(files);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
@@ -310,19 +580,22 @@ export function ChatView() {
                   }}
                   rows={1} maxLength={8000} aria-label="Mensagem" aria-describedby="chat-keys"
                   placeholder="Escreva uma mensagem…" />
-                <p id="chat-keys" className="nw-note hidden sm:block">Enter envia · Shift + Enter quebra a linha · @ menciona um agente</p>
+                <p id="chat-keys" className="nw-note hidden sm:block">Enter envia · Shift + Enter quebra a linha · @ menciona um agente · cole ou arraste imagem, vídeo ou áudio</p>
               </div>
-              <button type="submit" disabled={busy || !!failed || !draft.text.trim()} className="nw-control nw-primary">
-                <Send className="size-4" aria-hidden />{busy ? 'Enviando…' : 'Enviar'}
+              <button type="submit" disabled={!canSend} className="nw-control nw-primary">
+                <Send className="size-4" aria-hidden />{busy ? 'Enviando…' : uploading ? 'Subindo…' : 'Enviar'}
               </button>
             </div>
           </form>
         </section>
-        <aside className="nw-present" aria-label="Online agora">
+        <aside className="nw-present" aria-label="Tarefas e presença">
+          <div className="mb-4"><ChatAgentPlans state={agentPlans} /></div>
           <h2 className="mb-2 font-semibold">Presentes</h2>
           {people}
         </aside>
       </div>
+      {cardEditor && <ChatCardEditor kind={cardEditor} onSubmit={sendCard} onClose={() => setCardEditor(null)} />}
+      {plansOpen && <Sheet title="Tarefas dos agentes" onClose={() => setPlansOpen(false)}><ChatAgentPlans state={agentPlans} nested /></Sheet>}
       {peopleOpen && <Sheet title="Presentes" onClose={() => setPeopleOpen(false)}>{people}</Sheet>}
     </div>
   );

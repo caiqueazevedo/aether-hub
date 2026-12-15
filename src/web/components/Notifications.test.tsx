@@ -25,7 +25,7 @@ class Socket {
 const me = 'me@example.com';
 const message = (id: number): ChatMessage => ({
   id, authorKind: 'agent', author: 'gerente', authorName: 'Gerente', at: id, replyTo: null,
-  text: 'Texto que não deve ser exibido no aviso', mentions: [],
+  text: 'Texto que não deve ser exibido no aviso', mentions: [], attachments: [],
 });
 const task = { id: 'T-042', title: 'Ajustar os avisos', project: 'agent-hub', status: 'testing' } as BoardTask;
 const moved: FleetMessage = {
@@ -35,7 +35,7 @@ const wrapper = ({ children }: { children: ReactNode }) => <FleetSocketProvider 
 
 function Route() {
   const location = useLocation();
-  return <p>{location.pathname + location.hash}</p>;
+  return <p>{location.pathname + location.search + location.hash}</p>;
 }
 
 function mount(path = '/segmentos') {
@@ -181,4 +181,14 @@ describe('chat recovery', () => {
     expect(result.current.messages.map((m) => m.id)).toEqual([8, 9, 10, 11]);
     expect(chat.mock.calls.map(([q]) => q?.before)).toEqual([undefined, 10, 10, 9]);
   });
+});
+
+it('abre a conversa correta ao receber mensagem em outro chat', () => {
+  const socket = mount('/chat?roomId=outro');
+  socket.push({ kind: 'chat', message: { ...message(30), roomId: 'um' } });
+  expect(screen.getByRole('status')).toHaveTextContent('Nova mensagem de Gerente');
+  fireEvent.click(screen.getByRole('button', { name: 'Abrir chat' }));
+  expect(screen.getByText('/chat?roomId=um#m-30')).toBeVisible();
+  socket.push({ kind: 'chat', message: { ...message(31), roomId: 'um' } });
+  expect(screen.queryByRole('status')).toBeNull();
 });

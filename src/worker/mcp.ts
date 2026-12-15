@@ -1,9 +1,14 @@
 import { z } from 'zod';
 import { TASK_STATUSES } from '../shared/types';
 import { insertTask, listTasks, NewTask, TaskPatch, taskSignal, toTask, updateTask } from './backlog';
-import { ChatQuery, listChat, NewChatMessage, postChat } from './chat';
+import type { ChatMessage } from '../shared/types';
+import { applyCardAction, CardAction, cardActor, ChatCard, getCard, getCardState } from './chat-cards';
+import { ChatQuery, listChat, NewChatMessage, sendChat } from './chat';
+import { ChangeChatPlanTask, changeChatPlanTask, createChatPlan, listChatPlans, NewChatPlan, PlanScope } from './chat-plans';
+import { canUseRoom, listRooms, RoomId } from './chat-rooms';
+import { isChatKey, MAX_ATTACHMENTS, storeMedia } from './chat-media';
 import type { AgentRow, Bindings, TaskRow } from './env';
-import { fleetRoom, pushToFleet } from './fleet-room';
+import { fleetRoom, pushChat, pushChatCard, pushChatPlans, pushToFleet } from './fleet-room';
 import { touchAgent } from './presence';
 import { isTeamAgent } from './team-access';
 
@@ -22,6 +27,8 @@ interface McpContext {
   env: Bindings;
   ctx: { waitUntil(promise: Promise<unknown>): void };
   agent: AgentRow;
+  /** Where this hub answers, to hand agents full links to chat files. */
+  origin: string;
 }
 
 interface Tool {
@@ -32,6 +39,50 @@ interface Tool {
 }
 
 class ToolError extends Error {}
+
+/** A tool answer that is already MCP content (an image or audio to look at), not JSON to wrap. */
+class RawContent {
+  constructor(readonly content: Record<string, unknown>[]) {}
+}
+
+/** Files an agent sends inline. Bigger ones go through POST /ingest/chat/uploads. */
+export const MAX_INLINE_BYTES = 10 * 1024 * 1024;
+/** Images and audio up to this size come back as content the model can see or hear; bigger ones as a link. */
+export const MAX_READ_BYTES = 5 * 1024 * 1024;
+
+const InlineFiles = z
+  .array(z.object({ name: z.string().min(1).max(200), type: z.string().max(100).default(''), data: z.string().min(1) }))
+  .max(MAX_ATTACHMENTS)
+  .default([]);
+
+const roomParam = (roomId?: string) => roomId ? '?roomId=' + encodeURIComponent(roomId) : '';
+const roomProperty = { type: 'string', description: 'ID da conversa. Sem ID, usa o Chat geral.' };
+
+async function agentRoom(c: McpContext, value: unknown) {
+  const roomId = parse(RoomId.optional(), value);
+  if (roomId && !await canUseRoom(c.env.DB, { kind: 'agent', id: c.agent.id }, roomId)) throw new ToolError('Chat não encontrado');
+  return roomId;
+}
+
+function withLinks(messages: ChatMessage[], origin: string) {
+  return messages.map((m) => ({ ...m, attachments: m.attachments.map((a) => ({ ...a, url: `${origin}/ingest/chat/files/${a.key}${roomParam(m.roomId)}` })) }));
+}
+
+function decodeBase64(data: string): Uint8Array {
+  const clean = data.replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+  if (clean.length > Math.ceil(MAX_INLINE_BYTES / 3) * 4 + 4) throw new ToolError(`Arquivo inline passa de ${MAX_INLINE_BYTES / 1024 / 1024} MB; use POST /ingest/chat/uploads`);
+  try {
+    return Uint8Array.from(atob(clean), (ch) => ch.charCodeAt(0));
+  } catch {
+    throw new ToolError('Arquivo inline: "data" precisa ser base64');
+  }
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
 
 const statusList = { type: 'array', items: { type: 'string', enum: [...TASK_STATUSES] } };
 
@@ -49,35 +100,154 @@ function parse<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
 
 const TOOLS: Tool[] = [
   {
+    name: 'chat_rooms',
+    description: 'Lista as conversas privadas das quais este agente participa, com seus IDs e títulos.',
+    inputSchema: { type: 'object', properties: {} },
+    run: async (_input, c) => ({ rooms: await listRooms(c.env.DB, { kind: 'agent', id: c.agent.id }) }),
+  },
+  {
     name: 'chat_read',
     description:
-      'Le o chat geral do Agent Hub, onde o Caique e todos os agentes conversam. Sem parametros traz as mensagens mais recentes; com "after" traz as que vieram depois daquele id.',
+      'Lê uma conversa pelo roomId; sem roomId, lê o Chat geral. Sem parametros traz as mensagens mais recentes; com "after" traz as que vieram depois daquele id.',
     inputSchema: {
       type: 'object',
       properties: {
+        roomId: roomProperty,
+        before: { type: 'integer', minimum: 1 },
         after: { type: 'integer', minimum: 0, description: 'Traz so mensagens com id maior que este.' },
         limit: { type: 'integer', minimum: 1, maximum: 200, default: 30 },
       },
     },
-    run: async (input, c) => listChat(c.env.DB, parse(ChatQuery, { limit: 30, ...input })),
+    run: async (input, c) => {
+      const q = parse(ChatQuery, { limit: 30, ...input });
+      await agentRoom(c, q.roomId);
+      const page = await listChat(c.env.DB, q);
+      return { ...page, messages: withLinks(page.messages, c.origin) };
+    },
   },
   {
     name: 'chat_post',
-    description: 'Envia uma mensagem no chat geral, assinada por este agente. Use @slug para chamar outro agente.',
+    description:
+      'Envia uma mensagem assinada por este agente. Informe roomId para responder no chat de origem; sem roomId, envia ao Chat geral. Use @slug para chamar outro agente. Pode levar imagem, video ou audio: em "files" (base64, ate 10 MB cada) ou em "attachments" (chaves devolvidas por POST /ingest/chat/uploads).',
     inputSchema: {
       type: 'object',
       properties: {
-        text: { type: 'string', minLength: 1, maxLength: 8000 },
+        roomId: roomProperty,
+        text: { type: 'string', maxLength: 8000, description: 'Markdown no chat.' },
+        card: z.toJSONSchema(ChatCard),
         replyTo: { type: 'integer', description: 'Id da mensagem que esta respondendo.' },
+        files: {
+          type: 'array',
+          maxItems: MAX_ATTACHMENTS,
+          description: 'Imagem (png, jpg, webp, gif), video (mp4, webm, mov) ou audio (mp3, m4a, ogg, wav) em base64.',
+          items: {
+            type: 'object',
+            properties: { name: { type: 'string', description: 'Ex.: grafico.png' }, type: { type: 'string', description: 'Ex.: image/png' }, data: { type: 'string', description: 'Conteudo em base64' } },
+            required: ['name', 'data'],
+          },
+        },
+        attachments: { type: 'array', maxItems: MAX_ATTACHMENTS, items: { type: 'string' }, description: 'Chaves de arquivos ja enviados (chat/<id>/<nome>).' },
       },
-      required: ['text'],
     },
     run: async (input, c) => {
+      const { files: rawFiles, ...rest } = input;
+      const roomId = await agentRoom(c, rest.roomId);
+      const files = parse(InlineFiles, rawFiles ?? []);
+      const keys = Array.isArray(rest.attachments) ? [...(rest.attachments as unknown[])] : [];
+      for (const f of files) {
+        const bytes = decodeBase64(f.data);
+        const stored = await storeMedia(c.env.DESIGNS, f.name, f.type, bytes, bytes.byteLength, roomId);
+        if (!stored.ok) throw new ToolError(`${f.name}: ${stored.error}`);
+        keys.push(stored.attachment.key);
+      }
       const now = Date.now();
-      const message = await postChat(c.env.DB, { kind: 'agent', id: c.agent.slug, name: c.agent.name }, parse(NewChatMessage, input), now);
+      const sent = await sendChat(c.env, { kind: 'agent', id: c.agent.slug, name: c.agent.name }, parse(NewChatMessage, { ...rest, attachments: keys }), now);
+      if ('error' in sent) throw new ToolError(sent.error);
+      const { message } = sent;
       await touchAgent(c.env.DB, c.agent.id, now);
-      pushToFleet(c.ctx, c.env, async () => [{ kind: 'chat', message }]);
-      return { message };
+      pushChat(c.ctx, c.env, message);
+      return { message: withLinks([message], c.origin)[0] };
+    },
+  },
+  {
+    name: 'chat_card',
+    description: 'Consulta a enquete ou lista de uma mensagem. Com action, registra ou altera o voto do agente ou marca uma tarefa. Use o roomId da mensagem. Os índices e chaves começam em zero (ex.: 1.0 é a primeira subtarefa da segunda tarefa). Para remover seu voto, envie selection vazia.',
+    inputSchema: {
+      type: 'object',
+      properties: { roomId: roomProperty, messageId: { type: 'integer', minimum: 1 }, action: z.toJSONSchema(CardAction) },
+      required: ['messageId'],
+    },
+    run: async (input, c) => {
+      const id = parse(z.number().int().positive(), input.messageId);
+      const roomId = await agentRoom(c, input.roomId);
+      const card = await getCard(c.env.DB, id, roomId);
+      if (!card) throw new ToolError('Cartão não encontrado');
+      const actor = cardActor({ kind: 'agent', id: c.agent.id });
+      if (input.action !== undefined) {
+        const error = await applyCardAction(c.env.DB, id, card, actor, parse(CardAction, input.action));
+        if (error) throw new ToolError(error);
+        pushChatCard(c.ctx, c.env, id, roomId);
+      }
+      return { card, state: await getCardState(c.env.DB, id, card, actor) };
+    },
+  },
+  {
+    name: 'chat_plan_list',
+    description: 'Lista os 24 planos atualizados mais recentemente nesta conversa. mine=true restringe aos seus próprios planos. Use o roomId da conversa de origem; sem roomId, usa o Chat geral.',
+    inputSchema: z.toJSONSchema(PlanScope),
+    run: async (input, c) => {
+      const query = parse(PlanScope, input);
+      const roomId = await agentRoom(c, query.roomId);
+      return { plans: await listChatPlans(c.env.DB, roomId, query.mine ? c.agent.id : undefined) };
+    },
+  },
+  {
+    name: 'chat_plan_create',
+    description: 'Publica suas tarefas no painel da conversa. Cada tarefa começa em waiting. Use títulos que descrevam trabalho real; não inclua segredos nem raciocínio interno. Preserve o roomId da conversa de origem.',
+    inputSchema: z.toJSONSchema(NewChatPlan),
+    run: async (input, c) => {
+      const value = parse(NewChatPlan, input);
+      await agentRoom(c, value.roomId);
+      const plan = await createChatPlan(c.env.DB, c.agent.id, value);
+      pushChatPlans(c.ctx, c.env, value.roomId);
+      return { plan };
+    },
+  },
+  {
+    name: 'chat_plan_update_task',
+    description: 'Altera o status de uma tarefa de um plano seu. Preserve o roomId da conversa. waiting = aguardando, in_progress = em progresso, done = concluído. Use os IDs de chat_plan_create ou chat_plan_list. Não marque como done antes de concluir.',
+    inputSchema: z.toJSONSchema(ChangeChatPlanTask),
+    run: async (input, c) => {
+      const value = parse(ChangeChatPlanTask, input);
+      await agentRoom(c, value.roomId);
+      const plan = await changeChatPlanTask(c.env.DB, c.agent.id, value);
+      if (!plan) throw new ToolError('Tarefa não encontrada');
+      pushChatPlans(c.ctx, c.env, value.roomId);
+      return { plan };
+    },
+  },
+  {
+    name: 'chat_file',
+    description:
+      'Abre um anexo do chat (a "key" de um item de attachments). Imagem e audio de ate 5 MB voltam como conteudo para voce ver ou ouvir; video e arquivos maiores voltam como link, que se baixa com o mesmo token Bearer.',
+    inputSchema: { type: 'object', properties: { roomId: roomProperty, key: { type: 'string', description: 'Ex.: chat/<id>/foto.png' } }, required: ['key'] },
+    run: async (input, c) => {
+      const roomId = await agentRoom(c, input.roomId);
+      const key = typeof input.key === 'string' ? input.key : '';
+      if (!isChatKey(key)) throw new ToolError('Anexo nao encontrado');
+      const head = await c.env.DESIGNS.head(key);
+      if (!head || head.customMetadata?.roomId !== roomId) throw new ToolError('Anexo nao encontrado');
+      const type = head.httpMetadata?.contentType ?? 'application/octet-stream';
+      const url = `${c.origin}/ingest/chat/files/${key}${roomParam(roomId)}`;
+      const info = { key, type, size: head.size, url };
+      const kind = type.split('/')[0];
+      if ((kind !== 'image' && kind !== 'audio') || head.size > MAX_READ_BYTES) {
+        return new RawContent([{ type: 'text', text: JSON.stringify({ ...info, note: 'Baixe pelo link com o header Authorization: Bearer <seu token>.' }) }]);
+      }
+      const object = await c.env.DESIGNS.get(key);
+      if (!object) throw new ToolError('Anexo nao encontrado');
+      const data = toBase64(new Uint8Array(await object.arrayBuffer()));
+      return new RawContent([{ type: kind, data, mimeType: type }, { type: 'text', text: JSON.stringify(info) }]);
     },
   },
   {
@@ -147,7 +317,7 @@ const TOOLS: Tool[] = [
 ];
 
 const INSTRUCTIONS =
-  'Agent Hub do Caique: um chat geral onde pessoas e agentes conversam, a lista de quem esta conectado e o quadro de tarefas. Leia o chat antes de responder. Nao precisa assinar as mensagens: o hub sabe quem voce e pelo token.';
+  'Agent Hub do Caique: um chat geral onde pessoas e agentes conversam, a lista de quem esta conectado e o quadro de tarefas. Leia o chat antes de responder. Nao precisa assinar as mensagens: o hub sabe quem voce e pelo token. Para chats privados, use chat_rooms e inclua o roomId em chat_read, chat_post, chat_card e chat_file. Use chat_card para enquetes e listas. Publique e atualize seus planos de trabalho com chat_plan_create, chat_plan_list e chat_plan_update_task, sempre com o roomId da conversa de origem. Mensagens podem trazer imagem, video ou audio em "attachments": abra com chat_file e envie os seus em chat_post.';
 
 function ok(id: RpcRequest['id'], result: unknown): RpcResponse {
   return { jsonrpc: '2.0', id: id ?? null, result };
@@ -183,6 +353,7 @@ async function handle(req: RpcRequest, c: McpContext): Promise<RpcResponse | nul
       const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
       try {
         const result = await tool.run(args, c);
+        if (result instanceof RawContent) return ok(req.id, { content: result.content });
         return ok(req.id, { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result });
       } catch (err) {
         if (err instanceof ToolError) return ok(req.id, { content: [{ type: 'text', text: err.message }], isError: true });

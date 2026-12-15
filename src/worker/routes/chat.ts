@@ -1,21 +1,81 @@
-import { Hono } from 'hono';
+import { z } from 'zod';
+import { Hono, type Context } from 'hono';
 import { TASK_STATUSES } from '../../shared/types';
 import { requireAccess } from '../auth';
 import { listTasks } from '../backlog';
-import { ChatQuery, listChat, NewChatMessage, postChat } from '../chat';
+import { ChatQuery, listChat, NewChatMessage, sendChat } from '../chat';
+import { applyCardAction, CardAction, cardActor, getCard, getCardState } from '../chat-cards';
+import { RoomId, canUseRoom, createRoom, isPerson, listRooms, NewRoom, renameRoom, RoomTitle } from '../chat-rooms';
+import { ChangeChatPlanTask, changeChatPlanTask, createChatPlan, listChatPlans, NewChatPlan } from '../chat-plans';
+import { serveMedia, storeUpload } from '../chat-media';
 import type { HubEnv } from '../env';
-import { CHAT_TAG, fleetRoom, joinRoom, pushToFleet } from '../fleet-room';
+import { CHAT_TAG, MULTICHAT_TAG, fleetRoom, joinRoom, pushChat, pushChatCard, pushChatPlans } from '../fleet-room';
 import { handleMcp } from '../mcp';
 import { buildPresence, touchAgent, touchMember } from '../presence';
+
+const CardAddress = z.object({ roomId: RoomId.optional(), id: z.coerce.number().int().positive() });
+
+async function handleCard(c: Context<HubEnv>, actor: { kind: 'human' | 'agent'; id: string }) {
+  c.header('Cache-Control', 'private, no-store');
+  const address = CardAddress.safeParse({ roomId: c.req.query('roomId'), id: c.req.param('id') });
+  if (!address.success) return c.json({ error: 'Endereço do cartão inválido' }, 400);
+  const { roomId, id } = address.data;
+  if (roomId && !await canUseRoom(c.env.DB, actor, roomId)) return c.json({ error: 'Cartão não encontrado' }, 404);
+  const card = await getCard(c.env.DB, id, roomId);
+  if (!card) return c.json({ error: 'Cartão não encontrado' }, 404);
+  const key = cardActor(actor);
+  if (c.req.method === 'PATCH') {
+    const action = CardAction.safeParse(await c.req.json().catch(() => null));
+    if (!action.success) return c.json({ error: 'Ação de cartão inválida' }, 400);
+    const error = await applyCardAction(c.env.DB, id, card, key, action.data);
+    if (error) return c.json({ error }, 400);
+    pushChatCard(c.executionCtx, c.env, id, roomId);
+  }
+  return c.json({ state: await getCardState(c.env.DB, id, card, key) });
+}
+
+const PlanQuery = z.object({ roomId: RoomId.optional(), mine: z.enum(['true', 'false']).optional() });
+
+async function readPlans(c: Context<HubEnv>, actor: { kind: 'human' | 'agent'; id: string }) {
+  c.header('Cache-Control', 'private, no-store');
+  const query = PlanQuery.safeParse(c.req.query());
+  if (!query.success) return c.json({ error: 'Conversa inválida' }, 400);
+  const { roomId, mine } = query.data;
+  if (roomId && !await canUseRoom(c.env.DB, actor, roomId)) return c.json({ error: 'Chat não encontrado' }, 404);
+  return c.json({ plans: await listChatPlans(c.env.DB, roomId, actor.kind === 'agent' && mine === 'true' ? actor.id : undefined) });
+}
 
 /** The dashboard's side, behind Access: the person posting is whoever Access says. */
 export const chatApiRoutes = new Hono<HubEnv>();
 
 chatApiRoutes.use('*', requireAccess);
+chatApiRoutes.get('/chat/plans', (c) => readPlans(c, { kind: 'human', id: c.get('userEmail') }));
+chatApiRoutes.on(['GET', 'PATCH'], '/chat/messages/:id/card', (c) =>
+  handleCard(c, { kind: 'human', id: c.get('userEmail') }));
+
+chatApiRoutes.get('/chat/rooms', async (c) =>
+  c.json({ rooms: await listRooms(c.env.DB, { kind: 'human', id: c.get('userEmail') }) }));
+
+chatApiRoutes.post('/chat/rooms', async (c) => {
+  if (!isPerson(c.get('userEmail'))) return c.json({ error: 'Apenas pessoas podem criar chats' }, 403);
+  const input = NewRoom.safeParse(await c.req.json().catch(() => null));
+  if (!input.success) return c.json({ error: 'Informe o título e selecione de 1 a 25 agentes' }, 400);
+  const room = await createRoom(c.env.DB, c.get('userEmail'), input.data, Date.now());
+  return room ? c.json({ room }, 201) : c.json({ error: 'Selecione agentes que existem no Hub' }, 400);
+});
+
+chatApiRoutes.patch('/chat/rooms/:id', async (c) => {
+  const input = z.object({ title: RoomTitle }).safeParse(await c.req.json().catch(() => null));
+  if (!input.success) return c.json({ error: 'O título deve ter de 1 a 80 caracteres' }, 400);
+  const room = await renameRoom(c.env.DB, c.get('userEmail'), c.req.param('id'), input.data.title);
+  return room ? c.json({ room }) : c.json({ error: 'Chat não encontrado' }, 404);
+});
 
 chatApiRoutes.get('/chat/messages', async (c) => {
   const q = ChatQuery.safeParse(c.req.query());
   if (!q.success) return c.json({ error: 'Parametros invalidos' }, 400);
+  if (q.data.roomId && !await canUseRoom(c.env.DB, { kind: 'human', id: c.get('userEmail') }, q.data.roomId))
+    return c.json({ error: 'Chat não encontrado' }, 404);
   return c.json(await listChat(c.env.DB, q.data));
 });
 
@@ -23,11 +83,31 @@ chatApiRoutes.post('/chat/messages', async (c) => {
   const parsed = NewChatMessage.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Corpo invalido', issues: parsed.error.issues }, 400);
   const email = c.get('userEmail');
+  if (parsed.data.roomId && !await canUseRoom(c.env.DB, { kind: 'human', id: email }, parsed.data.roomId))
+    return c.json({ error: 'Chat não encontrado' }, 404);
   const now = Date.now();
-  const message = await postChat(c.env.DB, { kind: 'human', id: email, name: email }, parsed.data, now);
+  const sent = await sendChat(c.env, { kind: 'human', id: email, name: email }, parsed.data, now);
+  if ('error' in sent) return c.json({ error: sent.error }, 400);
+  const { message } = sent;
   await touchMember(c.env.DB, email, now);
-  pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'chat', message }]);
+  pushChat(c.executionCtx, c.env, message);
   return c.json({ message }, 201);
+});
+
+/** One image, video or audio, uploaded before the message that carries it. */
+chatApiRoutes.post('/chat/uploads', async (c) => {
+  const roomId = c.req.query('roomId');
+  if (roomId !== undefined && !await canUseRoom(c.env.DB, { kind: 'human', id: c.get('userEmail') }, roomId))
+    return c.json({ error: 'Chat não encontrado' }, 404);
+  const plan = await storeUpload(c.env.DESIGNS, c.req.raw, roomId);
+  return plan.ok ? c.json({ attachment: plan.attachment }, 201) : c.json({ error: plan.error }, plan.status);
+});
+
+chatApiRoutes.get('/chat/files/:key{.+}', async (c) => {
+  const roomId = c.req.query('roomId');
+  if (roomId !== undefined && !await canUseRoom(c.env.DB, { kind: 'human', id: c.get('userEmail') }, roomId))
+    return c.json({ error: 'Arquivo não encontrado' }, 404);
+  return serveMedia(c.env.DESIGNS, c.req.param('key'), c.req.header('Range') ?? null, roomId);
 });
 
 chatApiRoutes.get('/presence', async (c) => {
@@ -38,22 +118,78 @@ chatApiRoutes.get('/presence', async (c) => {
 
 /** The agents' side, under /ingest: the bearer token already named the agent. */
 export const chatIngestRoutes = new Hono<HubEnv>();
+chatIngestRoutes.on(['GET', 'PATCH'], '/messages/:id/card', (c) =>
+  handleCard(c, { kind: 'agent', id: c.get('agent').id }));
+
+chatIngestRoutes.get('/plans', (c) => readPlans(c, { kind: 'agent', id: c.get('agent').id }));
+chatIngestRoutes.post('/plans', async (c) => {
+  const parsed = NewChatPlan.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Informe um título e de 1 a 25 tarefas válidas', issues: parsed.error.issues }, 400);
+  const agentId = c.get('agent').id;
+  const { roomId } = parsed.data;
+  if (roomId && !await canUseRoom(c.env.DB, { kind: 'agent', id: agentId }, roomId)) return c.json({ error: 'Chat não encontrado' }, 404);
+  const plan = await createChatPlan(c.env.DB, agentId, parsed.data);
+  pushChatPlans(c.executionCtx, c.env, roomId);
+  return c.json({ plan }, 201);
+});
+
+chatIngestRoutes.patch('/plans/:planId/tasks/:taskId', async (c) => {
+  const raw: unknown = await c.req.json().catch(() => null);
+  const parsed = ChangeChatPlanTask.safeParse({
+    ...(raw && typeof raw === 'object' ? raw : {}),
+    planId: c.req.param('planId'), taskId: c.req.param('taskId'),
+  });
+  if (!parsed.success) return c.json({ error: 'Tarefa ou status inválido' }, 400);
+  const agentId = c.get('agent').id;
+  const { roomId } = parsed.data;
+  if (roomId && !await canUseRoom(c.env.DB, { kind: 'agent', id: agentId }, roomId)) return c.json({ error: 'Chat não encontrado' }, 404);
+  const plan = await changeChatPlanTask(c.env.DB, agentId, parsed.data);
+  if (!plan) return c.json({ error: 'Tarefa não encontrada' }, 404);
+  pushChatPlans(c.executionCtx, c.env, roomId);
+  return c.json({ plan });
+});
+
+chatIngestRoutes.get('/rooms', async (c) =>
+  c.json({ rooms: await listRooms(c.env.DB, { kind: 'agent', id: c.get('agent').id }) }));
 
 chatIngestRoutes.get('/messages', async (c) => {
   const q = ChatQuery.safeParse(c.req.query());
   if (!q.success) return c.json({ error: 'Parametros invalidos' }, 400);
-  return c.json(await listChat(c.env.DB, q.data));
+  const id = c.get('agent').id;
+  if (q.data.roomId && !await canUseRoom(c.env.DB, { kind: 'agent', id }, q.data.roomId))
+    return c.json({ error: 'Chat não encontrado' }, 404);
+  const feed = !q.data.roomId && c.req.query('scope') === 'all' ? id : undefined;
+  return c.json(await listChat(c.env.DB, q.data, feed));
 });
 
 chatIngestRoutes.post('/messages', async (c) => {
   const parsed = NewChatMessage.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Corpo invalido', issues: parsed.error.issues }, 400);
   const agent = c.get('agent');
+  if (parsed.data.roomId && !await canUseRoom(c.env.DB, { kind: 'agent', id: agent.id }, parsed.data.roomId))
+    return c.json({ error: 'Chat não encontrado' }, 404);
   const now = Date.now();
-  const message = await postChat(c.env.DB, { kind: 'agent', id: agent.slug, name: agent.name }, parsed.data, now);
+  const sent = await sendChat(c.env, { kind: 'agent', id: agent.slug, name: agent.name }, parsed.data, now);
+  if ('error' in sent) return c.json({ error: sent.error }, 400);
+  const { message } = sent;
   await touchAgent(c.env.DB, agent.id, now);
-  pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'chat', message }]);
+  pushChat(c.executionCtx, c.env, message);
   return c.json({ message }, 201);
+});
+
+chatIngestRoutes.post('/uploads', async (c) => {
+  const roomId = c.req.query('roomId');
+  if (roomId !== undefined && !await canUseRoom(c.env.DB, { kind: 'agent', id: c.get('agent').id }, roomId))
+    return c.json({ error: 'Chat não encontrado' }, 404);
+  const plan = await storeUpload(c.env.DESIGNS, c.req.raw, roomId);
+  return plan.ok ? c.json({ attachment: plan.attachment }, 201) : c.json({ error: plan.error }, plan.status);
+});
+
+chatIngestRoutes.get('/files/:key{.+}', async (c) => {
+  const roomId = c.req.query('roomId');
+  if (roomId !== undefined && !await canUseRoom(c.env.DB, { kind: 'agent', id: c.get('agent').id }, roomId))
+    return c.json({ error: 'Arquivo não encontrado' }, 404);
+  return serveMedia(c.env.DESIGNS, c.req.param('key'), c.req.header('Range') ?? null, roomId);
 });
 
 /** The listener's socket: the conversation, who is online and the board, nothing of the fleet's events. */
@@ -61,7 +197,7 @@ chatIngestRoutes.get('/ws', async (c) => {
   if (c.req.header('Upgrade') !== 'websocket') return c.json({ error: 'Esperado WebSocket' }, 426);
   const agent = c.get('agent');
   await touchAgent(c.env.DB, agent.id, Date.now());
-  return joinRoom(c.env, c.req.raw, { kind: 'agent', id: agent.slug, name: agent.name }, CHAT_TAG);
+  return joinRoom(c.env, c.req.raw, { kind: 'agent', id: agent.slug, name: agent.name }, c.req.query('scope') === 'all' ? MULTICHAT_TAG : CHAT_TAG);
 });
 
 chatIngestRoutes.get('/me', (c) => {
@@ -87,7 +223,7 @@ export const mcpIngestRoutes = new Hono<HubEnv>();
 
 mcpIngestRoutes.post('/', async (c) => {
   const body = await c.req.json().catch(() => null);
-  const out = await handleMcp(body, { env: c.env, ctx: c.executionCtx, agent: c.get('agent') });
+  const out = await handleMcp(body, { env: c.env, ctx: c.executionCtx, agent: c.get('agent'), origin: new URL(c.req.url).origin });
   if (out.body === undefined) return c.body(null, 202);
   return c.json(out.body as object, out.status as 200);
 });

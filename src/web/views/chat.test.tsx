@@ -2,9 +2,10 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatMessage, FleetMessage, Presence } from '../../shared/types';
+import type { ChatAgentPlan, ChatMessage, ChatRoom, FleetMessage, Presence } from '../../shared/types';
 import { FleetSocketProvider } from '../hooks/fleet-socket';
 import { mcpCommand, mergeMessages, splitMentions } from '../lib/chat';
+import { api } from '../lib/api';
 import { ChatView } from './ChatView';
 import { ConnectionsView } from './ConnectionsView';
 
@@ -33,6 +34,7 @@ const msg = (over: Partial<ChatMessage>): ChatMessage => ({
   text: 'oi',
   mentions: [],
   replyTo: null,
+  attachments: [],
   at: 1_700_000_000_000,
   ...over,
 });
@@ -49,16 +51,30 @@ interface Call {
   body: unknown;
 }
 
-function serve(messages: ChatMessage[] = []) {
+function serve(messages: ChatMessage[] = [], plans: () => ChatAgentPlan[] = () => []) {
   const calls: Call[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body;
     calls.push({ method, url, body });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+    if (url.startsWith('/api/chat/plans')) return json({ plans: plans() });
+    if (url === '/api/chat/rooms') return json({ rooms: [] });
+    if (/^\/api\/chat\/messages\/\d+\/card$/.test(url)) {
+      const action = body as { selection?: number[] } | null;
+      return json({ state: { kind: 'poll', counts: [action?.selection?.includes(0) ? 1 : 0, action?.selection?.includes(1) ? 1 : 0], selection: action?.selection ?? [] } });
+    }
     if (url.startsWith('/api/chat/messages') && method === 'GET') return json({ messages, hasMore: false });
-    if (url === '/api/chat/messages' && method === 'POST') return json({ message: msg({ id: 99, text: (body as { text: string }).text }) }, 201);
+    if (url === '/api/chat/messages' && method === 'POST') {
+      const sent = body as { text: string; attachments: string[]; card?: ChatMessage['card'] };
+      const attachments = sent.attachments.map((key) => ({ key, name: key.split('/').pop()!, type: 'image/png', size: 4, kind: 'image' as const }));
+      return json({ message: msg({ id: 99, text: sent.text, attachments, card: sent.card }) }, 201);
+    }
+    if (url === '/api/chat/uploads' && method === 'POST') {
+      const file = (body as FormData).get('file') as File;
+      return json({ attachment: { key: `chat/00000000-0000-4000-8000-000000000001/${file.name}`, name: file.name, type: file.type, size: file.size, kind: file.type.split('/')[0] } }, 201);
+    }
     if (url === '/api/presence') return json(presence);
     if (url === '/api/agents' && method === 'POST') return json({ agent: { slug: 'muse' }, token: 'ah_secret' }, 201);
     return json({}, 404);
@@ -101,10 +117,10 @@ describe('ChatView', () => {
     renderView(<ChatView />);
     const list = await screen.findByRole('region', { name: 'Mensagens' });
     expect(await within(list).findByText('bom dia')).toBeInTheDocument();
-    expect(await screen.findByRole('complementary', { name: 'Online agora' })).toHaveTextContent('Gerente');
+    expect(await screen.findByRole('complementary', { name: 'Tarefas e presença' })).toHaveTextContent('Gerente');
 
     await userEvent.type(screen.getByLabelText('Mensagem'), '@gerente status?{Enter}');
-    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: '@gerente status?' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ text: '@gerente status?', attachments: [] }));
     expect(await within(list).findByText('status?', { exact: false })).toBeInTheDocument();
 
     FakeSocket.last!.push({ kind: 'chat', message: msg({ id: 100, authorKind: 'agent', author: 'gerente', authorName: 'Gerente', text: 'tudo certo', replyTo: 99 }) });
@@ -127,6 +143,52 @@ describe('Composer', () => {
     expect(field).toHaveValue('Segunda');
     expect(screen.getByText('Primeira')).toBeInTheDocument();
     await userEvent.clear(field);
+  });
+});
+
+describe('Chat media', () => {
+  const att = (kind: 'image' | 'video' | 'audio', name: string) => ({
+    key: `chat/00000000-0000-4000-8000-00000000000${kind.length}/${name}`, name, type: `${kind}/x`, size: 2048, kind,
+  });
+
+  it('shows images, videos and audio a message carries', async () => {
+    serve([msg({ id: 1, text: '', attachments: [att('image', 'foto.png'), att('video', 'demo.mp4'), att('audio', 'nota.webm')] })]);
+    renderView(<ChatView />);
+    const img = await screen.findByRole('img', { name: 'foto.png' });
+    expect(img).toHaveAttribute('src', expect.stringMatching(/^\/api\/chat\/files\/chat\/.+\/foto\.png$/));
+    expect(screen.getByLabelText('Vídeo demo.mp4').tagName).toBe('VIDEO');
+    expect(screen.getByLabelText('Áudio nota.webm').tagName).toBe('AUDIO');
+    expect(screen.getByText('nota.webm · 2 KB')).toBeInTheDocument();
+  });
+
+  it('uploads a picked image and sends it without text', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
+    const calls = serve([msg({ text: 'Mensagem recebida' })]);
+    renderView(<ChatView />);
+    await screen.findByText('Mensagem recebida');
+    const send = screen.getByRole('button', { name: /Enviar/ });
+    expect(send).toBeDisabled();
+    const input = document.querySelector('input[type=file]') as HTMLInputElement;
+    await userEvent.upload(input, new File(['png!'], 'tela.png', { type: 'image/png' }));
+    expect(await screen.findByText('Imagem · 4 B')).toBeInTheDocument();
+    await waitFor(() => expect(send).toBeEnabled());
+    await userEvent.click(send);
+    await waitFor(() =>
+      expect(calls.find((c) => c.url === '/api/chat/messages' && c.method === 'POST')?.body).toEqual({
+        text: '', attachments: ['chat/00000000-0000-4000-8000-000000000001/tela.png'],
+      }),
+    );
+    expect(await screen.findByRole('img', { name: 'tela.png' })).toBeInTheDocument();
+  });
+
+  it('refuses what is not image, video or audio before uploading', async () => {
+    const calls = serve([msg({ text: 'Mensagem recebida' })]);
+    renderView(<ChatView />);
+    await screen.findByText('Mensagem recebida');
+    const input = document.querySelector('input[type=file]') as HTMLInputElement;
+    await userEvent.upload(input, new File(['<svg/>'], 'logo.svg', { type: 'image/svg+xml' }), { applyAccept: false });
+    expect(await screen.findByText('logo.svg: SVG não é aceito.')).toBeInTheDocument();
+    expect(calls.some((c) => c.url === '/api/chat/uploads')).toBe(false);
   });
 });
 
@@ -153,4 +215,99 @@ describe('ConnectionsView', () => {
     expect(screen.queryByText('ah_secret')).not.toBeInTheDocument();
     expect(calls.find((c) => c.method === 'POST')!.body).toMatchObject({ slug: 'muse', name: 'muse', kind: 'runtime' });
   });
+});
+
+it('cria e renomeia uma conversa mantendo histórico, rascunhos e eventos por sala', async () => {
+  const user = userEvent.setup();
+  const room: ChatRoom = { id: 'room-test', title: 'Revisão mobile', agents: ['gerente'], createdAt: 2 };
+  let current: ChatRoom | undefined;
+  const create = vi.spyOn(api, 'createChatRoom').mockImplementation(async () => (current = room));
+  const rename = vi.spyOn(api, 'renameChatRoom').mockImplementation(async (_id, title) => (current = { ...room, title }));
+  vi.spyOn(api, 'chatRooms').mockImplementation(async () => current ? [current] : []);
+  vi.spyOn(api, 'presence').mockResolvedValue(presence);
+  vi.spyOn(api, 'chat').mockImplementation(async (q) => ({
+    messages: q?.roomId ? [msg({ id: 10, roomId: room.id, text: 'Mensagem privada' })] : [msg({ text: 'Mensagem do geral' })],
+    hasMore: false,
+  }));
+  renderView(<ChatView />);
+  await screen.findByText('Mensagem do geral');
+  await user.type(screen.getByRole('textbox', { name: 'Mensagem' }), 'Rascunho geral');
+  await user.click(screen.getByRole('button', { name: 'Novo chat' }));
+  let editor = screen.getByRole('dialog', { name: 'Novo chat' });
+  await user.type(within(editor).getByRole('textbox', { name: 'Título da conversa' }), room.title);
+  await user.click(await within(editor).findByRole('checkbox', { name: /Gerente/ }));
+  await user.click(within(editor).getByRole('button', { name: 'Criar chat' }));
+  await screen.findByText('Mensagem privada');
+  expect(create).toHaveBeenCalledWith(room.title, ['gerente']);
+  expect(screen.queryByText('Mensagem do geral')).toBeNull();
+  expect(screen.getByRole('textbox', { name: 'Mensagem' })).toHaveValue('');
+  FakeSocket.last!.push({ kind: 'chat', message: msg({ id: 11, text: 'Evento do geral' }) });
+  FakeSocket.last!.push({ kind: 'chat', message: msg({ id: 12, roomId: room.id, text: 'Evento desta sala' }) });
+  expect(screen.getByText('Evento desta sala')).toBeVisible();
+  expect(screen.queryByText('Evento do geral')).toBeNull();
+  await user.type(screen.getByRole('textbox', { name: 'Mensagem' }), 'Rascunho privado');
+  await user.click(screen.getByRole('button', { name: 'Renomear' }));
+  editor = screen.getByRole('dialog', { name: 'Renomear chat' });
+  const field = within(editor).getByRole('textbox', { name: 'Título da conversa' });
+  await user.clear(field);
+  await user.type(field, 'Sprint');
+  await user.click(within(editor).getByRole('button', { name: 'Salvar título' }));
+  await screen.findByRole('heading', { name: 'Sprint' });
+  expect(rename).toHaveBeenCalledWith(room.id, 'Sprint');
+  expect(screen.getByText('Evento desta sala')).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Mensagem' })).toHaveValue('Rascunho privado');
+  await user.click(screen.getByRole('link', { name: /Chat geral/ }));
+  expect(screen.getByRole('textbox', { name: 'Mensagem' })).toHaveValue('Rascunho geral');
+  await user.clear(screen.getByRole('textbox', { name: 'Mensagem' }));
+});
+
+
+it('publica uma enquete sem apagar o rascunho e permite votar pelo chat', async () => {
+  const calls = serve([msg({ text: '**Confira** o `build`.' })]);
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  await screen.findByText('Confira', { selector: 'strong' });
+  expect(screen.getByText('build', { selector: 'code' })).toBeInTheDocument();
+  const draft = screen.getByRole('textbox', { name: 'Mensagem' });
+  await user.type(draft, 'Rascunho em andamento');
+  await user.click(screen.getByRole('button', { name: 'Enquete' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Pergunta' }), 'Qual testar?');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Opção 1' }), 'Web');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Opção 2' }), 'App');
+  await user.click(within(dialog).getByRole('button', { name: 'Publicar no chat' }));
+  const card = await screen.findByRole('region', { name: 'Qual testar?' });
+  expect(draft).toHaveValue('Rascunho em andamento');
+  await user.click(await within(card).findByRole('radio', { name: /App/ }));
+  await user.click(within(card).getByRole('button', { name: 'Votar' }));
+  expect(await within(card).findByText('Voto registrado')).toBeInTheDocument();
+  expect(calls).toContainEqual({ method: 'PATCH', url: '/api/chat/messages/99/card', body: { kind: 'poll', selection: [1] } });
+});
+
+
+it('acompanha o progresso dos agentes na lateral e na aba de tarefas sem alterar Presentes', async () => {
+  const now = 1_700_000_000_000;
+  const plan: ChatAgentPlan = {
+    id: 'plano', title: 'Revisar chat', agent: { slug: 'gerente', name: 'Gerente' }, createdAt: now, updatedAt: now,
+    tasks: [{ id: 'uma', title: 'Testar teclado', status: 'waiting', updatedAt: now }],
+  };
+  const calls = serve([], () => [plan]);
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  const area = await screen.findByRole('region', { name: 'Planos de tarefas dos agentes' });
+  expect(await within(area).findByText('Revisar chat')).toBeInTheDocument();
+  expect(await within(area).findByText('Aguardando', { exact: true })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Presentes' })).toBeInTheDocument();
+  const initial = calls.filter((c) => c.url.startsWith('/api/chat/plans')).length;
+  FakeSocket.last!.push({ kind: 'chat-plans', roomId: 'outra-sala' });
+  plan.tasks[0].status = 'done';
+  FakeSocket.last!.push({ kind: 'chat-plans' });
+  expect(await within(area).findByText('Concluído', { exact: true })).toBeInTheDocument();
+  expect(calls.filter((c) => c.url.startsWith('/api/chat/plans'))).toHaveLength(initial + 1);
+  expect(within(area).getByRole('progressbar')).toHaveAttribute('aria-valuetext', '1 de 1 concluídas');
+  await user.click(screen.getByRole('button', { name: 'Tarefas' }));
+  const sheet = await screen.findByRole('dialog', { name: 'Tarefas dos agentes' });
+  expect(within(sheet).getByText('Testar teclado')).toBeInTheDocument();
+  await user.click(within(sheet).getByRole('button', { name: 'Fechar' }));
+  expect(screen.queryByRole('dialog', { name: 'Tarefas dos agentes' })).not.toBeInTheDocument();
 });
