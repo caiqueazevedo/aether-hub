@@ -11,7 +11,7 @@ import {
   OwnerTaskPatch,
   requestById,
   requestDetail,
-  taskById,
+  taskSignal,
   toMessage,
   toRequest,
   toTask,
@@ -122,13 +122,12 @@ backlogRoutes.patch('/tasks/:id', async (c) => {
   const id = c.req.param('id');
   const parsed = OwnerTaskPatch.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Corpo invalido', issues: parsed.error.issues }, 400);
-  const current = await taskById(c.env.DB, id);
-  if (!current) return c.json({ error: 'Tarefa nao encontrada' }, 404);
-  if (parsed.data.status && current.status !== 'blocked') return c.json({ error: 'So uma tarefa bloqueada volta para o backlog' }, 409);
-
   const patch: Record<string, unknown> = { ...parsed.data };
   if (parsed.data.status) patch.blockedReason = null;
-  const task = toTask((await updateTask(c.env.DB, id, patch, Date.now()))!);
-  pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'task', task }]);
+  const { row, from } = await updateTask(c.env.DB, id, patch, Date.now(), Boolean(parsed.data.status));
+  if (!from) return c.json({ error: 'Tarefa nao encontrada' }, 404);
+  if (!row) return c.json({ error: 'So uma tarefa bloqueada volta para o backlog' }, 409);
+  const task = toTask(row);
+  pushToFleet(c.executionCtx, c.env, async () => [taskSignal(task, { kind: 'human', id: c.get('userEmail') }, from)]);
   return c.json({ task });
 });

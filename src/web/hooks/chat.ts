@@ -1,44 +1,125 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatMessage, OnlineClient, Presence } from '../../shared/types';
 import { api } from '../lib/api';
 import { mergeMessages } from '../lib/chat';
 import { useFleetSignal } from './fleet-socket';
+
+const PAGE_SIZE = 50;
 
 interface ChatState {
   messages: ChatMessage[];
   hasMore: boolean;
   loading: boolean;
   error: string | null;
+  loadingOlder: boolean;
+  olderError: string | null;
 }
 
-/** The shared conversation: the newest page, then every push; a reconnect catches up from the last id. */
-export function useChat() {
-  const [state, setState] = useState<ChatState>({ messages: [], hasMore: false, loading: true, error: null });
+const empty: ChatState = {
+  messages: [], hasMore: false, loading: true, error: null, loadingOlder: false, olderError: null,
+};
 
-  const load = useCallback(() => {
-    api
-      .chat({ limit: 50 })
-      .then((r) => setState((s) => ({ ...s, messages: mergeMessages(s.messages, r.messages), hasMore: s.messages.length ? s.hasMore : r.hasMore, loading: false, error: null })))
-      .catch((e: Error) => setState((s) => ({ ...s, loading: false, error: e.message })));
+/** Keep the forward recovery cursor independent of both older pages and live arrivals. */
+export function useChat() {
+  const [state, setState] = useState(empty);
+  const snapshot = useRef(empty);
+  const generation = useRef(0);
+  const older = useRef<Promise<boolean> | null>(null);
+  const cursor = useRef<number | null>(null);
+  const recovering = useRef(false);
+
+  const update = useCallback((patch: Partial<ChatState>, incoming?: ChatMessage[]) => {
+    const next = { ...snapshot.current, ...patch };
+    if (incoming?.length) next.messages = mergeMessages(next.messages, incoming);
+    snapshot.current = next;
+    setState(next);
   }, []);
 
-  useEffect(load, [load]);
+  // The POST can still succeed while the socket is offline; it is not a recovery cursor.
+  const append = useCallback((message: ChatMessage) => update({}, [message]), [update]);
 
-  useFleetSignal((s) => {
-    if (s.kind === 'chat') setState((st) => ({ ...st, messages: mergeMessages(st.messages, [s.message]) }));
-    else if (s.kind === 'resync') load();
+  const reload = useCallback(async () => {
+    const ticket = ++generation.current;
+    recovering.current = true;
+    update({ error: null });
+    try {
+      if (cursor.current === null) {
+        const page = await api.chat({ limit: PAGE_SIZE });
+        if (ticket !== generation.current) return;
+        update({ hasMore: page.hasMore, loading: false }, page.messages);
+      } else {
+        let more = true;
+        while (more) {
+          const after: number = cursor.current;
+          const page = await api.chat({ after, limit: PAGE_SIZE });
+          if (ticket !== generation.current) return;
+          const last = page.messages.at(-1)?.id ?? after;
+          if (page.hasMore && last <= after) throw new Error('Não foi possível sincronizar as mensagens.');
+          cursor.current = last;
+          update({}, page.messages);
+          more = page.hasMore;
+        }
+      }
+      cursor.current = snapshot.current.messages.at(-1)?.id ?? 0;
+      recovering.current = false;
+    } catch (err) {
+      // Keep the cursor pinned to the last confirmed page until a successful retry.
+      if (ticket === generation.current) update({ loading: false, error: (err as Error).message });
+    }
+  }, [update]);
+
+  useEffect(() => {
+    void reload();
+    return () => { generation.current++; };
+  }, [reload]);
+
+  useFleetSignal((signal) => {
+    if (signal.kind === 'chat') {
+      append(signal.message);
+      if (!recovering.current && cursor.current !== null) cursor.current = Math.max(cursor.current, signal.message.id);
+    } else if (signal.kind === 'resync') void reload();
   });
 
-  const loadOlder = useCallback(async () => {
-    const first = state.messages[0];
-    if (!first) return;
-    const r = await api.chat({ before: first.id, limit: 50 });
-    setState((s) => ({ ...s, messages: mergeMessages(s.messages, r.messages), hasMore: r.hasMore }));
-  }, [state.messages]);
+  const loadOlder = useCallback((): Promise<boolean> => {
+    if (older.current) return older.current;
+    const { messages, hasMore } = snapshot.current;
+    const before = messages[0]?.id;
+    if (!before || !hasMore) return Promise.resolve(false);
+    update({ loadingOlder: true, olderError: null });
+    older.current = api.chat({ before, limit: PAGE_SIZE })
+      .then((page) => {
+        const progressed = (page.messages[0]?.id ?? before) < before;
+        update({ hasMore: page.hasMore && progressed }, page.messages);
+        return progressed;
+      })
+      .catch((err: Error) => {
+        update({ olderError: err.message });
+        return false;
+      })
+      .finally(() => {
+        older.current = null;
+        update({ loadingOlder: false });
+      });
+    return older.current;
+  }, [update]);
 
-  const append = useCallback((m: ChatMessage) => setState((s) => ({ ...s, messages: mergeMessages(s.messages, [m]) })), []);
+  const loadThrough = useCallback(async (id: number): Promise<boolean> => {
+    if (!Number.isSafeInteger(id) || id < 1) return false;
+    const ticket = generation.current;
+    while (ticket === generation.current && (snapshot.current.messages[0]?.id ?? 0) > id) {
+      if (!(await loadOlder())) break;
+    }
+    return snapshot.current.messages.some((m) => m.id === id);
+  }, [loadOlder]);
 
-  return { ...state, loadOlder, append, reload: load };
+  return { ...state, loadOlder, loadThrough, append, reload };
+}
+
+// Coalesce the shell identity lookup and chat/connections initial requests. Never cache credentials.
+let pending: Promise<Presence> | null = null;
+export function readPresence() {
+  pending ??= api.presence().finally(() => { pending = null; });
+  return pending;
 }
 
 interface PresenceState {
@@ -53,8 +134,7 @@ export function usePresence() {
   const [state, setState] = useState<PresenceState>({ data: null, online: [], loading: true, error: null });
 
   const load = useCallback(() => {
-    api
-      .presence()
+    readPresence()
       .then((data) => setState((s) => ({ ...s, data, loading: false, error: null })))
       .catch((e: Error) => setState((s) => ({ ...s, loading: false, error: e.message })));
   }, []);

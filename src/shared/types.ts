@@ -206,6 +206,15 @@ export interface BoardTask {
   updatedAt: number;
 }
 
+// Event metadata is attached only to actual creations and status transitions.
+// An old server or a routine patch still sends a valid snapshot without it.
+export interface TaskChange {
+  id: string;
+  action: 'created' | 'moved';
+  from: TaskStatus | null;
+  actor: { kind: 'agent' | 'human'; id: string };
+}
+
 /** A design upload as the owner's form gets it back. */
 export interface DesignUpload {
   ref: string;
@@ -229,7 +238,7 @@ export type FleetMessage =
   | { kind: 'events'; agentSlug: string; run: Run; events: AgentEvent[] }
   | { kind: 'segments'; segments: Segment[] }
   | { kind: 'request'; request: BacklogRequest; message?: RequestMessage }
-  | { kind: 'task'; task: BoardTask }
+  | { kind: 'task'; task: BoardTask; change?: TaskChange }
   | { kind: 'services'; agentId: string; services: FleetService[] }
   | { kind: 'talk'; talk: AgentTalk[] }
   | { kind: 'chat'; message: ChatMessage }

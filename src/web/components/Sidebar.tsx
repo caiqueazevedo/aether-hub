@@ -1,4 +1,4 @@
-import { FolderOpen, Gauge, Inbox, LayoutGrid, MessagesSquare, PanelLeftClose, PanelLeftOpen, PlugZap, SquareKanban } from 'lucide-react';
+import { Activity, FolderOpen, Gauge, Inbox, LayoutGrid, MessagesSquare, PanelLeftClose, PanelLeftOpen, PlugZap, SquareKanban } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { AgentSummary, Segment } from '../../shared/types';
@@ -16,7 +16,7 @@ function initialCollapsed(): boolean {
   } catch {
     // Storage blocked: fall back to the screen width.
   }
-  return typeof matchMedia === 'function' && matchMedia('(max-width: 767px)').matches;
+  return typeof matchMedia === 'function' && matchMedia('(max-width: 900px)').matches;
 }
 
 interface ItemProps {
@@ -36,13 +36,13 @@ function Item({ to, label, current, collapsed, icon: Icon, hex = false, count, w
       to={to}
       aria-current={current ? 'page' : undefined}
       title={collapsed ? label : undefined}
-      className={`flex min-h-10 w-full items-center gap-2.5 rounded-[9px] border text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acc
+      className={`flex min-h-9 w-full items-center gap-2 rounded-lg border text-[13px] whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acc
         ${collapsed ? 'justify-center p-1' : 'px-2 py-1'}
-        ${current ? 'border-acc-40 bg-acc-faint text-white' : 'border-transparent text-white/60 hover:bg-white/5 hover:text-white'}`}
+        ${current ? 'border-acc-40 bg-acc-faint text-white' : 'border-transparent text-white/70 hover:bg-white/5 hover:text-white'}`}
     >
       <span className="relative inline-flex">
         {hex ? (
-          <span className={`hex h-8 ${working ? 'hex-working' : ''}`}>
+          <span className={`hex h-7 ${working ? 'hex-working' : ''}`}>
             <Icon className="size-4 text-white/80" strokeWidth={2} aria-hidden />
           </span>
         ) : (
@@ -65,7 +65,7 @@ function Item({ to, label, current, collapsed, icon: Icon, hex = false, count, w
               </span>
             )}
           </span>
-          {count !== undefined && <span className="meta text-white/40">{count}</span>}
+          {count !== undefined && <span className="meta text-white/65">{count}</span>}
         </>
       )}
     </Link>
@@ -76,9 +76,10 @@ function Item({ to, label, current, collapsed, icon: Icon, hex = false, count, w
  * The app's navigation: wordmark, the team screens, then the fleet — one item
  * per segment, with "ao vivo" while one of its agents works. Collapses to icons.
  */
-export function Sidebar({ segments, agents, connected }: { segments: Segment[]; agents: AgentSummary[]; connected: boolean }) {
+export function Sidebar({ segments, agents, connected, mobile = false, onNavigate }: { segments: Segment[]; agents: AgentSummary[]; connected: boolean; mobile?: boolean; onNavigate?: () => void }) {
   const { pathname } = useLocation();
-  const [collapsed, setCollapsed] = useState(initialCollapsed);
+  const [desktopCollapsed, setCollapsed] = useState(initialCollapsed);
+  const collapsed = !mobile && desktopCollapsed;
   const groups = groupBySegment(segments, agents);
 
   function toggle() {
@@ -104,28 +105,32 @@ export function Sidebar({ segments, agents, connected }: { segments: Segment[]; 
   return (
     <nav
       aria-label="Navegação"
-      className={`sticky top-0 flex h-screen shrink-0 flex-col gap-5 overflow-hidden border-r border-white/10 bg-[rgb(7_8_15/0.6)] px-3 py-5 backdrop-blur-[24px] backdrop-saturate-[1.4] transition-[width] duration-200 ease-[cubic-bezier(0.4,0,0.2,1)] ${collapsed ? 'w-[68px]' : 'w-[248px]'}`}
+      onClick={(e) => {
+        if (e.button === 0 && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) && e.target instanceof Element && e.target.closest('a')) onNavigate?.();
+      }}
+      className={`ah-nav flex shrink-0 flex-col gap-3 overflow-y-auto px-2.5 py-3 ${mobile ? 'h-full w-full' : `ah-nav-desktop sticky top-0 h-dvh border-r border-white/10 transition-[width] duration-150 ${collapsed ? 'w-[58px]' : 'w-[196px]'}`}`}
     >
       <div className={`flex min-h-8 items-center gap-2 ${collapsed ? 'justify-center' : 'justify-between'}`}>
         {!collapsed && (
-          <Link to="/" className="pl-2 text-[22px] leading-8 font-light tracking-[-0.04em] whitespace-nowrap text-white">
+          <Link to="/" className="pl-2 text-base leading-8 font-bold tracking-[-0.02em] whitespace-nowrap text-white">
             Agent Hub
           </Link>
         )}
-        <button
+        {!mobile && <button
           type="button"
           onClick={toggle}
           aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'}
           aria-expanded={!collapsed}
           title={collapsed ? 'Expandir menu' : 'Recolher menu'}
-          className="rounded-[9px] p-1.5 text-white/60 hover:bg-white/5 hover:text-white"
+          className="rounded-[9px] p-1.5 text-white/70 hover:bg-white/5 hover:text-white"
         >
           {collapsed ? <PanelLeftOpen className="size-4" strokeWidth={2} aria-hidden /> : <PanelLeftClose className="size-4" strokeWidth={2} aria-hidden />}
-        </button>
+        </button>}
       </div>
 
       <div className="flex flex-col gap-0.5">
-        <Item to="/" label="Cockpit" icon={Gauge} current={pathname === '/' || pathname === '/execucao'} collapsed={collapsed} />
+        <Item to="/" label="Cockpit" icon={Gauge} current={pathname === '/'} collapsed={collapsed} />
+        <Item to="/execucao" label="Execução" icon={Activity} current={pathname === '/execucao'} collapsed={collapsed} />
         <Item to="/segmentos" label="Segmentos" icon={LayoutGrid} current={pathname === '/segmentos'} collapsed={collapsed} />
         <Item to="/backlog" label="Backlog" icon={Inbox} current={pathname.startsWith('/backlog')} collapsed={collapsed} />
         <Item to="/board" label="Quadro" icon={SquareKanban} current={pathname.startsWith('/board')} collapsed={collapsed} />
@@ -150,7 +155,12 @@ export function Sidebar({ segments, agents, connected }: { segments: Segment[]; 
         ))}
       </div>
 
-      {!connected && (
+      {connected ? (
+        <span className={`meta inline-flex items-center gap-2 ${collapsed ? 'justify-center' : 'pl-2'}`}>
+          <span aria-hidden className="size-2 rounded-full bg-ok" />
+          <span className={collapsed ? 'sr-only' : undefined}>Ao vivo</span>
+        </span>
+      ) : (
         <div className={`flex ${collapsed ? 'justify-center' : 'pl-2'}`}>
           <span className="meta inline-flex items-center gap-2" title="Reconectando…">
             <span aria-hidden className="size-2 rounded-full bg-err" />
