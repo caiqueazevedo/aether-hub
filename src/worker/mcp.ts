@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { TASK_STATUSES } from '../shared/types';
-import { insertTask, listTasks, NewTask, TaskPatch, taskById, toTask, updateTask } from './backlog';
+import { insertTask, listTasks, NewTask, TaskPatch, taskSignal, toTask, updateTask } from './backlog';
 import { ChatQuery, listChat, NewChatMessage, postChat } from './chat';
 import type { AgentRow, Bindings, TaskRow } from './env';
 import { fleetRoom, pushToFleet } from './fleet-room';
@@ -114,7 +114,7 @@ const TOOLS: Tool[] = [
       const data = parse(NewTask.omit({ id: true }), input);
       const row = await insertTask(c.env.DB, data, Date.now()).first<TaskRow>();
       const task = toTask(row!);
-      pushToFleet(c.ctx, c.env, async () => [{ kind: 'task', task }]);
+      pushToFleet(c.ctx, c.env, async () => [taskSignal(task, { kind: 'agent', id: c.agent.slug }, null)]);
       return { task };
     },
   },
@@ -136,10 +136,11 @@ const TOOLS: Tool[] = [
     run: async (input, c) => {
       await requireTeam(c);
       const { id, ...rest } = input;
-      if (typeof id !== 'string' || !(await taskById(c.env.DB, id))) throw new ToolError('Tarefa nao encontrada');
-      const row = await updateTask(c.env.DB, id, parse(TaskPatch, rest), Date.now());
-      const task = toTask(row!);
-      pushToFleet(c.ctx, c.env, async () => [{ kind: 'task', task }]);
+      if (typeof id !== 'string') throw new ToolError('Tarefa nao encontrada');
+      const { row, from } = await updateTask(c.env.DB, id, parse(TaskPatch, rest), Date.now());
+      if (!row) throw new ToolError('Tarefa nao encontrada');
+      const task = toTask(row);
+      pushToFleet(c.ctx, c.env, async () => [taskSignal(task, { kind: 'agent', id: c.agent.slug }, from)]);
       return { task };
     },
   },

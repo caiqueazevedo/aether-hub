@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AgentSummary } from '../../shared/types';
 import { api } from '../lib/api';
 import { useFleetSignal } from './fleet-socket';
@@ -12,23 +12,52 @@ interface Loadable<T> {
   loading: boolean;
 }
 
-export function useAgents(): Loadable<AgentSummary[]> & { replace(agent: AgentSummary): void } {
+type AgentsOverview = Loadable<AgentSummary[]> & { replace(agent: AgentSummary): void };
+const Overview = createContext<AgentsOverview | null>(null);
+
+export function AgentsOverviewProvider({ children }: { children: ReactNode }) {
+  const overview = useAgentsState(true);
+  return createElement(Overview.Provider, { value: overview }, children);
+}
+
+export function useAgents(): AgentsOverview {
+  const shared = useContext(Overview);
+  const standalone = useAgentsState(shared === null);
+  return shared ?? standalone;
+}
+
+function useAgentsState(active: boolean): AgentsOverview {
   const [state, setState] = useState<Loadable<AgentSummary[]>>({ data: [], error: null, loading: true });
 
+  const latest = useRef(0);
+  const recentPushes = useRef(new Map<string, AgentSummary>());
   const load = useCallback(() => {
+    const replay = recentPushes.current = new Map<string, AgentSummary>();
+    const id = ++latest.current;
     api
       .agents()
-      .then((data) => setState({ data, error: null, loading: false }))
-      .catch((e: Error) => setState((s) => ({ ...s, error: e.message, loading: false })));
+      .then((data) => {
+        if (id !== latest.current) return;
+        const merged = new Map(data.map((agent) => [agent.id, agent]));
+        for (const [key, agent] of replay) {
+          if (!merged.has(key) || merged.get(key)!.asOf <= agent.asOf) merged.set(key, agent);
+        }
+        setState({ data: [...merged.values()].sort((a, b) => a.name.localeCompare(b.name)), error: null, loading: false });
+      })
+      .catch((e: Error) => { if (id === latest.current) setState((s) => ({ ...s, error: e.message, loading: false })); })
+      .finally(() => { if (replay === recentPushes.current) replay.clear(); });
   }, []);
 
   useEffect(() => {
+    if (!active) return;
     load();
     const t = setInterval(load, REFRESH_MS);
-    return () => clearInterval(t);
-  }, [load]);
+    return () => { ++latest.current; clearInterval(t); };
+  }, [active, load]);
 
   const replace = useCallback((agent: AgentSummary) => {
+    const pending = recentPushes.current.get(agent.id);
+    if (!pending || pending.asOf <= agent.asOf) recentPushes.current.set(agent.id, agent);
     setState((s) => {
       const current = s.data.find((a) => a.id === agent.id);
       if (current && current.asOf > agent.asOf) return s;
@@ -38,6 +67,7 @@ export function useAgents(): Loadable<AgentSummary[]> & { replace(agent: AgentSu
   }, []);
 
   useFleetSignal((s) => {
+    if (!active) return;
     if (s.kind === 'agent') replace(s.agent);
     else if (s.kind === 'resync') load();
   });

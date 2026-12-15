@@ -334,6 +334,20 @@ A página inicial (`/`) é o cockpit; os segmentos foram para `/segmentos`.
   - `node scripts/cockpit-sync.mjs --once` roda uma vez e sai.
   - Variáveis: `HUB_URL`, `BACKLOG_DIR`, `MONITOR_URL`.
 
+## Interface Nebula compacta
+
+- No celular, o botão **Abrir menu** mostra as mesmas rotas do desktop sem ocupar
+  espaço quando fechado. Segmentos abre em lista em telas estreitas, com o grafo
+  disponível como alternativa.
+- **Acessibilidade**, no cabeçalho, ajusta escala de texto, contraste, fonte,
+  sublinhado, cursor, guia e movimento. As preferências ficam no navegador;
+  teclado e semântica não dependem de ativar um modo.
+- **Notificações** reúne os eventos recentes desta sessão. O som começa desligado
+  e pode ser ativado e testado ali. A central não grava corpos de mensagens no
+  navegador nem promete notificações com o site fechado.
+- O **Quadro** mantém o fluxo e as permissões de transição do servidor; a lista
+  mobile e os controles por teclado continuam apontando para as mesmas tarefas.
+
 ## Desenvolvimento
 
 ```bash

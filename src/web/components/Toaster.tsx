@@ -1,5 +1,5 @@
 import { Check, Info, Radio, TriangleAlert, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useToastStack, type ToastItem, type ToastTone } from '../hooks/toasts';
 
 const TONE: Record<ToastTone, { Icon: LucideIcon; color: string; edge: string; glow: string }> = {
@@ -13,36 +13,39 @@ const TONE: Record<ToastTone, { Icon: LucideIcon; color: string; edge: string; g
 export function Toast({ toast, onClose }: { toast: ToastItem; onClose(): void }) {
   const tone = TONE[toast.tone];
   const duration = toast.duration ?? 0;
-  // Hovering pauses the countdown, so the timer keeps what is left rather than restarting.
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const [hidden, setHidden] = useState(document.hidden);
+  const paused = hover || focus || hidden;
   const left = useRef(duration);
-  const since = useRef(0);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const close = useRef(onClose);
   close.current = onClose;
 
-  const start = () => {
-    if (!duration) return;
-    since.current = Date.now();
-    timer.current = setTimeout(() => close.current(), left.current);
-  };
-  const pause = () => {
-    if (!duration) return;
-    clearTimeout(timer.current);
-    left.current -= Date.now() - since.current;
-  };
   useEffect(() => {
-    start();
-    return () => clearTimeout(timer.current);
-    // Started once per toast; hover drives it after that.
+    const handle = () => setHidden(document.hidden);
+    document.addEventListener('visibilitychange', handle);
+    return () => document.removeEventListener('visibilitychange', handle);
   }, []);
+
+  useEffect(() => {
+    if (!duration || paused) return;
+    const start = Date.now();
+    const timer = setTimeout(() => close.current(), left.current);
+    return () => {
+      clearTimeout(timer);
+      left.current = Math.max(0, left.current - (Date.now() - start));
+    };
+  }, [duration, paused]);
 
   return (
     <div
       role={toast.tone === 'error' ? 'alert' : 'status'}
-      onMouseEnter={pause}
-      onMouseLeave={start}
-      className="toast pointer-events-auto relative flex w-full items-start gap-3 overflow-hidden rounded-[14px] border bg-[rgb(11_12_22/0.86)] py-3.5 pr-3 pl-3.5 backdrop-blur-[24px] backdrop-saturate-[1.4]"
-      style={{ borderColor: tone.edge }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      onFocus={() => setFocus(true)}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocus(false); }}
+      className="toast pointer-events-auto relative flex max-h-[min(40dvh,18rem)] w-full shrink-0 items-start gap-2 overflow-y-auto rounded-xl border bg-[#10121d] py-2 pr-1 pl-3 shadow-xl max-sm:not-last:hidden"
+      style={{ borderColor: tone.edge, animationDuration: '160ms' }}
     >
       <span
         aria-hidden
@@ -68,14 +71,14 @@ export function Toast({ toast, onClose }: { toast: ToastItem; onClose(): void })
             ))}
           </div>
         )}
-        <p className="text-sm font-semibold text-white">{toast.title}</p>
+        <p className="line-clamp-2 text-sm font-semibold wrap-anywhere text-white">{toast.title}</p>
         {toast.detail && <p className="meta break-words">{toast.detail}</p>}
         {(toast.action || toast.code) && (
           <div className="mt-1.5 flex items-center justify-between gap-3">
             {toast.action ? (
               <button
                 type="button"
-                className="font-mono text-xs hover:underline"
+                className="min-h-10 text-sm font-semibold hover:underline"
                 style={{ color: tone.color }}
                 onClick={() => {
                   toast.action!.run();
@@ -91,25 +94,25 @@ export function Toast({ toast, onClose }: { toast: ToastItem; onClose(): void })
           </div>
         )}
       </div>
-      <button type="button" aria-label="Fechar" onClick={onClose} className="rounded-[9px] p-1 text-white/40 hover:bg-white/5 hover:text-white">
+      <button type="button" aria-label="Fechar" onClick={onClose} className="inline-flex size-11 shrink-0 items-center justify-center rounded-[9px] text-white/80 hover:bg-white/5 hover:text-white">
         <X className="size-3.5" strokeWidth={2} aria-hidden />
       </button>
       {duration > 0 && (
         <span
           aria-hidden
           className="toast-bar absolute right-3.5 bottom-0 left-3.5 h-0.5 rounded-sm opacity-60"
-          style={{ background: tone.color, animationDuration: `${duration}ms` } as CSSProperties}
+          style={{ background: tone.color, animationDuration: `${duration}ms`, animationPlayState: paused ? 'paused' : 'running' } as CSSProperties}
         />
       )}
     </div>
   );
 }
 
-/** Fixed stack, bottom-right, newest at the bottom. */
+/** Keep notifications below the header and clear of the chat composer. */
 export function Toaster() {
   const { toasts, dismiss } = useToastStack();
   return (
-    <div aria-live="polite" className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[380px] max-w-[calc(100vw-32px)] flex-col gap-2">
+    <div className="pointer-events-none fixed top-[calc(var(--ah-header-height,54px)+env(safe-area-inset-top)+8px)] right-3 z-50 flex max-h-[60dvh] w-[360px] max-w-[calc(100vw-24px)] flex-col-reverse gap-2 overflow-y-auto">
       {toasts.map((t) => (
         <Toast key={t.id} toast={t} onClose={() => dismiss(t.id)} />
       ))}

@@ -2,6 +2,8 @@ import { AlertTriangle, Cpu, Layers, MonitorOff, Server } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { OpsAlert, OpsEvent, OpsNode, OpsView, PortfolioApp } from '../../shared/types';
+import { LoadingRows } from './WorkspaceParts';
+import { useActivity } from '../components/Notifications';
 import { ServicesPanel } from '../components/ServicesPanel';
 import { useAgents } from '../hooks/agents';
 import { useCockpitOps, useCockpitPortfolio } from '../hooks/cockpit';
@@ -34,7 +36,7 @@ function useClock(fixed?: number, everyMs = 15_000): number {
 function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
     <section aria-label={title} className="flex flex-col gap-3">
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="eyebrow">{title}</h2>
         {aside}
       </div>
@@ -45,95 +47,121 @@ function Section({ title, children, aside }: { title: string; children: ReactNod
 
 // --- Portfólio ---------------------------------------------------------------
 
+/** Decorative, deterministic miniature covers, never charts of live values. */
+function Cover({ id }: { id: string }) {
+  const index = [...id].reduce((hash, char) => hash * 31 + char.charCodeAt(0) | 0, 0) >>> 0;
+  const palette = [['#17382f', '#64e2af'], ['#352457', '#b69aff'], ['#193355', '#90ccff'], ['#442534', '#f4a4c6']];
+  const [base, ink] = palette[index % palette.length];
+  return (
+    <svg className="nw-cover" viewBox="0 0 90 58" aria-hidden fill="none" stroke={ink} strokeWidth="2">
+      <rect width="90" height="58" fill={base} stroke="none" />
+      {index % 2 ? (
+        <>
+          <path d="M16 34 40 14 55 41 72 18 40 14M16 34 55 41" opacity=".55" />
+          {[[16,34],[40,14],[55,41],[72,18]].map(([x,y]) => <circle key={x} cx={x} cy={y} r="4" fill={ink} />)}
+        </>
+      ) : (
+        <>
+          <path d="M9 18H81M9 30H81M9 42H81" opacity=".2" />
+          <path d="M9 44 29 23 47 34 65 13 81 29" />
+          <circle cx="65" cy="13" r="3.5" fill={ink} />
+        </>
+      )}
+    </svg>
+  );
+}
+
 function AppLine({ app, now }: { app: PortfolioApp; now: number }) {
   const age = commitAgeDays(app.lastCommit, now);
   const pendingTests = app.testsTotal - app.testsTested;
+  const resume = app.tier === 'gaveta' || app.tier === 'quarentena';
+  const tone = /parado|falha|bloquead/i.test(app.status) ? 'red'
+    : /espera|pausad|pendente/i.test(app.status) ? 'amber'
+    : /ativ[oa]|testes|concluíd/i.test(app.status) ? 'green' : 'purple';
   return (
-    <li className="flex flex-col gap-1 border-t border-white/10 pt-2 first:border-0 first:pt-0">
-      <p className="flex items-baseline justify-between gap-2">
-        <span className="font-semibold">{app.name}</span>
-        {age != null && (
-          <span
-            className={`meta whitespace-nowrap ${age > STALE_COMMIT_DAYS ? 'text-err' : ''}`}
-            title={`Último commit em ${app.lastCommit}`}
-          >
-            {age > STALE_COMMIT_DAYS && <AlertTriangle aria-label="Parado" className="mr-1 inline size-3.5" strokeWidth={2} />}
-            commit há {age} {age === 1 ? 'dia' : 'dias'}
+    <li className="nw-card nw-project">
+      <Cover id={app.id} />
+      <div className="nw-project-body">
+        <h3 className="font-bold">{app.name}</h3>
+        {app.nextTask && <p className="text-sm">Próximo: {app.nextTask}</p>}
+        {resume && <p className="text-sm">{app.resume ?? 'Sem resume — anote como retomar.'}</p>}
+        <div className="nw-note flex flex-wrap gap-x-2">
+          <span>
+            {app.openTasks} {app.openTasks === 1 ? 'tarefa aberta' : 'tarefas abertas'}
+            {pendingTests > 0 && ` · ${pendingTests} ${pendingTests === 1 ? 'teste pendente' : 'testes pendentes'}`}
           </span>
-        )}
-      </p>
-      <p className="meta">
-        {app.openTasks} {app.openTasks === 1 ? 'tarefa aberta' : 'tarefas abertas'}
-        {pendingTests > 0 && ` · ${pendingTests} ${pendingTests === 1 ? 'teste pendente' : 'testes pendentes'}`}
-      </p>
-      {app.nextTask && <p className="text-sm text-white/70">Próximo: {app.nextTask}</p>}
+          {age != null && (
+            <span className={age > STALE_COMMIT_DAYS ? 'nw-warning' : ''} title={`Último commit em ${app.lastCommit}`}>
+              {age > STALE_COMMIT_DAYS && <AlertTriangle aria-label="Parado" className="mr-1 inline size-3.5" strokeWidth={2} />}
+              commit há {age} {age === 1 ? 'dia' : 'dias'}
+            </span>
+          )}
+        </div>
+      </div>
+      {app.status && <span className="nw-tag" data-tone={tone}>{app.status}</span>}
     </li>
   );
 }
 
-function TierList({ title, apps, withResume = false }: { title: string; apps: PortfolioApp[]; withResume?: boolean }) {
+const tiers = { foco: 'Foco', manutencao: 'Manutenção', gaveta: 'Gaveta', quarentena: 'Quarentena' } as const;
+type TierKey = keyof typeof tiers;
+
+export function PortfolioBoard({ apps, reportedAt, now }: { apps: PortfolioApp[]; reportedAt: number | null; now: number }) {
+  const [section, setSection] = useState<TierKey>('foco');
+  const visible = apps.filter((a) => a.tier === section).sort((a, b) => a.name.localeCompare(b.name));
+  const fronts = [...new Set(visible.map((a) => a.front ?? a.id))].sort();
   return (
-    <Section title={`${title} (${apps.length})`}>
-      {apps.length === 0 ? (
-        <p className="meta">Nenhum app.</p>
-      ) : (
-        <ul className="glass flex flex-col gap-2 p-4" aria-label={title}>
-          {apps.map((a) => (
-            <li key={a.id} className="flex flex-col gap-0.5">
-              <p className="flex items-baseline justify-between gap-2">
-                <span className="font-semibold">{a.name}</span>
-                <span className="meta">{a.openTasks} abertas</span>
-              </p>
-              {withResume && <p className="text-sm text-white/70">{a.resume ?? <span className="meta">Sem resume — anote como retomar.</span>}</p>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </Section>
+    <>
+      <div role="group" aria-label="Seção do portfólio" className="nw-switches">
+        {(Object.keys(tiers) as TierKey[]).map((tier) => (
+          <button key={tier} type="button" className="nw-control" aria-pressed={tier === section}
+            onClick={() => setSection(tier)}>{tiers[tier]}</button>
+        ))}
+      </div>
+      <section aria-label={tiers[section]} className="grid gap-2.5">
+        <div className="nw-note flex flex-wrap justify-between gap-1">
+          {section === 'foco' ? (
+            <span className={fronts.length > MAX_FRONTS ? 'text-err' : ''} aria-label="Frentes em foco">Foco {fronts.length}/{MAX_FRONTS}</span>
+          ) : <span>{visible.length} {visible.length === 1 ? 'app' : 'apps'}</span>}
+          {reportedAt != null && <span>Sincronizado {formatAgo(reportedAt, now)}</span>}
+        </div>
+        {!visible.length ? <p role="status" className="nw-note">Nenhum app em {tiers[section].toLocaleLowerCase('pt-BR')}.</p>
+          : section === 'foco' ? fronts.map((front) => {
+            const group = visible.filter((a) => (a.front ?? a.id) === front);
+            return (
+              <article key={front} aria-label={`Frente ${front}`}>
+                {group.length > 1 && <h2 className="nw-note mb-2">Frente {front}</h2>}
+                <ul className="grid gap-2">{group.map((a) => <AppLine key={a.id} app={a} now={now} />)}</ul>
+              </article>
+            );
+          }) : (
+            <ul className="grid gap-2" aria-label={tiers[section]}>
+              {visible.map((a) => <AppLine key={a.id} app={a} now={now} />)}
+            </ul>
+          )}
+      </section>
+    </>
   );
 }
 
-export function PortfolioBoard({ apps, reportedAt, now }: { apps: PortfolioApp[]; reportedAt: number | null; now: number }) {
-  const foco = apps.filter((a) => a.tier === 'foco');
-  const fronts = [...new Set(foco.map((a) => a.front ?? a.id))].sort();
-  const of = (tier: PortfolioApp['tier']) => apps.filter((a) => a.tier === tier).sort((a, b) => a.name.localeCompare(b.name));
-
+function RecentActivity() {
+  const activity = useActivity();
+  if (!activity) return null;
   return (
-    <div className="flex flex-col gap-8">
-      <Section
-        title="Foco"
-        aside={
-          <span className={`meta ${fronts.length > MAX_FRONTS ? 'text-err' : ''}`} aria-label="Frentes em foco">
-            Foco {fronts.length}/{MAX_FRONTS}
-            {reportedAt != null && ` · sincronizado ${formatAgo(reportedAt, now)}`}
-          </span>
-        }
-      >
-        {fronts.length === 0 ? (
-          <p className="meta">Nenhuma frente em foco.</p>
-        ) : (
-          <div className="grid gap-4 md:grid-cols-3">
-            {fronts.map((front) => (
-              <article key={front} aria-label={`Frente ${front}`} className="glass flex flex-col gap-3 p-5">
-                <h3 className="text-lg font-bold tracking-[-0.015em] capitalize">{front}</h3>
-                <ul className="flex flex-col gap-2">
-                  {foco
-                    .filter((a) => (a.front ?? a.id) === front)
-                    .map((a) => (
-                      <AppLine key={a.id} app={a} now={now} />
-                    ))}
-                </ul>
-              </article>
-            ))}
-          </div>
-        )}
-      </Section>
-      <div className="grid gap-6 md:grid-cols-3">
-        <TierList title="Manutenção" apps={of('manutencao')} />
-        <TierList title="Gaveta" apps={of('gaveta')} withResume />
-        <TierList title="Quarentena" apps={of('quarentena')} withResume />
-      </div>
-    </div>
+    <Section title="Atividade recente">
+      {!activity.notices.length ? <p className="nw-note">Nenhuma atualização nesta sessão.</p> :
+        <ol className="grid gap-1.5">
+          {activity.notices.slice(0, 4).map((notice) => (
+            <li key={notice.id} className="nw-card flex flex-wrap items-center gap-2 p-3">
+              <span aria-hidden className="size-2 shrink-0 rounded-full bg-ok" />
+              <span className="min-w-0 flex-[1_1_12rem]">{notice.subject} · {notice.title}</span>
+              <Link className="nw-link" to={notice.href} onClick={() => activity.markRead(notice.id)}>
+                {notice.kind === 'task' ? 'Abrir tarefa' : 'Abrir chat'}
+              </Link>
+            </li>
+          ))}
+        </ol>}
+    </Section>
   );
 }
 
@@ -150,8 +178,8 @@ function NodeRow({ node, byParent, depth }: { node: OpsNode; byParent: Map<strin
   const children = byParent.get(node.id) ?? [];
   return (
     <li>
-      <div className="flex flex-col gap-1 py-1.5" style={{ paddingLeft: depth * 16 }}>
-        <p className="flex items-center gap-2">
+      <div className="flex flex-col gap-1 py-1.5" style={{ paddingLeft: `min(${depth * 12}px, 15%)` }}>
+        <p className="flex flex-wrap items-center gap-2">
           <span aria-hidden className={`size-2 shrink-0 rounded-full ${STATUS_TONE[node.status] ?? 'bg-white/30'}`} />
           <span className="font-semibold">{node.name}</span>
           <span className="meta">{node.status}</span>
@@ -238,7 +266,7 @@ function OpsCards({ sections }: { sections: OpsView['sections'] }) {
   const procs = asList<QaProcess>(sections.processes?.value);
   const icon = 'size-4 text-white/60';
   return (
-    <div className="grid gap-4 md:grid-cols-3">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3">
       <Card title="Pod / GPU" icon={<Cpu className={icon} aria-hidden />}>
         {gpu?.ok && gpu.gpus?.length ? (
           gpu.gpus.map((g, i) => (
@@ -318,7 +346,7 @@ export function RunningNow({ ops, now }: { ops: OpsView | null; now: number }) {
   const alerts = (ops?.alerts ?? []).filter((a) => a.kind !== 'stale');
 
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-5">
       <Alerts alerts={alerts} />
       {panelOff && (
         <p role="status" className="glass flex items-center gap-2 px-4 py-3 text-white/80">
@@ -333,8 +361,8 @@ export function RunningNow({ ops, now }: { ops: OpsView | null; now: number }) {
         ) : (
           <ul className="flex flex-wrap gap-2">
             {working.map((a) => (
-              <li key={a.slug}>
-                <Link to={`/agents/${a.slug}`} className="glass inline-flex items-center gap-2 px-3 py-1.5 text-sm hover:border-white/25">
+              <li key={a.slug} className="min-w-0">
+                <Link to={`/agents/${a.slug}`} className="glass inline-flex max-w-full flex-wrap items-center gap-2 px-3 py-1.5 text-sm hover:border-white/25">
                   <span aria-hidden className="size-2 rounded-full bg-acc pulse-ring" /> {a.name}
                   {a.lastEvent && <span className="meta">· {a.lastEvent.message}</span>}
                 </Link>
@@ -374,10 +402,13 @@ export function CockpitView({ tab = 'portfolio', now: fixedNow }: { tab?: Cockpi
     `rounded-[9px] px-3 py-1.5 text-sm ${on ? 'bg-white/10 text-white' : 'text-white/60 hover:bg-white/5 hover:text-white'}`;
 
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-3xl font-light tracking-[-0.03em]">Cockpit</h1>
-        <nav aria-label="Abas do cockpit" className="flex gap-1">
+    <div className="nw-page">
+      <header className="nw-heading">
+        <div>
+          <h1>{tab === 'portfolio' ? 'Portfólio' : 'Em execução'}</h1>
+          {tab === 'portfolio' && <p className="nw-note">Veja o que está em foco e o que exige atenção.</p>}
+        </div>
+        <nav aria-label="Abas do cockpit" className="nw-switches">
           <Link to="/" aria-current={tab === 'portfolio' ? 'page' : undefined} className={tabClass(tab === 'portfolio')}>
             Portfólio
           </Link>
@@ -387,16 +418,23 @@ export function CockpitView({ tab = 'portfolio', now: fixedNow }: { tab?: Cockpi
         </nav>
       </header>
       {tab === 'portfolio' ? (
-        portfolio.error ? (
+        portfolio.error && !portfolio.data ? (
           <p className="glass px-4 py-3 text-err">{portfolio.error}</p>
         ) : portfolio.data && portfolio.data.apps.length > 0 ? (
-          <PortfolioBoard apps={portfolio.data.apps} reportedAt={portfolio.data.reportedAt} now={now} />
+          <>
+            {portfolio.error && <p role="alert" className="text-err">{portfolio.error}</p>}
+            <PortfolioBoard apps={portfolio.data.apps} reportedAt={portfolio.data.reportedAt} now={now} />
+          </>
         ) : (
-          !portfolio.loading && <p className="meta">Nada sincronizado ainda. Rode `node scripts/cockpit-sync.mjs --once`.</p>
+          portfolio.loading ? <LoadingRows label="Carregando portfólio" /> : <p className="meta">Nada sincronizado ainda. Rode `node scripts/cockpit-sync.mjs --once`.</p>
         )
       ) : (
-        <RunningNow ops={ops.data} now={now} />
+        <>
+          {ops.error && <p role="alert" className="text-err">{ops.error}</p>}
+          {ops.loading ? <LoadingRows label="Carregando execução" /> : <RunningNow ops={ops.data} now={now} />}
+        </>
       )}
+      {tab === 'portfolio' && <RecentActivity />}
     </div>
   );
 }
