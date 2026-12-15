@@ -11,6 +11,7 @@
 // --history    recent messages sent as context. Default: 20
 // --timeout    seconds before giving up on one answer. Default: 600
 // --allow      extra --allowedTools for claude, e.g. "mcp__agent-hub__board_list,Read"
+//              (mcp__agent-hub__chat_file, which opens chat images and audio, is always allowed)
 // HUB_URL and AGENT_HUB_TOKEN work in place of --hub and --token.
 
 import { spawn } from 'node:child_process';
@@ -74,7 +75,9 @@ function runClaude(prompt) {
   return new Promise((resolve, reject) => {
     const cliArgs = ['-p', '--output-format', 'text'];
     if (agentName) cliArgs.push('--agent', agentName);
-    if (typeof args.allow === 'string') cliArgs.push('--allowedTools', args.allow);
+    // Opening a chat attachment only reads, so the agent may always do it.
+    const allow = ['mcp__agent-hub__chat_file', ...(typeof args.allow === 'string' ? args.allow.split(',') : [])];
+    cliArgs.push('--allowedTools', allow.join(','));
     const child = spawn(claudeBin, cliArgs, { cwd, shell: process.platform === 'win32', windowsHide: true });
     let out = '';
     let err = '';

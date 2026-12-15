@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import type { ChatAuthorKind, ChatMessage } from '../shared/types';
+import type { ChatAttachment, ChatAuthorKind, ChatMessage } from '../shared/types';
+import { MAX_ATTACHMENTS, resolveAttachments } from './chat-media';
 
 export interface ChatMessageRow {
   id: number;
@@ -9,6 +10,7 @@ export interface ChatMessageRow {
   text: string;
   mentions: string;
   reply_to: number | null;
+  attachments: string;
   at: number;
 }
 
@@ -18,10 +20,14 @@ export interface ChatAuthor {
   name: string;
 }
 
-export const NewChatMessage = z.object({
-  text: z.string().trim().min(1).max(8000),
-  replyTo: z.number().int().positive().nullable().optional(),
-});
+export const NewChatMessage = z
+  .object({
+    text: z.string().trim().max(8000).default(''),
+    replyTo: z.number().int().positive().nullable().optional(),
+    /** Keys returned by an upload (chat/<uuid>/<name>). */
+    attachments: z.array(z.string()).max(MAX_ATTACHMENTS).default([]),
+  })
+  .refine((m) => m.text.length > 0 || m.attachments.length > 0, { message: 'Escreva algo ou anexe um arquivo', path: ['text'] });
 
 export const ChatQuery = z.object({
   after: z.coerce.number().int().min(0).optional(),
@@ -40,6 +46,7 @@ export function toChat(row: ChatMessageRow): ChatMessage {
     text: row.text,
     mentions: JSON.parse(row.mentions) as string[],
     replyTo: row.reply_to,
+    attachments: JSON.parse(row.attachments ?? '[]') as ChatAttachment[],
     at: row.at,
   };
 }
@@ -60,16 +67,34 @@ export async function resolveMentions(db: D1Database, text: string): Promise<str
   return candidates.filter((c) => known.has(c));
 }
 
-export async function postChat(db: D1Database, author: ChatAuthor, input: z.infer<typeof NewChatMessage>, now: number): Promise<ChatMessage> {
+export async function postChat(
+  db: D1Database,
+  author: ChatAuthor,
+  input: { text: string; replyTo?: number | null },
+  now: number,
+  attachments: ChatAttachment[] = [],
+): Promise<ChatMessage> {
   const mentions = await resolveMentions(db, input.text);
   const row = await db
     .prepare(
-      `INSERT INTO chat_messages (author_kind, author, author_name, text, mentions, reply_to, at)
-       VALUES (?, ?, ?, ?, ?, (SELECT id FROM chat_messages WHERE id = ?), ?) RETURNING *`,
+      `INSERT INTO chat_messages (author_kind, author, author_name, text, mentions, reply_to, attachments, at)
+       VALUES (?, ?, ?, ?, ?, (SELECT id FROM chat_messages WHERE id = ?), ?, ?) RETURNING *`,
     )
-    .bind(author.kind, author.id, author.name, input.text, JSON.stringify(mentions), input.replyTo ?? null, now)
+    .bind(author.kind, author.id, author.name, input.text, JSON.stringify(mentions), input.replyTo ?? null, JSON.stringify(attachments), now)
     .first<ChatMessageRow>();
   return toChat(row!);
+}
+
+/** A new message with its attachments checked against storage first. */
+export async function sendChat(
+  env: { DB: D1Database; DESIGNS: R2Bucket },
+  author: ChatAuthor,
+  input: z.infer<typeof NewChatMessage>,
+  now: number,
+): Promise<{ message: ChatMessage } | { error: string }> {
+  const attachments = await resolveAttachments(env.DESIGNS, input.attachments);
+  if (!Array.isArray(attachments)) return attachments;
+  return { message: await postChat(env.DB, author, input, now, attachments) };
 }
 
 /** Newest page by default; `after` reads forward (a listener catching up), `before` reads back. */

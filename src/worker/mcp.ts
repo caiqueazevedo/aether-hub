@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { TASK_STATUSES } from '../shared/types';
 import { insertTask, listTasks, NewTask, TaskPatch, taskSignal, toTask, updateTask } from './backlog';
-import { ChatQuery, listChat, NewChatMessage, postChat } from './chat';
+import type { ChatMessage } from '../shared/types';
+import { ChatQuery, listChat, NewChatMessage, sendChat } from './chat';
+import { isChatKey, MAX_ATTACHMENTS, storeMedia } from './chat-media';
 import type { AgentRow, Bindings, TaskRow } from './env';
 import { fleetRoom, pushToFleet } from './fleet-room';
 import { touchAgent } from './presence';
@@ -22,6 +24,8 @@ interface McpContext {
   env: Bindings;
   ctx: { waitUntil(promise: Promise<unknown>): void };
   agent: AgentRow;
+  /** Where this hub answers, to hand agents full links to chat files. */
+  origin: string;
 }
 
 interface Tool {
@@ -32,6 +36,41 @@ interface Tool {
 }
 
 class ToolError extends Error {}
+
+/** A tool answer that is already MCP content (an image or audio to look at), not JSON to wrap. */
+class RawContent {
+  constructor(readonly content: Record<string, unknown>[]) {}
+}
+
+/** Files an agent sends inline. Bigger ones go through POST /ingest/chat/uploads. */
+export const MAX_INLINE_BYTES = 10 * 1024 * 1024;
+/** Images and audio up to this size come back as content the model can see or hear; bigger ones as a link. */
+export const MAX_READ_BYTES = 5 * 1024 * 1024;
+
+const InlineFiles = z
+  .array(z.object({ name: z.string().min(1).max(200), type: z.string().max(100).default(''), data: z.string().min(1) }))
+  .max(MAX_ATTACHMENTS)
+  .default([]);
+
+function withLinks(messages: ChatMessage[], origin: string) {
+  return messages.map((m) => ({ ...m, attachments: m.attachments.map((a) => ({ ...a, url: `${origin}/ingest/chat/files/${a.key}` })) }));
+}
+
+function decodeBase64(data: string): Uint8Array {
+  const clean = data.replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+  if (clean.length > Math.ceil(MAX_INLINE_BYTES / 3) * 4 + 4) throw new ToolError(`Arquivo inline passa de ${MAX_INLINE_BYTES / 1024 / 1024} MB; use POST /ingest/chat/uploads`);
+  try {
+    return Uint8Array.from(atob(clean), (ch) => ch.charCodeAt(0));
+  } catch {
+    throw new ToolError('Arquivo inline: "data" precisa ser base64');
+  }
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
 
 const statusList = { type: 'array', items: { type: 'string', enum: [...TASK_STATUSES] } };
 
@@ -59,25 +98,73 @@ const TOOLS: Tool[] = [
         limit: { type: 'integer', minimum: 1, maximum: 200, default: 30 },
       },
     },
-    run: async (input, c) => listChat(c.env.DB, parse(ChatQuery, { limit: 30, ...input })),
+    run: async (input, c) => {
+      const page = await listChat(c.env.DB, parse(ChatQuery, { limit: 30, ...input }));
+      return { ...page, messages: withLinks(page.messages, c.origin) };
+    },
   },
   {
     name: 'chat_post',
-    description: 'Envia uma mensagem no chat geral, assinada por este agente. Use @slug para chamar outro agente.',
+    description:
+      'Envia uma mensagem no chat geral, assinada por este agente. Use @slug para chamar outro agente. Pode levar imagem, video ou audio: em "files" (base64, ate 10 MB cada) ou em "attachments" (chaves devolvidas por POST /ingest/chat/uploads).',
     inputSchema: {
       type: 'object',
       properties: {
-        text: { type: 'string', minLength: 1, maxLength: 8000 },
+        text: { type: 'string', maxLength: 8000 },
         replyTo: { type: 'integer', description: 'Id da mensagem que esta respondendo.' },
+        files: {
+          type: 'array',
+          maxItems: MAX_ATTACHMENTS,
+          description: 'Imagem (png, jpg, webp, gif), video (mp4, webm, mov) ou audio (mp3, m4a, ogg, wav) em base64.',
+          items: {
+            type: 'object',
+            properties: { name: { type: 'string', description: 'Ex.: grafico.png' }, type: { type: 'string', description: 'Ex.: image/png' }, data: { type: 'string', description: 'Conteudo em base64' } },
+            required: ['name', 'data'],
+          },
+        },
+        attachments: { type: 'array', maxItems: MAX_ATTACHMENTS, items: { type: 'string' }, description: 'Chaves de arquivos ja enviados (chat/<id>/<nome>).' },
       },
-      required: ['text'],
     },
     run: async (input, c) => {
+      const { files: rawFiles, ...rest } = input;
+      const files = parse(InlineFiles, rawFiles ?? []);
+      const keys = Array.isArray(rest.attachments) ? [...(rest.attachments as unknown[])] : [];
+      for (const f of files) {
+        const bytes = decodeBase64(f.data);
+        const stored = await storeMedia(c.env.DESIGNS, f.name, f.type, bytes, bytes.byteLength);
+        if (!stored.ok) throw new ToolError(`${f.name}: ${stored.error}`);
+        keys.push(stored.attachment.key);
+      }
       const now = Date.now();
-      const message = await postChat(c.env.DB, { kind: 'agent', id: c.agent.slug, name: c.agent.name }, parse(NewChatMessage, input), now);
+      const sent = await sendChat(c.env, { kind: 'agent', id: c.agent.slug, name: c.agent.name }, parse(NewChatMessage, { ...rest, attachments: keys }), now);
+      if ('error' in sent) throw new ToolError(sent.error);
+      const { message } = sent;
       await touchAgent(c.env.DB, c.agent.id, now);
       pushToFleet(c.ctx, c.env, async () => [{ kind: 'chat', message }]);
-      return { message };
+      return { message: withLinks([message], c.origin)[0] };
+    },
+  },
+  {
+    name: 'chat_file',
+    description:
+      'Abre um anexo do chat (a "key" de um item de attachments). Imagem e audio de ate 5 MB voltam como conteudo para voce ver ou ouvir; video e arquivos maiores voltam como link, que se baixa com o mesmo token Bearer.',
+    inputSchema: { type: 'object', properties: { key: { type: 'string', description: 'Ex.: chat/<id>/foto.png' } }, required: ['key'] },
+    run: async (input, c) => {
+      const key = typeof input.key === 'string' ? input.key : '';
+      if (!isChatKey(key)) throw new ToolError('Anexo nao encontrado');
+      const head = await c.env.DESIGNS.head(key);
+      if (!head) throw new ToolError('Anexo nao encontrado');
+      const type = head.httpMetadata?.contentType ?? 'application/octet-stream';
+      const url = `${c.origin}/ingest/chat/files/${key}`;
+      const info = { key, type, size: head.size, url };
+      const kind = type.split('/')[0];
+      if ((kind !== 'image' && kind !== 'audio') || head.size > MAX_READ_BYTES) {
+        return new RawContent([{ type: 'text', text: JSON.stringify({ ...info, note: 'Baixe pelo link com o header Authorization: Bearer <seu token>.' }) }]);
+      }
+      const object = await c.env.DESIGNS.get(key);
+      if (!object) throw new ToolError('Anexo nao encontrado');
+      const data = toBase64(new Uint8Array(await object.arrayBuffer()));
+      return new RawContent([{ type: kind, data, mimeType: type }, { type: 'text', text: JSON.stringify(info) }]);
     },
   },
   {
@@ -147,7 +234,7 @@ const TOOLS: Tool[] = [
 ];
 
 const INSTRUCTIONS =
-  'Agent Hub do Caique: um chat geral onde pessoas e agentes conversam, a lista de quem esta conectado e o quadro de tarefas. Leia o chat antes de responder. Nao precisa assinar as mensagens: o hub sabe quem voce e pelo token.';
+  'Agent Hub do Caique: um chat geral onde pessoas e agentes conversam, a lista de quem esta conectado e o quadro de tarefas. Leia o chat antes de responder. Nao precisa assinar as mensagens: o hub sabe quem voce e pelo token. Mensagens podem trazer imagem, video ou audio em "attachments": abra com chat_file e envie os seus em chat_post.';
 
 function ok(id: RpcRequest['id'], result: unknown): RpcResponse {
   return { jsonrpc: '2.0', id: id ?? null, result };
@@ -183,6 +270,7 @@ async function handle(req: RpcRequest, c: McpContext): Promise<RpcResponse | nul
       const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
       try {
         const result = await tool.run(args, c);
+        if (result instanceof RawContent) return ok(req.id, { content: result.content });
         return ok(req.id, { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result });
       } catch (err) {
         if (err instanceof ToolError) return ok(req.id, { content: [{ type: 'text', text: err.message }], isError: true });

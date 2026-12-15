@@ -253,3 +253,18 @@ button.nw-member:hover { background: var(--nw-surface); }
   .nw-sheet[open], .nw-new button, .nw-project, .nw-task { animation: nw-arrive .16s ease-out; }
   @keyframes nw-arrive { from { opacity: .6; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 }
+
+/* Chat media: what a message carries and what the composer is about to send. */
+.nw-media { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .4rem; }
+.nw-media li { max-width: min(100%, 22rem); }
+.nw-media img { display: block; max-height: 18rem; max-width: 100%; border-radius: .5rem; border: 1px solid var(--nw-line); object-fit: contain; background: var(--nw-well); }
+.nw-media video { display: block; width: min(100%, 22rem); max-height: 18rem; border-radius: .5rem; background: #000; }
+.nw-media-audio { width: min(100%, 20rem); }
+.nw-media audio { display: block; width: 100%; }
+.nw-pending { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .45rem; }
+.nw-pending li { display: flex; align-items: center; gap: .5rem; max-width: 15rem; padding: .3rem .45rem; border: 1px solid var(--nw-line); border-radius: .5rem; background: var(--nw-well); font-size: .8125rem; }
+.nw-pending li.is-error { border-color: var(--err, #f87171); }
+.nw-pending img { width: 2.25rem; height: 2.25rem; object-fit: cover; border-radius: .3rem; }
+.nw-icon { display: inline-flex; align-items: center; gap: .35rem; padding-inline: .6rem; }
+.nw-recording { border-color: var(--err, #f87171); color: var(--err, #f87171); }
+.nw-room.is-dragging { outline: 2px dashed var(--acc-strong); outline-offset: -4px; }

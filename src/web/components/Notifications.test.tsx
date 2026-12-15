@@ -25,7 +25,7 @@ class Socket {
 const me = 'me@example.com';
 const message = (id: number): ChatMessage => ({
   id, authorKind: 'agent', author: 'gerente', authorName: 'Gerente', at: id, replyTo: null,
-  text: 'Texto que não deve ser exibido no aviso', mentions: [],
+  text: 'Texto que não deve ser exibido no aviso', mentions: [], attachments: [],
 });
 const task = { id: 'T-042', title: 'Ajustar os avisos', project: 'agent-hub', status: 'testing' } as BoardTask;
 const moved: FleetMessage = {
