@@ -318,7 +318,7 @@ describe('AuditReportView', () => {
     expect(within(screen.getByRole('region', { name: 'Alertas AdSense' })).getByText('ads.txt não publicado')).toBeTruthy();
     expect(screen.queryByRole('region', { name: /Detalhes de/ })).toBeNull();
 
-    await userEvent.click(screen.getByRole('button', { name: /^SEO/ }));
+    await userEvent.click(within(screen.getByRole('region', { name: 'Categorias' })).getByRole('button', { name: /^SEO/ }));
     expect(screen.getByRole('region', { name: 'Detalhes de SEO' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Vetos AdSense' })).toBeNull();
   });
