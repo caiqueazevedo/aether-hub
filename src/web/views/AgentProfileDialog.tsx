@@ -5,6 +5,8 @@ import { usePresence } from '../hooks/chat';
 import { useFleetSignal } from '../hooks/fleet-socket';
 import { useReducedMotion } from '../hooks/reduced-motion';
 import { api } from '../lib/api';
+import { profileVisual } from '../lib/agent-profile-visual';
+import { AgentProfileVideo } from './AgentProfileVideo';
 import { Avatar, LoadingRows, Sheet } from './WorkspaceParts';
 import './agent-profile.css';
 
@@ -130,13 +132,10 @@ function Profile({ slug, onClose }: Props) {
     });
   }
 
-  const state = profile?.activity && profile.activity.expiresAt > Date.now() ? profile.activity.state : null;
-  const clip = state && profile?.clips[state];
-  const decision = state === 'waiting' && profile?.activity?.source === 'decision';
-  // A listener socket is optional for MCP reports. A decision alone does not imply a live agent.
-  const signal = state && (profile?.activity?.live ?? !decision);
-  const active = clip && (agent?.online || signal) && !reduce && failed !== clip.id;
-  const photo = profile?.photos.find(p => p.id === profile.primaryPhotoId) ?? profile?.photos[0];
+  const { activity: current, live: signal, clip, idleFallback, photo } = profileVisual(profile, agent?.online);
+  const state = current?.state;
+  const decision = state === 'waiting' && current?.source === 'decision';
+  const active = clip && !reduce && failed !== clip.id;
   const activity = decision ? 'Aguardando você' : state ? labels[state] : 'Sem atividade recente';
 
   return <Sheet title="Perfil do agente" onClose={onClose} locked={busy}>
@@ -154,7 +153,7 @@ function Profile({ slug, onClose }: Props) {
           <div className="ah-portrait">
             {photo && badPhoto !== photo.id ? <img src={photo.url} alt={profile.name} onError={() => setBadPhoto(photo.id)} /> : <Avatar agent={agent} name={slug} />}
             {clip && active && !paused && !hidden && !preview &&
-              <video key={clip.id} src={clip.url} muted autoPlay loop playsInline aria-hidden onError={() => setFailed(clip.id)} />}
+              <AgentProfileVideo key={clip.id} clip={clip} onUnavailable={() => setFailed(clip.id)} />}
             <span>{activity}</span>
             {active && <button className="nw-control" aria-label={paused ? 'Retomar animação' : 'Pausar animação'}
               onClick={() => setPaused(!paused)}>{paused ? <Play size={16} /> : <Pause size={16} />}</button>}
@@ -165,7 +164,7 @@ function Profile({ slug, onClose }: Props) {
           </div>
           <div className="ah-activity" role="status">
             <Activity size={18} aria-hidden /><div><strong>{activity}</strong>
-              <p className="nw-note">@{slug} · {clip && failed === clip.id ? 'Vídeo indisponível' : active && !paused ? 'Vídeo por atividade' : photo && badPhoto !== photo.id ? 'Foto do perfil' : 'Avatar padrão'}</p>
+              <p className="nw-note">@{slug} · {clip && failed === clip.id ? 'Vídeo indisponível' : active && !paused ? (idleFallback ? 'Vídeo padrão: Ocioso' : 'Vídeo por atividade') : photo && badPhoto !== photo.id ? 'Foto do perfil' : 'Avatar padrão'}</p>
             </div>
           </div>
         </> : <form onSubmit={e => {
@@ -195,16 +194,16 @@ function Profile({ slug, onClose }: Props) {
               </div>}
             </div>)}
           </div>
-          {editing && <>
+          {(editing || Object.keys(profile.clips).length > 0) && <>
             <h4>Vídeos por atividade</h4>
             <p className="nw-note">MP4 ou WebM · 5 a 10 s · reprodução sem som</p>
-            {AGENT_ACTIVITY_STATES.map(key => {
+            {AGENT_ACTIVITY_STATES.filter(key => editing || profile.clips[key]).map(key => {
               const media = profile.clips[key];
               return <div key={key} className="ah-profile-row ah-clip">
                 <strong>{labels[key]}</strong>
                 {media && <button className="nw-control" aria-label={'Ver vídeo: ' + labels[key]} onClick={() => setPreview(media)}><Play size={15} /></button>}
-                <Picker state={key} title={media ? 'Trocar' : 'Adicionar'} upload={upload} />
-                {media && <button className="nw-control" aria-label={'Remover vídeo: ' + labels[key]} onClick={() => setRemove(media)}><Trash2 size={15} /></button>}
+                {editing && <Picker state={key} title={media ? 'Trocar' : 'Adicionar'} upload={upload} />}
+                {editing && media && <button className="nw-control" aria-label={'Remover vídeo: ' + labels[key]} onClick={() => setRemove(media)}><Trash2 size={15} /></button>}
               </div>;
             })}
           </>}
