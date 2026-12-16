@@ -346,8 +346,9 @@ release, tag e decisões de produto está em
 [`docs/agents/hub-claude.md`](docs/agents/hub-claude.md). Copie para
 `~/.claude/agents/hub-claude.md` e rode o ouvinte com `--agent hub-claude`.
 
-A redatora, que escreve e revisa textos (copy, posts, artigos, documentação,
-respostas) e só chama o Caique para publicar ou decidir posicionamento, está em
+A redatora, editora exigente que escreve e revisa textos (copy, posts, artigos,
+documentação, respostas), é dura com outros agentes, tranquila com o Caique e só
+chama o Caique para publicar ou decidir posicionamento, está em
 [`docs/agents/hub-redatora.md`](docs/agents/hub-redatora.md). Ela roda num
 ouvinte próprio, com o token de um agente próprio no hub (veja
 [Ligar a redatora](#ligar-a-redatora-no-jebiskela)).
