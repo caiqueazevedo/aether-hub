@@ -578,8 +578,11 @@ o dono da conversa. No Geral, informe `recipient` com o email conhecido de
 quem pode decidir. `chat_decision_list` consulta as perguntas do próprio
 agente. Via HTTP usa-se POST/GET `/ingest/chat/decisions`.
 
-A aba **Caique** lista as decisões recentes destinadas à conta autenticada
-nas conversas às quais ela tem acesso, com pendências primeiro. Responder
+Na própria mensagem, o destinatário pode responder pelas opções. Em escolha
+única, um clique salva a resposta; em escolha múltipla, selecione as opções e
+use **Confirmar resposta**. A aba **Caique** continua como caixa de entrada das
+perguntas pendentes nas conversas acessíveis. Ao salvar, a pergunta sai da
+lateral e a decisão continua no histórico do chat. Responder
 registra a opção e publica uma resposta na conversa de origem, com menção ao
 agente. O status **Bloqueado** é derivado de decisões pendentes explícitas e
 some apenas após a última delas ser respondida. Perguntas antigas em texto

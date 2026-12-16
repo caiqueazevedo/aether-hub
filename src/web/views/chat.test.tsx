@@ -448,10 +448,63 @@ it('responde pela aba Caique, atualiza o contexto e retira o bloqueio da tarefa'
   await user.click(within(area).getByRole('tab', { name: /Caique/ }));
   await user.click(await within(area).findByRole('radio', { name: 'Continuar' }));
   await user.click(within(area).getByRole('button', { name: 'Responder' }));
-  expect(await within(area).findByText('Respondida')).toBeInTheDocument();
+  expect(await within(area).findByText('Nenhuma pergunta pendente.')).toBeInTheDocument();
   expect(await screen.findByText('Decisão registrada: Continuar')).toBeInTheDocument();
   expect(calls).toContainEqual({ method: 'POST', url: '/api/chat/decisions/q1/answer', body: { selection: [0] } });
   await user.click(within(area).getByRole('tab', { name: 'Maya' }));
   expect(await within(area).findByText('Em progresso', { exact: true })).toBeInTheDocument();
   expect(within(area).queryByText('Bloqueado', { exact: true })).not.toBeInTheDocument();
+});
+
+it.each([false, true])('salva decisões na mensagem e atualiza a aba Caique (múltipla: %s)', async (multiple) => {
+  const question = { id: 'q1', question: 'Qual opção seguir?', options: ['Aprovo', 'Com ajustes'], multiple,
+    selection: null, questionMessageId: 41, issue: null, askedBy: { slug: 'gerente', name: 'Gerente' },
+    createdAt: Date.now(), answeredAt: null, answerMessageId: null };
+  const calls = serve([
+    msg({ id: 41, authorKind: 'agent', author: 'gerente', authorName: 'Gerente', text: 'Decisão: 1. Aprovo' }),
+    msg({ id: 42, authorKind: 'agent', author: 'gerente', authorName: 'Gerente', text: '1. Opção sem decisão estruturada' }),
+  ], undefined, { blockers: [], questions: [question] });
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  const card = await screen.findByRole('group', { name: question.question });
+  const choice = within(card).getByRole('button', { name: 'Aprovo' });
+  await user.click(choice);
+  if (multiple) {
+    expect(calls.some(call => call.url.includes('/answer'))).toBe(false);
+    await user.click(within(card).getByRole('button', { name: 'Com ajustes' }));
+    await user.click(within(card).getByRole('button', { name: 'Confirmar resposta' }));
+  }
+  expect(await within(card).findByText('Resposta salva')).toBeInTheDocument();
+  expect(choice).toHaveAttribute('aria-pressed', 'true');
+  await user.click(choice);
+  expect(calls.filter(call => call.url.includes('/answer'))).toEqual([
+    { method: 'POST', url: '/api/chat/decisions/q1/answer', body: { selection: multiple ? [0, 1] : [0] } },
+  ]);
+  expect(await screen.findByText('Decisão registrada: Aprovo')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Opção sem decisão estruturada' })).not.toBeInTheDocument();
+  const area = screen.getByRole('region', { name: 'Planos de tarefas dos agentes' });
+  await user.click(within(area).getByRole('tab', { name: 'Caique' }));
+  expect(await within(area).findByText('Nenhuma pergunta pendente.')).toBeInTheDocument();
+});
+
+it('exibe a escolha já salva e mantém as opções não escolhidas visíveis após reabrir o chat', async () => {
+  const question = {
+    id: 'q-anterior', question: 'Qual acesso?', options: ['Exportar CSV', 'Conta de leitura', 'Decidir depois'], multiple: false,
+    selection: [1], questionMessageId: 41, issue: null, askedBy: { slug: 'gerente', name: 'Gerente' },
+    createdAt: 1, answeredAt: 2, answerMessageId: 42,
+  };
+  const calls = serve([msg({ id: 41, authorKind: 'agent', text: 'Qual acesso?' })], undefined,
+    { blockers: [], questions: [question] });
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  const card = await screen.findByRole('group', { name: question.question });
+  expect(card).toHaveAttribute('data-answered', 'true');
+  for (const [i, option] of question.options.entries()) {
+    const button = within(card).getByRole('button', { name: option, pressed: i === 1 });
+    expect(button).toBeVisible();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button.querySelector('svg') !== null).toBe(i === 1);
+    await user.click(button);
+  }
+  expect(calls.some(call => call.url.includes('/answer'))).toBe(false);
 });

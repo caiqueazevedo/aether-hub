@@ -1,7 +1,7 @@
 import { ArrowDown, ChevronDown, ChartBar, ListChecks, CornerDownRight, Film, Hash, ListTodo, Mic, Music, PencilLine, Paperclip, Reply, Send, Square, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
-import type { AgentPresence, ChatAttachment, ChatCardDraft, ChatIssue, ChatIssueAttachment, ChatMediaKind, ChatMessage, ChatRoom, NewChatIssueInput, Presence } from '../../shared/types';
+import type { AgentPresence, ChatAttachment, ChatCardDraft, ChatDecision, ChatIssue, ChatIssueAttachment, ChatMediaKind, ChatMessage, ChatRoom, NewChatIssueInput, Presence } from '../../shared/types';
 import { useChat, usePresence } from '../hooks/chat';
 import { api } from '../lib/api';
 import {
@@ -16,6 +16,7 @@ import { ChatCardMessage } from './ChatCardMessage';
 import { IssueCreateDialog, IssueDetailDialog } from './ChatIssueDialogs';
 import { IssueDraftReferences, IssueReferenceProvider } from './IssueReferences';
 import { useChatAgentPlans } from './ChatAgentPlans';
+import { ChatDecisionMessage } from './ChatDecisionMessage';
 import { ChatDecisionTabs } from './ChatDecisionTabs';
 import { useChatDecisions } from '../hooks/chat-decisions';
 import { useFleetSignal } from '../hooks/fleet-socket';
@@ -47,8 +48,9 @@ function Attachments({ list, roomId }: { list: ChatAttachment[]; roomId?: string
   );
 }
 
-function MessageRow({ message, replied, me, agent, onReply, day }: {
+function MessageRow({ message, replied, me, agent, onReply, day, decision, onAnswer }: {
   message: ChatMessage; replied?: ChatMessage; me?: string; agent?: AgentPresence; onReply(): void; day?: string;
+  decision?: ChatDecision; onAnswer(id: string, selection: number[]): Promise<void>;
 }) {
   const mine = message.authorKind === 'human' && message.author === me;
   return (
@@ -70,7 +72,8 @@ function MessageRow({ message, replied, me, agent, onReply, day }: {
               <span className="truncate">{replied ? `${replied.authorName}: ${previewText(replied)}` : 'Ver mensagem anterior'}</span>
             </Link>
           )}
-          {message.text && <ChatMarkdown text={message.text} mentions={message.mentions} />}
+          {decision ? <ChatDecisionMessage key={decision.id} item={decision} onAnswer={onAnswer} />
+            : message.text && <ChatMarkdown text={message.text} mentions={message.mentions} />}
           {message.card && <ChatCardMessage messageId={message.id} roomId={message.roomId} card={message.card} />}
           <Attachments list={message.attachments} roomId={message.roomId} />
           <button type="button" onClick={onReply} className="nw-link nw-reply" aria-label={`Responder a ${message.authorName}`}>
@@ -524,7 +527,10 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
   async function answerPanelDecision(id: string, selection: number[]) {
     const question = decisions.data?.questions.find((entry) => entry.id === id);
     if (!question) throw new Error('Essa pergunta não está mais disponível.');
-    const result = await api.answerChatDecision(id, selection, question.roomId);
+    const result = await api.answerChatDecision(id, selection, question.roomId).catch((error: unknown) => {
+      decisions.reload();
+      throw error;
+    });
     decisions.record(result.decision);
     if (result.message && result.message.roomId === roomId) chat.append(result.message);
     decisions.reload();
@@ -544,6 +550,11 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
     update({ ...draft, text: next });
     if (peopleMenu.current) peopleMenu.current.open = false;
     requestAnimationFrame(() => input.current?.focus());
+  }
+
+  const byQuestionMessage = new Map<number, ChatDecision>();
+  for (const item of decisions.data?.questions ?? []) {
+    if (item.roomId === roomId && item.questionMessageId !== undefined) byQuestionMessage.set(item.questionMessageId, item);
   }
 
   const panelProps = {
@@ -622,6 +633,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
                 const day = localDate(m.at);
                 return <MessageRow key={m.id} message={m} replied={m.replyTo ? byId.get(m.replyTo) : undefined}
                   day={!i || day !== localDate(chat.messages[i - 1].at) ? day : undefined}
+                  decision={byQuestionMessage.get(m.id)} onAnswer={answerPanelDecision}
                   me={me} agent={m.authorKind === 'agent' ? agents.get(m.author) : undefined}
                   onReply={() => { update({ ...draft, replyTo: m }); input.current?.focus(); }} />;
               })}

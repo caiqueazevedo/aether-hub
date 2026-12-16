@@ -55,13 +55,19 @@ describe('decisões e bloqueios no chat', () => {
     const two = await ask(b.token, { roomId, issueId: issue.id, multiple: true, options: ['A', 'B', 'C'] });
     expect((await readIssue(issue.id, roomId))).toMatchObject({ status: 'blocked', blockingDecisions: 2 });
     expect((await panel(roomId)).blockers).toHaveLength(2);
+    expect(one.questionMessageId).toEqual(expect.any(Number));
+    expect(two.questionMessageId).not.toBe(one.questionMessageId);
+    expect((await panel(roomId)).questions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: one.id, questionMessageId: one.questionMessageId }),
+      expect.objectContaining({ id: two.id, questionMessageId: two.questionMessageId }),
+    ]));
     expect((await answer(one.id, [0, 1], roomId)).status).toBe(400);
 
     const first = await answer(one.id, [1], roomId);
     expect(first.status).toBe(200);
     const f = await first.json() as { decision: ChatDecision; message: ChatMessage };
     expect(f.decision.selection).toEqual([1]);
-    expect(f.message).toMatchObject({ roomId, authorKind: 'human', mentions: [a.slug], replyTo: expect.any(Number) });
+    expect(f.message).toMatchObject({ roomId, authorKind: 'human', mentions: [a.slug], replyTo: one.questionMessageId });
     expect(f.message.text).toContain('#ISS-' + issue.id);
     expect((await readIssue(issue.id, roomId))?.blockingDecisions).toBe(1);
 

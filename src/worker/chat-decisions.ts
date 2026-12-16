@@ -34,12 +34,15 @@ interface DecisionRow {
   agent_name: string;
   created_at: number;
   answered_at: number | null;
+  question_message_id: number | null;
   answer_message_id: number | null;
 }
 
 const fields = `SELECT d.*, i.title AS issue_title, a.slug AS agent_slug, a.name AS agent_name,
-  m.id AS answer_message_id FROM chat_decisions d JOIN agents a ON a.id = d.agent_id
-  LEFT JOIN chat_issues i ON i.id = d.issue_id LEFT JOIN chat_messages m ON m.decision_answered = d.id`;
+  q.id AS question_message_id, m.id AS answer_message_id FROM chat_decisions d JOIN agents a ON a.id = d.agent_id
+  LEFT JOIN chat_issues i ON i.id = d.issue_id
+  LEFT JOIN chat_messages q ON q.decision_asked = d.id
+  LEFT JOIN chat_messages m ON m.decision_answered = d.id`;
 
 function toDecision(row: DecisionRow): ChatDecision {
   return {
@@ -49,6 +52,7 @@ function toDecision(row: DecisionRow): ChatDecision {
     issue: row.issue_id && row.issue_title ? { id: row.issue_id, title: row.issue_title } : null,
     askedBy: { slug: row.agent_slug, name: row.agent_name },
     createdAt: row.created_at, answeredAt: row.answered_at, answerMessageId: row.answer_message_id,
+    ...(row.question_message_id !== null ? { questionMessageId: row.question_message_id } : {}),
   };
 }
 
