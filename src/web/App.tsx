@@ -21,6 +21,7 @@ const ConnectionsView = lazy(() => import('./views/ConnectionsView').then((modul
 const CockpitView = lazy(() => import('./views/CockpitView').then((module) => ({ default: module.CockpitView })));
 const RequestView = lazy(() => import('./views/RequestView').then((module) => ({ default: module.RequestView })));
 const SegmentsView = lazy(() => import('./views/SegmentsView').then((module) => ({ default: module.SegmentsView })));
+const SiteSalesView = lazy(() => import('./views/SiteSalesView').then((module) => ({ default: module.SiteSalesView })));
 const SegmentView = lazy(() => import('./views/SegmentView').then((module) => ({ default: module.SegmentView })));
 
 /** Toasts for what happens in the fleet without a click here: a run that fails. */
@@ -71,7 +72,7 @@ class RouteBoundary extends Component<{ children: ReactNode }, { failed: boolean
 
 const routeLabel: Record<string, string> = {
   '/': 'Cockpit', '/execucao': 'Execução', '/segmentos': 'Segmentos', '/s': 'Segmento',
-  '/agents': 'Agente', '/backlog': 'Backlog', '/board': 'Quadro', '/chat': 'Chat', '/conexoes': 'Conexões', '/auditoria': 'Auditoria',
+  '/agents': 'Agente', '/backlog': 'Backlog', '/board': 'Quadro', '/chat': 'Chat', '/conexoes': 'Conexões', '/auditoria': 'Auditoria', '/vendas': 'Vendas',
 };
 
 function Shell() {
@@ -129,6 +130,8 @@ function Shell() {
           <Route path="/conexoes" element={<Page><ConnectionsView /></Page>} />
           <Route path="/auditoria" element={<Page><AuditsView /></Page>} />
           <Route path="/auditoria/r/:runId" element={<Page><AuditReportView /></Page>} />
+          <Route path="/vendas" element={<Page full><SiteSalesView /></Page>} />
+          <Route path="/vendas/c/:id" element={<Page full><SiteSalesView /></Page>} />
           <Route path="*" element={<Page><p className="meta">Página não encontrada.</p></Page>} />
           </Routes>
           </Suspense>

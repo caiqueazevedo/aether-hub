@@ -11,6 +11,10 @@ export interface Bindings {
   TEAM_SEGMENT: string;
   /** Design files attached to requests: `uploads/<id>/<relative path>`. */
   DESIGNS: R2Bucket;
+  /** The site-sales pilot's database (leads, WhatsApp conversations, payments); schema owned by that repo. */
+  SITE_SALES: D1Database;
+  /** Base address of the site-sales admin, for what the hub does not do itself (replying). */
+  SITE_SALES_URL: string;
 }
 
 export interface AgentRow {

@@ -1,4 +1,4 @@
-import { Activity, FolderOpen, Gauge, Inbox, LayoutGrid, MessagesSquare, PanelLeftClose, PanelLeftOpen, PlugZap, ScanSearch, SquareKanban } from 'lucide-react';
+import { Activity, FolderOpen, Gauge, Inbox, LayoutGrid, MessagesSquare, PanelLeftClose, PanelLeftOpen, PlugZap, ScanSearch, ShoppingBag, SquareKanban } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import type { AgentSummary, Segment } from '../../shared/types';
@@ -136,6 +136,7 @@ export function Sidebar({ segments, agents, connected, mobile = false, onNavigat
         <Item to="/board" label="Quadro" icon={SquareKanban} current={pathname.startsWith('/board')} collapsed={collapsed} />
         <Item to="/chat" label="Chat" icon={MessagesSquare} current={pathname.startsWith('/chat')} collapsed={collapsed} />
         <Item to="/auditoria" label="Auditoria" icon={ScanSearch} current={pathname.startsWith('/auditoria')} collapsed={collapsed} />
+        <Item to="/vendas" label="Vendas" icon={ShoppingBag} current={pathname.startsWith('/vendas')} collapsed={collapsed} />
         <Item to="/conexoes" label="Conexões" icon={PlugZap} current={pathname.startsWith('/conexoes')} collapsed={collapsed} />
       </div>
 

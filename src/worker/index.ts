@@ -10,6 +10,7 @@ import { hookRoutes } from './routes/hooks';
 import { ingestRoutes } from './routes/ingest';
 import { segmentRoutes } from './routes/segments';
 import { serviceRoutes } from './routes/services';
+import { siteSalesRoutes } from './routes/site-sales';
 
 export { FleetRoom } from './fleet-room';
 
@@ -21,6 +22,7 @@ app.route('/api/segments', segmentRoutes);
 app.route('/api/services', serviceRoutes);
 app.route('/api/cockpit', cockpitRoutes);
 app.route('/api/audits', auditRoutes);
+app.route('/api/site-sales', siteSalesRoutes);
 app.route('/api', backlogRoutes);
 app.route('/api', chatApiRoutes);
 app.route('/api', apiRoutes);

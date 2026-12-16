@@ -31,6 +31,8 @@ import type {
   OpsView,
   Portfolio,
   RequestDetail,
+  SalesConversationDetail,
+  SalesConversationSummary,
   RequestMessage,
   Run,
   Segment,
@@ -200,6 +202,16 @@ export const api = {
       body: JSON.stringify({ ...input, kind: 'runtime', controllable: false, icon: 'bot' }),
     }),
   rotateToken: (slug: string) => request<{ token: string }>(`/api/agents/${slug}/token`, { method: 'POST' }).then((r) => r.token),
+  salesConversations: (filter: 'all' | 'waiting', q: string) => {
+    const params = new URLSearchParams();
+    if (filter === 'waiting') params.set('filter', 'waiting');
+    if (q.trim()) params.set('q', q.trim());
+    const qs = params.toString();
+    return request<{ conversations: SalesConversationSummary[] }>(`/api/site-sales/conversations${qs ? `?${qs}` : ''}`).then((r) => r.conversations);
+  },
+  salesConversation: (id: string) => request<SalesConversationDetail>(`/api/site-sales/conversations/${encodeURIComponent(id)}`),
+  pauseSalesBot: (id: string) => request<SalesConversationDetail>(`/api/site-sales/conversations/${encodeURIComponent(id)}/pause`, { method: 'POST' }),
+  resumeSalesBot: (id: string) => request<SalesConversationDetail>(`/api/site-sales/conversations/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
   audits: () => request<AuditOverview>('/api/audits'),
   createAuditSite: (input: { name: string; url: string; startCommand: string | null; cwd: string | null; options: AuditOptions }) =>
     request<{ site: AuditSite }>('/api/audits/sites', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.site),
