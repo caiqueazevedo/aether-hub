@@ -1,3 +1,4 @@
+import { Activity, reportActivity } from '../agent-activity';
 import { Hono } from 'hono';
 import { requireAgent } from '../auth';
 import { auditIngestRoutes } from './audits';
@@ -66,4 +67,10 @@ ingestRoutes.get('/control', async (c) => {
     .bind(agent.id)
     .all<{ external_id: string }>();
   return c.json({ desiredState: agent.desired_state, cancelExternalIds: results.map((r) => r.external_id) });
+});
+
+ingestRoutes.post('/agent/activity', async (c) => {
+  const parsed = Activity.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: 'Atividade inválida' }, 400);
+  return c.json(await reportActivity(c.executionCtx, c.env, c.get('agent'), parsed.data));
 });

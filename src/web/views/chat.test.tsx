@@ -96,6 +96,10 @@ function serve(messages: ChatMessage[] = [], plans: () => ChatAgentPlan[] = () =
       return json({ attachment: { key: `chat/00000000-0000-4000-8000-000000000001/${file.name}`, name: file.name, type: file.type, size: file.size, kind: file.type.split('/')[0] } }, 201);
     }
     if (url.endsWith('/notas.txt')) return new Response('Primeira linha\n<em>Texto literal</em>', { headers: { 'Content-Type': 'text/plain' } });
+    if (url === '/api/agents/gerente/profile') return json({
+      profile: { slug: 'gerente', name: 'Gerente de produto', role: 'Planejamento e produto',
+        primaryPhotoId: null, photos: [], clips: {}, activity: null },
+    });
     if (url === '/api/presence') return json(presence);
     if (url === '/api/agents' && method === 'POST') return json({ agent: { slug: 'muse' }, token: 'ah_secret' }, 201);
     return json({}, 404);
@@ -539,4 +543,28 @@ it('exibe a escolha já salva e mantém as opções não escolhidas visíveis ap
     await user.click(button);
   }
   expect(calls.some(call => call.url.includes('/answer'))).toBe(false);
+});
+
+it('abre o perfil pelo avatar do agente no chat sem sair da conversa', async () => {
+  const user = userEvent.setup();
+  serve([msg({ authorKind: 'agent', author: 'gerente', authorName: 'Gerente', text: 'Estou no chat.' })]);
+  renderView(<ChatView />);
+  const avatar = await screen.findByRole('button', { name: 'Abrir perfil de Gerente' });
+  expect(screen.getByText('Estou no chat.')).toBeInTheDocument();
+  await user.click(avatar);
+  const dialog = await screen.findByRole('dialog');
+  expect(await within(dialog).findByText('Planejamento e produto')).toBeVisible();
+  await user.click(within(dialog).getByRole('button', { name: /fechar/i }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await waitFor(() => expect(avatar).toHaveFocus());
+  expect(screen.getByText('Estou no chat.')).toBeInTheDocument();
+});
+
+it('abre o mesmo perfil em Conexões sem interferir na gestão do token', async () => {
+  serve();
+  const user = userEvent.setup();
+  renderView(<ConnectionsView />);
+  expect(await screen.findByRole('button', { name: 'Novo token de Gerente' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Abrir perfil de Gerente' }));
+  expect(await within(await screen.findByRole('dialog')).findByText('Planejamento e produto')).toBeVisible();
 });

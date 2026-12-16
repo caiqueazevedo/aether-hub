@@ -17,14 +17,16 @@ import { ChatAttachmentDialog, ChatAttachments } from './ChatAttachments';
 import { IssueCreateDialog, IssueDetailDialog } from './ChatIssueDialogs';
 import { IssueDraftReferences, IssueReferenceProvider } from './IssueReferences';
 import { useChatAgentPlans } from './ChatAgentPlans';
+import { AgentProfileDialog } from './AgentProfileDialog';
 import { ChatDecisionMessage } from './ChatDecisionMessage';
 import { ChatDecisionTabs } from './ChatDecisionTabs';
 import { useChatDecisions } from '../hooks/chat-decisions';
 import { useFleetSignal } from '../hooks/fleet-socket';
 
-function MessageRow({ message, replied, me, agent, onReply, day, onOpenAttachment, decision, onAnswer }: {
+function MessageRow({ message, replied, me, agent, onReply, day, onOpenAttachment, decision, onAnswer, onOpenProfile }: {
   message: ChatMessage; replied?: ChatMessage; me?: string; agent?: AgentPresence; onReply(): void; day?: string;
   onOpenAttachment(file: ChatAttachment, trigger: HTMLButtonElement): void;
+  onOpenProfile(slug: string, trigger: HTMLButtonElement): void;
   decision?: ChatDecision; onAnswer(id: string, selection: number[]): Promise<void>;
 }) {
   const mine = message.authorKind === 'human' && message.author === me;
@@ -32,7 +34,12 @@ function MessageRow({ message, replied, me, agent, onReply, day, onOpenAttachmen
     <li id={`m-${message.id}`} tabIndex={-1} className="nw-message">
       {day && <p className="nw-day">{day === localDate(Date.now()) ? 'Hoje' : formatLongDate(day)}</p>}
       <div className="flex items-start gap-2.5">
-        <Avatar name={message.author} kind={message.authorKind} agent={agent} />
+        {message.authorKind === 'agent'
+          ? <button type="button" className="nw-agent-profile-trigger" aria-haspopup="dialog"
+            aria-label={`Abrir perfil de ${message.authorName}`} onClick={e => onOpenProfile(message.author, e.currentTarget)}>
+            <Avatar name={message.author} kind={message.authorKind} agent={agent} />
+          </button>
+          : <Avatar name={message.author} kind={message.authorKind} agent={agent} />}
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-baseline gap-x-2">
             <strong>{mine ? 'Você' : message.authorName}</strong>
@@ -175,6 +182,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openAttachment, setOpenAttachment] = useState<{ file: ChatAttachment; trigger: HTMLButtonElement }>();
+  const [openProfile, setOpenProfile] = useState<{ slug: string; trigger: HTMLButtonElement }>();
   const [cardEditor, setCardEditor] = useState<ChatCardDraft['kind'] | null>(null);
   const [issueCreateOpen, setIssueCreateOpen] = useState(false);
   const [issueProjects, setIssueProjects] = useState<{ id: string; name: string }[]>([]);
@@ -612,6 +620,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
                   decision={byQuestionMessage.get(m.id)} onAnswer={answerPanelDecision}
                   me={me} agent={m.authorKind === 'agent' ? agents.get(m.author) : undefined}
                   onOpenAttachment={(file, trigger) => setOpenAttachment({ file, trigger })}
+                  onOpenProfile={(slug, trigger) => setOpenProfile({ slug, trigger })}
                   onReply={() => { update({ ...draft, replyTo: m }); input.current?.focus(); }} />;
               })}
             </ol>
@@ -700,6 +709,11 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
           <ChatDecisionTabs {...panelProps} />
         </aside>
       </div>
+      {openProfile && <AgentProfileDialog key={openProfile.slug} slug={openProfile.slug} onClose={() => {
+        const { trigger } = openProfile;
+        setOpenProfile(undefined);
+        requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus(); });
+      }} />}
       {cardEditor && <ChatCardEditor kind={cardEditor} onSubmit={sendCard} onClose={() => setCardEditor(null)} />}
       {openAttachment && <ChatAttachmentDialog key={openAttachment.file.key} file={openAttachment.file} roomId={roomId} onClose={() => {
         const { trigger } = openAttachment;

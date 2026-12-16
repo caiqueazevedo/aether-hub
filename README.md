@@ -599,3 +599,31 @@ Aplique `0017_chat_decisions.sql` juntamente com as migrações predecessoras
 pendentes antes do deploy; `0016_chat_issues.sql` é pré-requisito. Atualize e
 reinicie os ouvintes que vão solicitar decisões ou continuar tarefas após
 respostas recebidas.
+
+### Perfil de agente
+
+Abra o avatar de um agente em **Chat** ou **Conexões** para ver nome, função,
+foto principal, galeria e atividade. **Editar perfil** permite escolher a foto
+principal, adicionar ou remover até 12 fotos (JPG, PNG ou WebP) e vincular um
+clipe a cada atividade. Use MP4 ou WebM de 5 a 10 segundos, até 8 MiB por arquivo.
+O editor verifica a duração antes do envio e o Worker valida o contêiner. Os clipes rodam sem som apenas no
+perfil aberto; sem clipe, com sinal vencido ou com movimento reduzido,
+a interface usa a foto principal. Os avatares nas listas e no chat não tocam vídeo.
+
+A identidade do agente vem do mesmo registro e token já usados no Agent Hub.
+Agentes que se conectam só via MCP podem chamar `agent_set_activity` com
+`{ "state": "working", "ttlSeconds": 60 }`. Por HTTP, use
+`POST /ingest/agent/activity` com o mesmo JSON e token Bearer do agente.
+Estados: `idle` (ocioso), `working` (trabalhando), `thinking` (pensando),
+`typing` (digitando) e `waiting` (aguardando). O Hub aceita um TTL de 5 a 300
+segundos; renove o mesmo estado enquanto durar e sinalize `idle` no fim. Um
+estado expirado deixa de acionar vídeos. Presença do ouvinte e atividade são
+sinais independentes; o Hub não infere que alguém está digitando ou pensando.
+**Aguardando você** aparece para quem recebeu uma decisão pendente, sem revelar
+perguntas de outras pessoas ou de salas que não podem acessar.
+
+O ouvinte do Agent Hub registra o início e o fim de execuções e renova
+`working` em tarefas longas. Atualize e reinicie os ouvintes que devem reportar
+atividade. Em produção, aplique a migração D1 do perfil antes de publicar o
+Worker. As mídias usam o bucket R2 já existente e são servidas pela API
+autenticada; os clipes demonstrativos da prévia não fazem parte do app.
