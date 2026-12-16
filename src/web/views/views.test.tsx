@@ -193,6 +193,11 @@ describe('SegmentView', () => {
     expect(node(/^Overlay, online/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Lyra/ })).not.toBeInTheDocument();
 
+    // The canvas fills its box instead of relying on height: 100%, which is zero under a min-height-only parent.
+    const canvas = node(/^Willow/).closest('.graph-canvas');
+    expect(canvas).toHaveClass('absolute', 'inset-0');
+    expect(canvas).not.toHaveClass('h-full');
+
     await userEvent.click(screen.getByRole('button', { name: 'Trabalhando' }));
     expect(node(/^Willow/)).not.toHaveAttribute('data-dim');
     expect(node(/^Auditor/)).toHaveAttribute('data-dim');
