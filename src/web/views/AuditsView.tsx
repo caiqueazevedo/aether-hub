@@ -1,11 +1,11 @@
 import { FileUp, Pencil, Play, Plus, Square, Trash2 } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { AUDIT_CATEGORIES, RESPONSIVE_PRESETS, type AuditCategoryId, type AuditOptions, type AuditRun, type AuditSite, type ResponsivePreset } from '../../shared/types';
+import { ADSENSE_PHASES, AUDIT_CATEGORIES, RESPONSIVE_PRESETS, type AdsensePhase, type AuditCategoryId, type AuditOptions, type AuditRun, type AuditSite, type ResponsivePreset } from '../../shared/types';
 import { EmptyState } from '../components/EmptyState';
 import { useAudits } from '../hooks/audits';
 import { api } from '../lib/api';
-import { isOpen, isRunnerOnline, parseReportFile, RUN_STATUS, runnerCommand, scoreTone, shownScore, sortSites, TONE_TEXT } from '../lib/audits';
+import { adsenseOptions, ADSENSE_PHASE_LABEL, isOpen, isRunnerOnline, parseReportFile, RUN_STATUS, runnerCommand, scoreTone, shownScore, sortSites, TONE_TEXT } from '../lib/audits';
 import { hubOrigin } from '../lib/chat';
 import { formatAgo } from '../lib/format';
 import { LoadingRows, Sheet } from './WorkspaceParts';
@@ -40,6 +40,11 @@ function SiteForm({ site, onSaved, onCancel }: { site?: AuditSite; onSaved(site:
   const [lighthouse, setLighthouse] = useState(site?.options.lighthouse ?? true);
   const [ai, setAi] = useState(site?.options.ai ?? true);
   const [externalLinks, setExternalLinks] = useState(site?.options.externalLinks ?? true);
+  const [adsense, setAdsense] = useState(!!site?.options.adsense);
+  const [phase, setPhase] = useState<AdsensePhase>(site?.options.adsense?.phase ?? 1);
+  const [publisherId, setPublisherId] = useState(site?.options.adsense?.publisherId ?? '');
+  const [searchConsole, setSearchConsole] = useState(site?.options.adsense?.searchConsole ?? '');
+  const [review, setReview] = useState(site?.options.adsense?.review ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,12 +56,14 @@ function SiteForm({ site, onSaved, onCancel }: { site?: AuditSite; onSaved(site:
     e.preventDefault();
     const pages = Number(maxPages);
     if (!Number.isInteger(pages) || pages < 1 || pages > 200) return setError('Páginas: um número de 1 a 200.');
+    const ads = adsense ? adsenseOptions({ phase, publisherId, searchConsole, review }) : null;
+    if (ads && 'error' in ads) return setError(ads.error);
     const input: SiteInput = {
       name: name.trim() || url.trim(),
       url: url.trim(),
       startCommand: startCommand.trim() || null,
       cwd: cwd.trim() || null,
-      options: { maxPages: pages, responsive, lighthouse, ai, externalLinks, ...(categories.length ? { categories } : {}) },
+      options: { maxPages: pages, responsive, lighthouse, ai, externalLinks, ...(categories.length ? { categories } : {}), ...(ads ? { adsense: ads.options } : {}) },
     };
     setBusy(true);
     setError(null);
@@ -116,6 +123,34 @@ function SiteForm({ site, onSaved, onCancel }: { site?: AuditSite; onSaved(site:
           <label><input type="checkbox" checked={ai} onChange={(e) => setAi(e.target.checked)} /> IA (texto e usabilidade)</label>
           <label><input type="checkbox" checked={externalLinks} onChange={(e) => setExternalLinks(e.target.checked)} /> Links externos</label>
         </div>
+      </fieldset>
+      <fieldset>
+        <legend className="nw-note">AdSense</legend>
+        <label className="au-inline"><input type="checkbox" checked={adsense} onChange={(e) => setAdsense(e.target.checked)} /> Avaliar a prontidão para o Google AdSense</label>
+        <p className="nw-note">Não é uma categoria: sai como uma seção à parte do relatório, com veredito, vetos e 9 critérios. Lê o site inteiro pelos sitemaps, então demora mais.</p>
+        {adsense && (
+          <>
+            <label>
+              <span className="nw-note">Fase</span>
+              <select className="nw-field" value={phase} onChange={(e) => setPhase(Number(e.target.value) as AdsensePhase)}>
+                {ADSENSE_PHASES.map((p) => <option key={p} value={p}>{ADSENSE_PHASE_LABEL[p]}</option>)}
+              </select>
+            </label>
+            <label>
+              <span className="nw-note">Publisher ID (opcional)</span>
+              <input className="nw-field font-mono text-sm" value={publisherId} onChange={(e) => setPublisherId(e.target.value)} placeholder="ca-pub-0000000000000000" />
+            </label>
+            <label>
+              <span className="nw-note">Export do Search Console no PC (opcional)</span>
+              <input className="nw-field font-mono text-sm" value={searchConsole} onChange={(e) => setSearchConsole(e.target.value)} placeholder="G:\dados\search-console" />
+            </label>
+            <label>
+              <span className="nw-note">Revisão humana no PC (opcional, JSON)</span>
+              <input className="nw-field font-mono text-sm" value={review} onChange={(e) => setReview(e.target.value)} placeholder="G:\dados\revisao-adsense.json" />
+            </label>
+            <p className="nw-note">Sem o Search Console a nota fica provisória, com teto de 84. Caminhos relativos partem da pasta do auditor.</p>
+          </>
+        )}
       </fieldset>
       {error && <p role="alert" className="text-err">{error}</p>}
       <div className="nw-switches">
@@ -185,6 +220,7 @@ function SiteCard({ site, busy, onRun, onCancel, onEdit, onDelete }: {
           <p className="au-site-name">{site.name}</p>
           <p className="au-url">{site.url}</p>
           <p className="nw-note">{scored ? `Última nota ${formatAgo(scored.finishedAt ?? scored.createdAt)}` : 'Ainda sem auditoria'}</p>
+          {site.options.adsense && <div className="au-chips mt-1"><span className="au-chip">AdSense</span></div>}
         </div>
       </div>
       {open && (

@@ -9,9 +9,12 @@ import {
   scoreDelta, scoreTone, shownScore, SOURCE_LABEL, TONE_TEXT,
 } from '../lib/audits';
 import { formatAgo, formatDuration } from '../lib/format';
+import { AdsenseDetail, adsenseScoreClass, AdsenseSummary } from './AdsenseSection';
 import { RunLog, ScoreBadge } from './AuditsView';
 import { LoadingRows } from './WorkspaceParts';
 import './audits.css';
+
+const ADSENSE_TAB = '__adsense';
 
 function Delta({ current, previous }: { current: number | null | undefined; previous: number | null | undefined }) {
   const delta = scoreDelta(current, previous);
@@ -178,7 +181,13 @@ export function AuditReportView() {
   const prevScore = (id: string) => previous?.categories.find((c) => c.id === id)?.score ?? null;
   const losses = report ? overallLosses(report) : [];
   const categories = report ? [...report.categories].sort((a, b) => (a.score ?? 101) - (b.score ?? 101)) : [];
+  const adsense = report?.adsense ?? null;
+  const showAdsense = !!adsense && selected === ADSENSE_TAB;
   const current = report?.categories.find((c) => c.id === selected) ?? categories.find((c) => c.score !== null && c.score < 100) ?? categories[0];
+  const openAdsense = () => {
+    setSelected(ADSENSE_TAB);
+    requestAnimationFrame(() => document.getElementById('adsense')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
+  };
   const improvements = (report?.improvements ?? []).slice(0, 10);
 
   return (
@@ -223,6 +232,8 @@ export function AuditReportView() {
             </div>
           </section>
 
+          {adsense && <AdsenseSummary adsense={adsense} onOpen={openAdsense} />}
+
           {losses.length > 0 && (
             <section className="nw-card au-section" aria-label="O que faltou para 100">
               <h2>O que faltou para 100</h2>
@@ -243,7 +254,7 @@ export function AuditReportView() {
             <h2 className="eyebrow">Categorias</h2>
             <div className="au-grid">
               {categories.map((c) => (
-                <button key={c.id} type="button" className="au-cat" aria-pressed={current?.id === c.id} onClick={() => setSelected(c.id)}>
+                <button key={c.id} type="button" className="au-cat" aria-pressed={!showAdsense && current?.id === c.id} onClick={() => setSelected(c.id)}>
                   <span className="flex items-center justify-between gap-2">
                     <span className="font-semibold">{c.name}</span>
                     <span className={TONE_TEXT[scoreTone(c.score)]}><strong>{shownScore(c.score)}</strong> <Delta current={c.score} previous={prevScore(c.id)} /></span>
@@ -251,6 +262,15 @@ export function AuditReportView() {
                   <span className={`au-bar ${TONE_TEXT[scoreTone(c.score)]}`} aria-hidden><span style={{ width: `${c.score ?? 0}%` }} /></span>
                 </button>
               ))}
+              {adsense && (
+                <button type="button" className="au-cat au-cat--adsense" aria-pressed={showAdsense} onClick={() => setSelected(ADSENSE_TAB)}>
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">AdSense</span>
+                    <span className={adsenseScoreClass(adsense)}><strong>{shownScore(adsense.verdict.score)}</strong></span>
+                  </span>
+                  <span className="nw-note">Avaliação à parte, fora da nota geral</span>
+                </button>
+              )}
             </div>
           </section>
 
@@ -276,7 +296,7 @@ export function AuditReportView() {
             </section>
           )}
 
-          {current && <CategoryDetail report={report} category={current} previous={prevScore(current.id)} />}
+          {showAdsense && adsense ? <AdsenseDetail adsense={adsense} /> : current && <CategoryDetail report={report} category={current} previous={prevScore(current.id)} />}
 
           {!!report.notes?.length && (
             <section className="nw-card au-section" aria-label="Observações">

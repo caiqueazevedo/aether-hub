@@ -438,6 +438,15 @@ para dar nota de 0 a 100 aos sites, por categoria, com o que falta para 100.
 - **Importar relatório** sobe um `report.json` que já está no PC (pasta
   `reports/` do auditor). Relatórios antigos, sem os números da v0.2, têm esses
   números calculados na página.
+- **AdSense:** no cadastro do site, "Avaliar a prontidão para o Google AdSense"
+  faz o executor rodar o auditor com `--adsense` (e `--adsense-phase`,
+  `--publisher-id`, `--search-console`, `--adsense-review` quando preenchidos;
+  os dois arquivos são caminhos no PC, relativos à pasta do auditor). Não é
+  uma categoria e não entra na nota geral: o relatório ganha o cartão
+  "Prontidão para o AdSense" e o item AdSense na grade, com veredito, vetos,
+  os 9 critérios com peso, alertas (ads.txt, robots, CMP), itens de revisão
+  humana e o aviso de nota provisória (teto 84 enquanto algo não foi medido,
+  como o Search Console). Precisa do auditor com a avaliação AdSense (PR #5).
 
 ### Executor no PC
 
