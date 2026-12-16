@@ -37,6 +37,10 @@ import type {
   SegmentIcon,
 } from '../../shared/types';
 
+import type { AgentProfile, AgentProfileUpdate, AgentProfileUpload } from '../../shared/agent-profile';
+
+const profilePath = (slug: string) => '/api/agents/' + encodeURIComponent(slug) + '/profile';
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -60,6 +64,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  agentProfile: (slug: string, signal?: AbortSignal) =>
+    request<{ profile: AgentProfile }>(profilePath(slug), { signal }).then(r => r.profile),
+  updateAgentProfile: (slug: string, patch: AgentProfileUpdate) =>
+    request<{ profile: AgentProfile }>(profilePath(slug), { method: 'PATCH', body: JSON.stringify(patch) }).then(r => r.profile),
+  uploadAgentProfileMedia: async (slug: string, file: File, options: AgentProfileUpload): Promise<AgentProfile> => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    form.append('kind', options.kind);
+    if (options.state) form.append('state', options.state);
+    if (options.durationSeconds !== undefined) form.append('durationSeconds', String(options.durationSeconds));
+    const res = await fetch(profilePath(slug) + '/media', { method: 'POST', body: form, credentials: 'same-origin' });
+    const body = (await res.json().catch(() => null)) as { profile?: AgentProfile; error?: string } | null;
+    if (!res.ok || !body?.profile) throw new ApiError(res.status, body?.error ?? 'Não foi possível anexar ao perfil.');
+    return body.profile;
+  },
+  deleteAgentProfileMedia: (slug: string, id: string) =>
+    request<{ profile: AgentProfile }>(profilePath(slug) + '/media/' + encodeURIComponent(id), { method: 'DELETE' }).then(r => r.profile),
   agents: () => request<{ agents: AgentSummary[] }>('/api/agents').then((r) => r.agents),
   agent: (slug: string) => request<{ agent: AgentSummary }>(`/api/agents/${slug}`).then((r) => r.agent),
   setState: (slug: string, state: DesiredState) =>

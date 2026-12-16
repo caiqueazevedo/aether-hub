@@ -514,3 +514,7 @@ html[data-ah-a11y~="contrast"] .nw-compose-field:has(> textarea:focus-visible)::
 .nw-attachment-body :is(img, video) { max-height: 65dvh; object-fit: contain; margin-inline: auto; }
 .nw-attachment-body audio { width: min(30rem, 100%); }
 .nw-attachment-body pre { width: 100%; max-height: 60dvh; overflow: auto; padding: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--nw-surface); border-radius: .5rem; }
+
+.nw-agent-profile-trigger { flex: none; display: inline-grid; place-items: center; cursor: pointer; border-radius: .65rem; }
+.nw-agent-profile-trigger:focus-visible { outline: 2px solid var(--acc-strong); outline-offset: 3px; }
+.nw-agent-profile-trigger:hover { box-shadow: 0 0 0 1px var(--acc-strong); }

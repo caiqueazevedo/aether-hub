@@ -235,6 +235,7 @@ export interface RequestDetail {
  */
 export type FleetMessage =
   | { kind: 'agent'; agent: AgentSummary }
+  | { kind: 'agent-profile'; slug: string }
   | { kind: 'events'; agentSlug: string; run: Run; events: AgentEvent[] }
   | { kind: 'segments'; segments: Segment[] }
   | { kind: 'request'; request: BacklogRequest; message?: RequestMessage }

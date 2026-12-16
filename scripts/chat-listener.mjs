@@ -18,7 +18,7 @@ import { spawn } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { buildPrompt, findAttachmentReply, parseCliArgs, shouldAnswer, trimReply } from './chat-listener-lib.mjs';
+import { buildPrompt, createActivityReporter, findAttachmentReply, parseCliArgs, shouldAnswer, trimReply } from './chat-listener-lib.mjs';
 
 const args = parseCliArgs(process.argv.slice(2));
 const hub = String(args.hub ?? process.env.HUB_URL ?? 'http://localhost:5178').replace(/\/$/, '');
@@ -64,6 +64,9 @@ const saveState = () => {
 let lastId = 0;
 const mine = new Set();
 const queue = [];
+const activity = createActivityReporter((payload) => api('/ingest/agent/activity', {
+  method: 'POST', body: JSON.stringify(payload), signal: AbortSignal.timeout(5000),
+}));
 let working = false;
 
 function remember(message) {
@@ -147,15 +150,20 @@ async function answer(message) {
 async function drain() {
   if (working) return;
   working = true;
-  while (queue.length) {
-    const next = queue.shift();
-    try {
-      await answer(next);
-    } catch (err) {
-      log(`erro ao postar a resposta de #${next.id}: ${err.message}`);
+  activity.setWorking(true);
+  try {
+    while (queue.length) {
+      const next = queue.shift();
+      try {
+        await answer(next);
+      } catch (err) {
+        log(`erro ao postar a resposta de #${next.id}: ${err.message}`);
+      }
     }
+  } finally {
+    working = false;
+    activity.setWorking(false);
   }
-  working = false;
 }
 
 async function handle(message, directRooms) {
@@ -224,10 +232,12 @@ function connect() {
   let ping;
   ws.addEventListener('open', async () => {
     attempt = 0;
+    activity.connect();
     log(`conectado como @${me.slug} (${me.name}) em ${hub}`);
     ping = setInterval(() => {
       if (ws.readyState !== WebSocket.OPEN) return;
       ws.send('ping');
+      activity.heartbeat();
       void sync();
     }, 25_000);
     await sync();
@@ -243,6 +253,7 @@ function connect() {
   });
   ws.addEventListener('close', () => {
     clearInterval(ping);
+    activity.disconnect();
     const delay = Math.min(30_000, 1000 * 2 ** attempt++);
     log(`desconectado; tentando de novo em ${Math.round(delay / 1000)}s`);
     setTimeout(connect, delay);

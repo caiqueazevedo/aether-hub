@@ -77,3 +77,51 @@ export function trimReply(text, max = 7900) {
   const t = text.trim();
   return t.length > max ? `${t.slice(0, max)}…` : t;
 }
+
+// Share the socket's ping clock. Keep only the newest state behind a slow POST;
+// chat delivery must never wait for activity or expose errors from this endpoint.
+export function createActivityReporter(send) {
+  let connected = false;
+  let busy = false;
+  let sending = false;
+  let pending = false;
+  let idlePing = false;
+
+  async function report() {
+    if (!connected) return;
+    pending = true;
+    if (sending) return;
+    sending = true;
+    while (pending) {
+      pending = false;
+      try {
+        await send({ state: busy ? 'working' : 'idle', ttlSeconds: 75 });
+      } catch {
+        // Best effort. The server expires stale reports after disconnects.
+      }
+    }
+    sending = false;
+  }
+
+  return {
+    connect() {
+      connected = true;
+      idlePing = false;
+      void report();
+    },
+    disconnect() {
+      connected = pending = false;
+    },
+    setWorking(value) {
+      busy = value;
+      idlePing = false;
+      void report();
+    },
+    heartbeat() {
+      if (!connected) return;
+      // Idle needs a renewal too, but only on alternate pings (~50 s).
+      if (!busy) idlePing = !idlePing;
+      if (busy || !idlePing) void report();
+    },
+  };
+}

@@ -1,3 +1,5 @@
+import { Activity, reportActivity } from './agent-activity';
+import { AGENT_ACTIVITY_STATES } from '../shared/agent-profile';
 import { z } from 'zod';
 import { TASK_STATUSES } from '../shared/types';
 import { insertTask, listTasks, NewTask, TaskPatch, taskSignal, toTask, updateTask } from './backlog';
@@ -102,6 +104,18 @@ function parse<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
 }
 
 const TOOLS: Tool[] = [
+  {
+    name: 'agent_set_activity',
+    description: 'Informa sua atividade atual no perfil. Expira em 60 segundos por padrão. Não altera a conexão nem o status das tarefas.',
+    inputSchema: {
+      type: 'object', required: ['state'], additionalProperties: false,
+      properties: {
+        state: { type: 'string', enum: AGENT_ACTIVITY_STATES },
+        ttlSeconds: { type: 'integer', minimum: 5, maximum: 300, default: 60 },
+      },
+    },
+    run: (input, c) => reportActivity(c.ctx, c.env, c.agent, parse(Activity, input)),
+  },
   {
     name: 'chat_rooms',
     description: 'Lista as conversas privadas das quais este agente participa, com seus IDs e títulos.',

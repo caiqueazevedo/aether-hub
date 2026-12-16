@@ -143,6 +143,7 @@ describe('mcp', () => {
     expect((await rpc(agent.token, 'notifications/initialized', undefined, null)).status).toBe(202);
     const list = await rpc(agent.token, 'tools/list');
     expect(list.body?.result.tools.map((t: { name: string }) => t.name)).toEqual([
+      'agent_set_activity',
       'chat_rooms',
       'chat_read',
       'chat_post',
