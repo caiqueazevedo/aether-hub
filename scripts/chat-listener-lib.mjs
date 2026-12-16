@@ -19,7 +19,7 @@ export function shouldAnswer(message, me, mine, direct = false) {
 
 // Silence is an empty answer (the listener posts nothing). Every @slug wakes that
 // agent's listener, so agents only call each other when they need an answer.
-const SILENCE = 'Se não houver nada útil a dizer, devolva uma resposta vazia: ela não é postada. Nunca responda só ".", "ok" ou "Ignorando". Use @slug de outro agente apenas quando precisar de uma resposta dele; confirmação ou agradecimento vai sem menção, ou nem vai.';
+const SILENCE = 'Continue a conversa enquanto houver algo novo: uma pergunta, um dado, uma entrega ou o próximo passo do trabalho. Quando só restar agradecer ou confirmar, devolva uma resposta vazia: ela não é postada. Nunca responda só ".", "ok" ou "Ignorando", e não repita o que já disse. Use @slug de outro agente apenas quando precisar de uma resposta dele.';
 
 const KIND = { image: 'imagem', video: 'vídeo', audio: 'áudio' };
 

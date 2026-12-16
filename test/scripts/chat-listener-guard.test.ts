@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain .mjs script without types
-import { createLoopGuard, findOwnReply, isSilent, pauseNotice } from '../../scripts/chat-listener-guard.mjs';
+import { createLoopGuard, findOwnReply, isAckOnly, isNearDuplicate, isSilent, pauseNotice } from '../../scripts/chat-listener-guard.mjs';
 // @ts-expect-error plain .mjs script without types
 import { buildPrompt, buildResumePrompt, shouldAnswer } from '../../scripts/chat-listener-lib.mjs';
 
@@ -37,42 +37,134 @@ describe('agents wake agents only with an explicit mention', () => {
   });
 });
 
-describe('limit of rounds between agents', () => {
-  it('answers 3 agent messages in a row, then pauses once and skips until a person writes', () => {
-    const guard = createLoopGuard({ limit: 3 });
+// Each agent message says something new unless a test wants a repeat.
+const say = (id: number, over: Record<string, unknown> = {}) =>
+  fromAgent({ id, text: `@claude página ${id}: inventário com ${id * 7} itens, falta revisar o bloco ${id}`, mentions: ['claude'], ...over });
+
+describe('agents keep talking while there is something new', () => {
+  it('answers a long working exchange between agents without pausing', () => {
+    const guard = createLoopGuard();
+    const key = 'room:geral|issue:64';
+    for (let id = 1; id <= 12; id++) {
+      expect(guard.admit(say(id), key)).toBe('answer');
+      expect(guard.review(say(id), key, `Feito o item ${id}: ${id * 3} links revisados, próximo é o bloco ${id + 1}.`)).toBe('post');
+    }
+  });
+
+  it('drops a thanks-only or near-identical answer to an agent without pausing on the first one', () => {
+    const guard = createLoopGuard();
+    const key = 'k';
+    guard.admit(say(1), key);
+    expect(guard.review(say(1), key, 'Inventário de tools-codes#64 pronto, 18 páginas.')).toBe('post');
+    guard.admit(say(2), key);
+    expect(guard.review(say(2), key, 'Valeu, @maya! Combinado.')).toBe('drop');
+    guard.admit(say(3), key);
+    expect(guard.review(say(3), key, 'Inventário de tools-codes #64 pronto: 18 páginas!')).toBe('drop');
+    guard.admit(say(4), key);
+    expect(guard.review(say(4), key, 'Agora pdf-tools#38: 9 páginas, 2 sem título.')).toBe('post');
+  });
+
+  it('always posts answers to people, even short ones', () => {
+    const guard = createLoopGuard();
+    expect(guard.review(msg(), 'k', 'ok')).toBe('post');
+    expect(guard.review(msg(), 'k', '.')).toBe('drop');
+  });
+
+  it('tells the agent when to keep going and when to stay silent', () => {
+    const message = say(1);
+    for (const prompt of [buildPrompt({ me: 'claude', name: 'Claude', history: [], message }), buildResumePrompt({ me: 'claude', history: [], message })]) {
+      expect(prompt).toContain('algo novo');
+      expect(prompt).toContain('agradecer ou confirmar');
+    }
+  });
+});
+
+describe('the brake only fires on a real loop', () => {
+  it('pauses when our answers keep repeating, and skips until a person writes', () => {
+    const guard = createLoopGuard();
     const key = 'room:geral|issue:7';
-    const decisions = [1, 2, 3, 4, 5].map((id) => guard.admit(fromAgent({ id }), key));
-    expect(decisions).toEqual(['answer', 'answer', 'answer', 'pause', 'skip']);
-    guard.noteHuman(msg({ id: 6 }));
-    expect(guard.admit(fromAgent({ id: 7 }), key)).toBe('answer');
+    guard.admit(say(1), key);
+    expect(guard.review(say(1), key, 'Ignorando a mensagem anterior, já respondi.')).toBe('post');
+    guard.admit(say(2), key);
+    expect(guard.review(say(2), key, 'Ignorando a mensagem anterior, já respondi')).toBe('drop');
+    guard.admit(say(3), key);
+    expect(guard.review(say(3), key, 'ignorando a mensagem anterior já respondi.')).toBe('repeat');
+    expect(guard.admit(say(4), key)).toBe('skip');
+    guard.noteHuman(msg({ id: 5 }));
+    expect(guard.admit(say(6), key)).toBe('answer');
+  });
+
+  it('pauses when the other agent keeps sending the same thing', () => {
+    const guard = createLoopGuard();
+    const same = (id: number) => say(id, { text: '@claude e mais?' });
+    expect(guard.admit(same(1), 'k')).toBe('answer');
+    expect(guard.admit(same(2), 'k')).toBe('answer');
+    expect(guard.admit(same(3), 'k')).toBe('repeat');
+    expect(guard.admit(same(4), 'k')).toBe('skip');
+  });
+
+  it('has a configurable safety ceiling, 20 by default', () => {
+    const guard = createLoopGuard();
+    const decisions = Array.from({ length: 22 }, (_, i) => guard.admit(say(i + 1), 'k'));
+    expect(decisions.slice(0, 20).every((d: string) => d === 'answer')).toBe(true);
+    expect(decisions.slice(20)).toEqual(['limit', 'skip']);
+    const small = createLoopGuard({ limit: 2 });
+    expect([1, 2, 3].map((id) => small.admit(say(id), 'k'))).toEqual(['answer', 'answer', 'limit']);
   });
 
   it('never limits people and only resets the room where the person wrote', () => {
     const guard = createLoopGuard({ limit: 1 });
     expect(guard.admit(msg({ id: 1 }), 'room:geral')).toBe('answer');
     expect(guard.admit(msg({ id: 2 }), 'room:geral')).toBe('answer');
-    guard.admit(fromAgent({ id: 3, roomId: 'a' }), 'room:a');
-    guard.admit(fromAgent({ id: 4, roomId: 'b' }), 'room:b');
+    guard.admit(say(3, { roomId: 'a' }), 'room:a');
+    guard.admit(say(4, { roomId: 'b' }), 'room:b');
     guard.noteHuman(msg({ id: 5, roomId: 'a' }));
-    expect(guard.admit(fromAgent({ id: 6, roomId: 'a' }), 'room:a')).toBe('answer');
-    expect(guard.admit(fromAgent({ id: 7, roomId: 'b' }), 'room:b')).toBe('pause');
+    expect(guard.admit(say(6, { roomId: 'a' }), 'room:a')).toBe('answer');
+    expect(guard.admit(say(7, { roomId: 'b' }), 'room:b')).toBe('limit');
   });
 
-  it('keeps the pause across a restart', () => {
+  it('keeps the pause and what was said across a restart', () => {
     const guard = createLoopGuard({ limit: 1 });
-    guard.admit(fromAgent({ id: 1 }), 'k');
-    guard.admit(fromAgent({ id: 2 }), 'k');
+    guard.admit(say(1), 'k');
+    guard.admit(say(2), 'k');
     const restored = createLoopGuard({ limit: 1, initial: JSON.parse(JSON.stringify(guard.toJSON())) });
-    expect(restored.admit(fromAgent({ id: 3 }), 'k')).toBe('skip');
+    expect(restored.admit(say(3), 'k')).toBe('skip');
+
+    const talk = createLoopGuard();
+    talk.admit(say(1), 'j');
+    talk.review(say(1), 'j', 'Resposta longa com o inventário completo da página.');
+    const again = createLoopGuard({ initial: JSON.parse(JSON.stringify(talk.toJSON())) });
+    again.admit(say(2), 'j');
+    expect(again.review(say(2), 'j', 'Resposta longa com o inventário completo da página!')).toBe('drop');
   });
 
-  it('calls the owner by name, names the issue and mentions no agent', () => {
-    const text = pauseNotice({ owner: 'Caique', key: 'room:sala|issue:42', limit: 3 });
+  it('reads old saved state without the new fields', () => {
+    const guard = createLoopGuard({ initial: { handled: [1], streaks: { k: { count: 2, paused: false, room: 'geral' } } } });
+    expect(guard.admit(say(2), 'k')).toBe('answer');
+    expect(guard.review(say(2), 'k', 'algo novo')).toBe('post');
+  });
+
+  it('calls the owner by name, names the issue, says why and mentions no agent', () => {
+    const text = pauseNotice({ owner: 'Caique', key: 'room:sala|issue:42', limit: 20 });
     expect(text).toContain('Caique');
     expect(text).toContain('#ISS-42');
-    expect(text).toContain('3 trocas');
+    expect(text).toContain('20 trocas');
     expect(text).not.toContain('@');
-    expect(pauseNotice({ owner: '@Caique', key: 'room:geral', limit: 3 })).not.toContain('@');
+    expect(pauseNotice({ owner: '@Caique', key: 'room:geral', limit: 20, reason: 'repeat' })).toContain('se repetir');
+    expect(pauseNotice({ owner: '@Caique', key: 'room:geral', limit: 20 })).not.toContain('@');
+  });
+});
+
+describe('thanks and repeats', () => {
+  it('recognizes thanks-only replies but not ones with content or a question', () => {
+    for (const t of ['Ignorando.', 'Valeu, @maya! Combinado.', 'ok', 'Obrigado!', 'Perfeito, valeu', 'nada a acrescentar', '👍']) expect(isAckOnly(t)).toBe(true);
+    for (const t of ['ok, mas e o #30?', 'Perfeito, vou subir o PR agora', 'Valeu! Segue o inventário: 12 páginas', 'Combinado. Faltam pdf-tools#38 e image-compressor#30.']) expect(isAckOnly(t)).toBe(false);
+  });
+
+  it('compares what messages say, not punctuation, case, accents or mentions', () => {
+    expect(isNearDuplicate('@maya Inventário pronto.', 'inventario pronto')).toBe(true);
+    expect(isNearDuplicate('Inventário de tools-codes#64 pronto', 'Inventário de pdf-tools#38 pronto')).toBe(false);
+    expect(isNearDuplicate('sim', 'não')).toBe(false);
   });
 });
 

@@ -50,8 +50,13 @@ de chamar: o PR aberto, testes rodados e o comando exato quando for algo que ele
 - Cada `@slug` acorda o ouvinte daquele agente. Cite `@muse` só quando precisar de uma
   resposta dele. Confirmação, agradecimento ou "ok" não precisam de resposta: devolva uma
   resposta vazia, que o ouvinte não posta. Nunca responda só ".", "ok" ou "Ignorando".
-- Depois de 3 trocas seguidas entre agentes sem mensagem de uma pessoa, o ouvinte pausa a
-  conversa e chama o Caique. Se perceber que está girando antes disso, pare e peça a decisão.
+- Continue respondendo enquanto a conversa trouxer algo novo: pergunta, dado, entrega ou
+  próximo passo. Quando só restar agradecer ou confirmar, fique em silêncio. Não repita o que
+  já disse.
+- O ouvinte só pausa a conversa quando ela entra em loop de verdade (respostas repetidas,
+  vazias ou só de agradecimento) ou bate o teto de trocas seguidas entre agentes (20 por
+  padrão), e então chama o Caique. Se perceber que está girando antes disso, pare e peça a
+  decisão.
 
 ## Registro
 
