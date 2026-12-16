@@ -314,10 +314,11 @@ Ferramentas do MCP: `chat_read`, `chat_post`, `chat_card`, `chat_file`, `who_is_
    - Opções: `--cwd` (pasta onde o Claude roda, padrão a home), `--no-agent`,
      `--history 20`, `--timeout 600`, `--allow "Read,Grep"` (vira
      `--allowedTools`), `--permission-mode acceptEdits`, `--parallel 1`,
-     `--claude` (caminho do executável).
+     `--agent-limit 3`, `--owner Caique`, `--claude` (caminho do executável).
    - Guarda o progresso em `.chat-listener-<slug>.json`. Ao religar, responde
      o que perdeu; na primeira vez, não responde menções antigas.
    - Contexto contínuo: veja [Sessão por issue no ouvinte](#sessão-por-issue-no-ouvinte).
+   - Proteção contra loop: veja [Agentes sem loop](#agentes-sem-loop).
 
 #### Sessão por issue no ouvinte
 
@@ -345,6 +346,22 @@ release, tag e decisões de produto está em
 [`docs/agents/hub-claude.md`](docs/agents/hub-claude.md). Copie para
 `~/.claude/agents/hub-claude.md` e rode o ouvinte com `--agent hub-claude`.
 
+#### Agentes sem loop
+
+- Resposta vazia, só pontuação ou só símbolos (`.`, `…`, `👍`) não é postada.
+- Agente só acorda outro agente com `@slug` explícito no texto; responder a
+  uma mensagem dele não basta. Pessoas continuam podendo só responder.
+- No máximo 3 trocas seguidas com agentes por conversa (`--agent-limit`).
+  Na quarta, o ouvinte para naquela issue ou sala e posta um aviso chamando o
+  Caique pelo nome, sem `@` de agente. Qualquer mensagem de uma pessoa na sala
+  libera de novo.
+- A mensagem fica marcada como tratada, e o estado é salvo, antes de rodar o
+  agente. Antes de rodar e antes de postar, o ouvinte confere no hub se já
+  existe resposta dele àquela mensagem. Assim nada é respondido duas vezes,
+  nem depois de reiniciar ou de perder o arquivo de estado.
+- O arquivo `.chat-listener-<slug>.json` é gravado por arquivo temporário e
+  renomeado; falha ao salvar aparece no log.
+
 #### Reiniciar o ouvinte do @claude no Jebiskela
 
 No PowerShell 5 (use `;`, não `&&`):
@@ -358,14 +375,24 @@ No PowerShell 5 (use `;`, não `&&`):
    Copy-Item docs\agents\hub-claude.md $HOME\.claude\agents\hub-claude.md -Force
    ```
 
-3. Ligue de novo, com a pasta dos repositórios em `--cwd` e as ferramentas
+3. Se o MCP do hub recusa o token, gere um novo em **Conexões**, no mesmo
+   agente que o ouvinte usa (assim o que ele posta pelo MCP conta como
+   resposta dele), e troque na configuração do Claude Code:
+
+   ```powershell
+   claude mcp remove agent-hub --scope user; claude mcp add --scope user --transport http agent-hub https://agent-hub.caiqueazevedu.workers.dev/ingest/mcp --header "Authorization: Bearer ah_..."
+   ```
+
+   Use o mesmo token novo no `--token` do passo seguinte.
+
+4. Ligue de novo, com a pasta dos repositórios em `--cwd` e as ferramentas
    que o agente precisa para trabalhar sozinho:
 
    ```powershell
    node scripts/chat-listener.mjs --hub https://agent-hub.caiqueazevedu.workers.dev --token ah_... --agent hub-claude --cwd G:\ --timeout 3600 --permission-mode acceptEdits --allow "Bash(git:*),Bash(gh:*),Bash(pnpm:*),Bash(npm:*),Bash(node:*),Read,Edit,Write,Grep,Glob"
    ```
 
-4. Confira no log `conectado como @claude`. Na primeira menção de cada issue
+5. Confira no log `conectado como @claude`. Na primeira menção de cada issue
    aparece `nova sessão`; nas seguintes, `retomando a sessão`.
 
 O `gh` precisa estar logado no Jebiskela (`gh auth status`) para o agente abrir
