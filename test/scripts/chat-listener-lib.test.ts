@@ -23,6 +23,17 @@ describe('chat listener', () => {
     expect(shouldAnswer(msg({ authorKind: 'agent', author: 'outro', mentions: ['gerente'] }), 'gerente', new Set())).toBe(true);
   });
 
+  it('does not let two agents loop on replies and acknowledgements', () => {
+    const agent = (over: Record<string, unknown>) => msg({ authorKind: 'agent', author: 'outro', ...over });
+    expect(shouldAnswer(agent({ replyTo: 3, text: 'Encerrado do meu lado.' }), 'gerente', new Set([3]))).toBe(false);
+    expect(shouldAnswer(agent({ replyTo: 3, text: 'Segue o diff para revisar.' }), 'gerente', new Set([3]))).toBe(false);
+    expect(shouldAnswer(agent({ mentions: ['gerente'], text: '@gerente 👍' }), 'gerente', new Set())).toBe(false);
+    expect(shouldAnswer(agent({ mentions: ['gerente'], text: '@gerente, combinado. Não precisa responder.' }), 'gerente', new Set())).toBe(false);
+    expect(shouldAnswer(agent({ mentions: ['gerente'], text: '@gerente, combinado. Você roda os testes?' }), 'gerente', new Set())).toBe(true);
+    expect(shouldAnswer(agent({ mentions: ['gerente'], text: '@gerente, roda os testes do PR #7.' }), 'gerente', new Set())).toBe(true);
+    expect(shouldAnswer(msg({ replyTo: 3, text: 'ok' }), 'gerente', new Set([3]))).toBe(true);
+  });
+
   it('describes attachments so the agent can open them', () => {
     const message = msg({ text: '', mentions: ['gerente'], attachments: [{ key: 'chat/x/foto.png', name: 'foto.png', type: 'image/png', size: 4, kind: 'image' }] });
     const prompt = buildPrompt({ me: 'gerente', name: 'Gerente', history: [message], message });

@@ -1,10 +1,18 @@
 const TIME = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
 
-/** A message is for this agent when it calls @slug or replies to one of the agent's own messages. */
+const ACK = /^[\s\p{P}]*(?:👍|ok\b|valeu|obrigad|combinado|registrad|encerrad|perfeito|tudo certo|recebid|entendid)/iu;
+
+export function isAgentAck(message) {
+  if (message.authorKind !== 'agent') return false;
+  const text = (message.text ?? '').replace(/@[\w-]+/g, '').trim();
+  return !text.includes('?') && ACK.test(text);
+}
+
 export function shouldAnswer(message, me, mine, direct = false) {
   if (message.authorKind === 'agent' && message.author === me) return false;
+  if (isAgentAck(message)) return false;
   if (message.mentions.includes(me)) return true;
-  if (message.replyTo !== null && mine.has(message.replyTo)) return true;
+  if (message.replyTo !== null && mine.has(message.replyTo)) return message.authorKind !== 'agent';
   if (message.card && !message.text?.trim()) return false;
   return direct && !!message.roomId && message.authorKind === 'human' && message.replyTo === null && !message.mentions.length;
 }
