@@ -61,9 +61,21 @@ export function editorialSections(page) {
   const headings = page.data.headings.map((heading) => heading.text).join(' \n ');
   const found = new Set(EDITORIAL_SECTIONS.filter((section) => section.pattern.test(headings)).map((section) => section.id));
   if (page.data.orderedSteps >= 3) found.add('steps');
-  if (page.data.detailsCount >= 2 || page.data.ldTypes.includes('FAQPage')) found.add('faq');
+  if (page.data.detailsCount >= 2 || page.data.ldTypes.includes('FAQPage') || linksOwnFaq(page)) found.add('faq');
   if (page.data.ldTypes.includes('HowTo')) found.add('steps');
   return found;
+}
+
+const FAQ_PATTERN = EDITORIAL_SECTIONS.find((section) => section.id === 'faq').pattern;
+
+function linksOwnFaq(page) {
+  const url = page.finalUrl || page.url;
+  const base = url.endsWith('/') ? url : `${url}/`;
+  return (page.data.links ?? []).some((link) => {
+    if (link.inChrome || !link.href.startsWith(base) || link.href === base) return false;
+    const rest = link.href.slice(base.length).split(/[?#]/)[0];
+    return FAQ_PATTERN.test(link.text) || /^(perguntas-frequentes|faq|duvidas)\/?$/i.test(rest);
+  });
 }
 
 function editorialChecks(ctx) {
