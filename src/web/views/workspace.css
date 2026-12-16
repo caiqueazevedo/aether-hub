@@ -503,3 +503,14 @@ html[data-ah-a11y~="contrast"] .nw-compose-field:has(> textarea:focus-visible)::
   .nw-chat .nw-composer::before { display: none; }
   .nw-compose-field:has(> textarea:focus-visible)::before { background: Highlight; forced-color-adjust: none; }
 }
+
+.nw-attachment-image { display: block; border-radius: .5rem; cursor: zoom-in; max-width: 100%; }
+.nw-attachment-image:focus-visible { outline: 2px solid var(--acc-strong); outline-offset: 2px; }
+.nw-attachment-trigger { margin-top: .25rem; text-align: start; overflow-wrap: anywhere; }
+.nw-attachment-trigger span { min-width: 0; }
+.nw-sheet.nw-attachment-sheet { width: min(56rem, calc(100% - 1.5rem)); }
+.nw-attachment-body { display: grid; gap: .75rem; justify-items: start; }
+.nw-attachment-body > * { min-width: 0; max-width: 100%; }
+.nw-attachment-body :is(img, video) { max-height: 65dvh; object-fit: contain; margin-inline: auto; }
+.nw-attachment-body audio { width: min(30rem, 100%); }
+.nw-attachment-body pre { width: 100%; max-height: 60dvh; overflow: auto; padding: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--nw-surface); border-radius: .5rem; }

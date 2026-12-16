@@ -34,8 +34,8 @@ export function LoadingRows({ label }: { label: string }) {
 }
 
 /** Use native dialog focus containment and Escape, not another focus trap. */
-export function Sheet({ title, children, onClose, locked = false }: {
-  title: string; children: ReactNode; onClose(): void; locked?: boolean;
+export function Sheet({ title, children, onClose, locked = false, variant }: {
+  title: string; children: ReactNode; onClose(): void; locked?: boolean; variant?: "attachment";
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const label = useId();
@@ -46,7 +46,7 @@ export function Sheet({ title, children, onClose, locked = false }: {
     return () => dialog.close?.();
   }, []);
   return (
-    <dialog ref={ref} aria-labelledby={label} className="nw-sheet" onCancel={(e) => {
+    <dialog ref={ref} aria-labelledby={label} className={variant === "attachment" ? "nw-sheet nw-attachment-sheet" : "nw-sheet"} onCancel={(e) => {
       e.preventDefault();
       if (!locked) onClose();
     }}>

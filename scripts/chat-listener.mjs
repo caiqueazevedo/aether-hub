@@ -11,14 +11,14 @@
 // --history    recent messages sent as context. Default: 20
 // --timeout    seconds before giving up on one answer. Default: 600
 // --allow      extra --allowedTools for claude, e.g. "mcp__agent-hub__board_list,Read"
-//              (chat_file and the room-scoped chat_plan tools are allowed by default)
+//              (chat_file, chat_post and the room-scoped chat_plan tools are allowed by default)
 // HUB_URL and AGENT_HUB_TOKEN work in place of --hub and --token.
 
 import { spawn } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { buildPrompt, parseCliArgs, shouldAnswer, trimReply } from './chat-listener-lib.mjs';
+import { buildPrompt, findAttachmentReply, parseCliArgs, shouldAnswer, trimReply } from './chat-listener-lib.mjs';
 
 const args = parseCliArgs(process.argv.slice(2));
 const hub = String(args.hub ?? process.env.HUB_URL ?? 'http://localhost:5178').replace(/\/$/, '');
@@ -86,6 +86,7 @@ function runClaude(prompt) {
     // enforces authenticated room membership and plan ownership.
     const allow = [
       'mcp__agent-hub__chat_file',
+      'mcp__agent-hub__chat_post',
       'mcp__agent-hub__chat_plan_list',
       'mcp__agent-hub__chat_plan_create',
       'mcp__agent-hub__chat_plan_update_task',
@@ -122,8 +123,8 @@ function runClaude(prompt) {
 async function answer(message) {
   log(`#${message.id} de ${message.authorName}: respondendo com ${agentName ? `o agente ${agentName}` : 'claude'}…`);
   let text;
+  const filter = message.roomId ? `&roomId=${encodeURIComponent(message.roomId)}` : '';
   try {
-    const filter = message.roomId ? `&roomId=${encodeURIComponent(message.roomId)}` : '';
     const { messages: history } = await api(`/ingest/chat/messages?limit=${historySize}&before=${message.id}${filter}`);
     text = trimReply(await runClaude(buildPrompt({ me: me.slug, name: me.name, history, message })));
     if (!text) text = 'Não tenho nada a acrescentar.';
@@ -131,7 +132,13 @@ async function answer(message) {
     log(`#${message.id}: falhou (${err.message})`);
     text = `Não consegui responder agora: ${err.message}`;
   }
-  const { message: sent } = await api('/ingest/chat/messages', { method: 'POST', body: JSON.stringify({ text, replyTo: message.id, roomId: message.roomId }) });
+  // The agent may already have replied via MCP with the attachment. Trust the saved
+  // message, not a line in its stdout or the live socket (which can lag).
+  const { messages: newest } = await api(`/ingest/chat/messages?limit=200${filter}`);
+  const attached = findAttachmentReply(newest, message, me.slug);
+  const sent = attached ?? (await api('/ingest/chat/messages', {
+    method: 'POST', body: JSON.stringify({ text, replyTo: message.id, roomId: message.roomId }),
+  })).message;
   noteOwn(sent.id);
   await saveState();
   log(`#${sent.id} enviada.`);

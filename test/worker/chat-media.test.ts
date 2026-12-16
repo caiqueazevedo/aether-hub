@@ -124,3 +124,24 @@ describe('agents and media', () => {
     expect((await rpc(agent.token, 'chat_file', { key: '../segredo' })).isError).toBe(true);
   });
 });
+
+it('agente envia e lê texto em sala privada; outra sala não recebe o anexo', async () => {
+  const agent = await seedAgent();
+  const outsider = await seedAgent();
+  const room = await postJson('/api/chat/rooms', { title: 'Anexos', agents: [agent.slug] }, auth);
+  const { room: { id: roomId } } = await room.json() as { room: { id: string } };
+  const content = 'linha 1\n<p>texto literal</p>';
+  const result = await rpc(agent.token, 'chat_post', {
+    roomId, files: [{ name: 'notas.md', type: 'text/markdown', data: btoa(content) }],
+  });
+  expect(result.isError).toBeUndefined();
+  const [attachment] = (result.structuredContent.message as ChatMessage).attachments;
+  expect(attachment).toMatchObject({ kind: 'file', type: 'text/plain' });
+  const read = await rpc(agent.token, 'chat_file', { roomId, key: attachment.key });
+  expect(JSON.parse(read.content[0].text!)).toMatchObject({ content });
+  expect((await rpc(agent.token, 'chat_file', { key: attachment.key })).isError).toBe(true);
+  expect((await rpc(outsider.token, 'chat_file', { roomId, key: attachment.key })).isError).toBe(true);
+  const dl = await call(`/api/chat/files/${attachment.key}?roomId=${roomId}`, { headers: auth });
+  expect(dl.headers.get('Content-Disposition')).toBe('attachment; filename="notas.md"');
+  expect(await dl.text()).toBe(content);
+});

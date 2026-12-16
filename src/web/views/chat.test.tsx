@@ -95,6 +95,7 @@ function serve(messages: ChatMessage[] = [], plans: () => ChatAgentPlan[] = () =
       const file = (body as FormData).get('file') as File;
       return json({ attachment: { key: `chat/00000000-0000-4000-8000-000000000001/${file.name}`, name: file.name, type: file.type, size: file.size, kind: file.type.split('/')[0] } }, 201);
     }
+    if (url.endsWith('/notas.txt')) return new Response('Primeira linha\n<em>Texto literal</em>', { headers: { 'Content-Type': 'text/plain' } });
     if (url === '/api/presence') return json(presence);
     if (url === '/api/agents' && method === 'POST') return json({ agent: { slug: 'muse' }, token: 'ah_secret' }, 201);
     return json({}, 404);
@@ -417,7 +418,7 @@ it('mantém formatação, cartões, anexos e gravação na mesma faixa acima da 
   renderView(<ChatView />);
   const controls = screen.getByRole('group', { name: 'Ferramentas da mensagem' });
   expect(within(controls).getAllByRole('button').map((b) => b.getAttribute('aria-label') || b.textContent?.trim())).toEqual([
-    'Inserir negrito', 'Inserir código', 'Prévia', 'Enquete', 'Lista', 'Nova issue', 'Anexar imagem, vídeo ou áudio', 'Gravar áudio',
+    'Inserir negrito', 'Inserir código', 'Prévia', 'Enquete', 'Lista', 'Nova issue', 'Anexar arquivo', 'Gravar áudio',
   ]);
   const field = screen.getByRole('textbox', { name: 'Mensagem' });
   expect(controls.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -454,6 +455,37 @@ it('responde pela aba Caique, atualiza o contexto e retira o bloqueio da tarefa'
   await user.click(within(area).getByRole('tab', { name: 'Maya' }));
   expect(await within(area).findByText('Em progresso', { exact: true })).toBeInTheDocument();
   expect(within(area).queryByText('Bloqueado', { exact: true })).not.toBeInTheDocument();
+});
+
+it('abre imagem, áudio, vídeo e arquivos no modal sem perder o rascunho', async () => {
+  const attachment = (name: string, kind: NonNullable<ChatMessage['attachments']>[number]['kind'], type: string) =>
+    ({ key: 'chat/00000000-0000-4000-8000-000000000001/' + name, name, kind, type, size: 80 });
+  const attachments = [attachment('tela.png', 'image', 'image/png'), attachment('fala.ogg', 'audio', 'audio/ogg'),
+    attachment('demo.mp4', 'video', 'video/mp4'), attachment('notas.txt', 'file', 'text/plain'),
+    attachment('relatorio.pdf', 'file', 'application/octet-stream')];
+  const calls = serve([msg({ authorKind: 'agent', text: 'Anexei os arquivos', attachments })]);
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  const input = await screen.findByRole('textbox', { name: 'Mensagem' });
+  await user.clear(input);
+  await user.type(input, 'rascunho');
+  for (const [label, file] of ['imagem', 'áudio', 'vídeo', 'arquivo', 'arquivo'].map((label, i) => [label, attachments[i]] as const)) {
+    const trigger = await screen.findByRole('button', { name: 'Abrir ' + label + ' ' + file.name });
+    await user.click(trigger);
+    const dialog = screen.getByRole('dialog', { name: 'Visualizar anexo' });
+    expect(within(dialog).getByRole('link', { name: 'Baixar anexo' })).toHaveAttribute('download', file.name);
+    if (file.kind === 'image') expect(within(dialog).getByRole('img', { name: file.name })).toBeVisible();
+    if (file.type === 'text/plain') {
+      expect(await within(dialog).findByText(/<em>Texto literal<\/em>/)).toBeVisible();
+      expect(dialog.querySelector('em')).toBeNull();
+    }
+    if (file.name.endsWith('.pdf')) expect(within(dialog).getByText(/Não há prévia/)).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: 'Fechar' }));
+    expect(screen.queryByRole('dialog', { name: 'Visualizar anexo' })).toBeNull();
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(input).toHaveValue('rascunho');
+  }
+  expect(calls.some(call => call.method === 'POST')).toBe(false);
 });
 
 it.each([false, true])('salva decisões na mensagem e atualiza a aba Caique (múltipla: %s)', async (multiple) => {

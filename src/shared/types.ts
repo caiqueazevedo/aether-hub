@@ -374,7 +374,7 @@ export interface ChatMessage {
   at: number;
 }
 
-export type ChatMediaKind = 'image' | 'video' | 'audio';
+export type ChatMediaKind = 'image' | 'video' | 'audio' | 'file';
 
 /** A file sent in the chat. `key` is its place in storage: read it at /api/chat/files/<key> (or /ingest/chat/files/<key>). */
 export interface ChatAttachment {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain .mjs script without types
-import { buildPrompt, parseCliArgs, shouldAnswer, trimReply } from '../../scripts/chat-listener-lib.mjs';
+import { buildPrompt, findAttachmentReply, parseCliArgs, shouldAnswer, trimReply } from '../../scripts/chat-listener-lib.mjs';
 
 const msg = (over: Record<string, unknown> = {}) => ({
   id: 10,
@@ -67,4 +67,16 @@ it('orienta o agente a atualizar o plano da conversa sem inventar progresso', ()
   const prompt = buildPrompt({ me: 'muse', name: 'Muse', history: [], message });
   expect(prompt).toContain('chat_plan_list, chat_plan_create e chat_plan_update_task com o mesmo roomId');
   expect(prompt).toContain('done só depois de concluir');
+});
+
+it('não duplica uma resposta já enviada com anexo na mesma sala, pelo próprio agente', () => {
+  const target = msg({ roomId: 'sala' });
+  const sent = msg({ id: 11, authorKind: 'agent', author: 'muse', roomId: 'sala', replyTo: target.id,
+    attachments: [{ key: 'chat/id/notas.txt' }] });
+  expect(findAttachmentReply([
+    { ...sent, author: 'outro' }, { ...sent, roomId: 'outra' },
+    { ...sent, replyTo: 9 }, { ...sent, attachments: [] }, sent,
+  ], target, 'muse')).toBe(sent);
+  expect(findAttachmentReply([{ ...sent, roomId: undefined }], target, 'muse')).toBeUndefined();
+  expect(buildPrompt({ me: 'muse', name: 'Muse', history: [], message: target })).toContain('replyTo 10');
 });
