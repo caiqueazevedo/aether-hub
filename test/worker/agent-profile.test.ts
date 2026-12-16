@@ -76,6 +76,8 @@ it('reports via MCP and REST for self, expires without setting heartbeat and iso
   expect(await read({ 'Cf-Access-Jwt-Assertion': await mintAccessJwt({ email: 'other@example.com' }) })).toMatchObject({ state: 'idle', source: 'reported', live: true });
   await postJson(rest, { state: 'thinking' }, headers);
   expect(await read()).toMatchObject({ state: 'thinking', source: 'reported', live: true });
+  await postJson(rest, { state: 'milestone' }, headers);
+  expect(await read()).toMatchObject({ state: 'milestone', source: 'reported', live: true });
 });
 
 it('lets an agent put a chat attachment on its own profile via MCP', async () => {
@@ -120,5 +122,6 @@ it('checks video duration on the server and replaces only the selected action', 
   const next = await profile(await upload(url, clip(10), 'idle'));
   expect(next.clips.idle?.durationSeconds).toBe(10);
   expect(next.clips.working?.durationSeconds).toBe(7);
+  expect((await profile(await upload(url, clip(8), 'milestone'))).clips.milestone?.durationSeconds).toBe(8);
   expect((await call(first.url, { headers: auth })).status).toBe(404);
 });
