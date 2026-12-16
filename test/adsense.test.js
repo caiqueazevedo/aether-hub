@@ -14,6 +14,7 @@ import { minhash, minhashSimilarity, shingles, simhash, hamming } from '../src/a
 import { robotsBlocks } from '../src/adsense/inventory.js';
 import { words } from '../src/adsense/page.js';
 import { makePdf, makePng, makeWav } from '../src/adsense/fixtures.js';
+import { editorialSections } from '../src/adsense/criteria.js';
 
 const PUB = 'ca-pub-1234567890123456';
 const footer = '<footer><a href="/sobre">Sobre</a> <a href="/contato">Contato</a> <a href="/privacidade">Privacidade</a> <a href="/termos">Termos</a></footer>';
@@ -202,4 +203,15 @@ test('robots blocks and generated fixtures', () => {
   assert.equal(makePng().subarray(1, 4).toString(), 'PNG');
   assert.match(makePdf().toString('latin1'), /^%PDF-1\.4[\s\S]*%%EOF\n$/);
   assert.equal(makeWav().subarray(8, 12).toString(), 'WAVE');
+});
+
+test('a tool page counts the FAQ section when its body links to the tool own FAQ page', () => {
+  const tool = (links) => ({ url: 'https://x.test/comprimir-imagem/', data: { headings: [], orderedSteps: 0, detailsCount: 0, ldTypes: [], links } });
+  const link = (href, text = 'Ver respostas', inChrome = false) => ({ href, text, inChrome });
+
+  assert.ok(editorialSections(tool([link('https://x.test/comprimir-imagem/perguntas-frequentes/')])).has('faq'));
+  assert.ok(editorialSections(tool([link('https://x.test/comprimir-imagem/ajuda/', 'Perguntas frequentes')])).has('faq'));
+  assert.ok(!editorialSections(tool([link('https://x.test/comprimir-imagem/perguntas-frequentes/', 'FAQ', true)])).has('faq'));
+  assert.ok(!editorialSections(tool([link('https://x.test/faq/', 'Perguntas frequentes')])).has('faq'));
+  assert.ok(!editorialSections(tool([link('https://x.test/comprimir-imagem/exemplo/')])).has('faq'));
 });
