@@ -3,3 +3,4 @@ reports/
 *.log
 .env
 *.local.json
+*service-account*.json

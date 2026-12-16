@@ -6,6 +6,7 @@ import { evaluateCriteria, CRITERIA } from './criteria.js';
 import { humanReviewVetoes, ownershipVeto, policyScan, policyVeto, privacyVeto, smokeVeto } from './vetoes.js';
 import { buildAlerts, fetchAdsTxt } from './alerts.js';
 import { loadSearchConsole } from './search-console.js';
+import { fetchSearchConsole } from './search-console-api.js';
 import { applyReview, loadReview } from './review.js';
 import { computeVerdict, BANDS, PROVISIONAL_CAP } from './verdict.js';
 import { runSmoke } from './smoke.js';
@@ -48,16 +49,22 @@ async function aiPolicyReview(ctx, ai) {
   };
 }
 
-export async function runAdsense(config, { categories = [], ai = null, log = () => {}, launch, now = new Date() } = {}) {
+export async function runAdsense(config, { categories = [], ai = null, log = () => {}, launch, now = new Date(), searchConsoleFetch = globalThis.fetch } = {}) {
   const settings = config.adsense;
   const origin = new URL(config.url).origin;
   log('AdSense: montando o inventário completo (todos os sitemaps e links)...');
   const inventory = await buildInventory(config, origin, { log });
   const notes = [];
-  const searchConsole = await loadSearchConsole(settings.searchConsole).catch((error) => {
-    notes.push(`Search Console: não foi possível ler ${settings.searchConsole} (${error.message}). Critério não medido.`);
-    return null;
-  });
+  const keyFile = settings.searchConsoleServiceAccount || process.env.GOOGLE_APPLICATION_CREDENTIALS || null;
+  const searchConsole = settings.searchConsole || !keyFile
+    ? await loadSearchConsole(settings.searchConsole).catch((error) => {
+      notes.push(`Search Console: não foi possível ler ${settings.searchConsole} (${error.message}). Critério não medido.`);
+      return null;
+    })
+    : await fetchSearchConsole({ keyFile, property: settings.searchConsoleProperty, siteUrl: config.url, fetch: searchConsoleFetch }).catch((error) => {
+      notes.push(`Search Console: a consulta pela conta de serviço falhou (${error.message}). Critério não medido.`);
+      return null;
+    });
   const decisions = await loadReview(settings.review).catch((error) => {
     notes.push(`Revisão humana: não foi possível ler ${settings.review} (${error.message}).`);
     return new Map();
