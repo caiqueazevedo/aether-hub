@@ -93,6 +93,10 @@ Avaliação à parte da nota geral, com inventário completo (todos os sitemaps 
 - **Veredito** (`verdict`): abaixo de 60 não reenviar, 60 a 74 corrigir primeiro, 75 a 84 reenvio condicional, 85+ pronto. Qualquer veto bloqueia.
 - **Revisão humana** (`review.pending`): listada à parte. As decisões vão num JSON: `{ "items": [{ "id": "copied-content", "status": "cleared" }, { "id": "deceptive-pages", "status": "confirmed", "note": "…" }] }`.
 - **Search Console**: arquivo JSON `{ "clicks": 0, "impressions": 0, "indexedPages": 0 }`, o `Chart.csv`/`Gráfico.csv` exportado do relatório de desempenho ou do de páginas, ou uma pasta com esses arquivos.
+- **Search Console por conta de serviço**: sem arquivo, o auditor consulta a API com `adsense.searchConsoleServiceAccount` (caminho do JSON da chave) ou `GOOGLE_APPLICATION_CREDENTIALS`. Traz cliques e impressões dos últimos 28 dias, com 3 dias de atraso dos dados; páginas indexadas continuam vindo só do arquivo. A propriedade padrão é `sc-domain:<domínio>`; para propriedade de prefixo de URL, use `adsense.searchConsoleProperty` (ex.: `https://tools.codes/`). Para configurar uma vez:
+  1. No Google Cloud, ative a **Google Search Console API** no projeto.
+  2. Crie uma conta de serviço e gere uma chave JSON. Guarde fora do repositório (o `.gitignore` já ignora `*service-account*.json`).
+  3. No Search Console, em **Configurações → Usuários e permissões**, adicione o `client_email` da conta de serviço como usuário **Restrito**.
 - **Alertas** (não vetam): ads.txt, robots.txt bloqueando os robôs do Google, CMP para Europa e Reino Unido, noindex no sitemap e inventário cortado.
 
 Demonstração com um site cheio de problemas de propósito:

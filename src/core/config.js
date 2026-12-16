@@ -78,6 +78,8 @@ export const DEFAULT_CONFIG = {
     guides: [],
     boilerplateShare: 0.5,
     searchConsole: null,
+    searchConsoleServiceAccount: null,
+    searchConsoleProperty: null,
     review: null,
     catalog: null,
     smoke: [],
@@ -121,7 +123,7 @@ export async function loadConfig(configPath, overrides = {}) {
   if (config.project?.dir) config.project.dir = path.resolve(baseDir, config.project.dir);
   else if (config.start?.cwd) config.project.dir = config.start.cwd;
   const adsense = config.adsense;
-  for (const key of ['searchConsole', 'review', 'catalog']) if (typeof adsense[key] === 'string') adsense[key] = path.resolve(baseDir, adsense[key]);
+  for (const key of ['searchConsole', 'searchConsoleServiceAccount', 'review', 'catalog']) if (typeof adsense[key] === 'string') adsense[key] = path.resolve(baseDir, adsense[key]);
   adsense.smoke = (adsense.smoke ?? []).map((item) => (item.file && !BUILTIN_FIXTURES.includes(item.file) ? { ...item, file: path.resolve(baseDir, item.file) } : item));
   adsense.phase = Number(adsense.phase) || 1;
   config.output.dir = path.resolve(configPath ? baseDir : process.cwd(), config.output.dir);

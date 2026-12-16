@@ -274,7 +274,7 @@ function curationChecks(ctx) {
 }
 
 function demandChecks(ctx, { searchConsole }) {
-  if (!searchConsole) return [skipped('demand-search-console', 'Search Console (28 dias)', 'Não medido: nenhum dado do Search Console. Exporte o relatório e use --search-console. O peso deste critério vai para os outros e a nota fica provisória, com teto de 84.', 1)];
+  if (!searchConsole) return [skipped('demand-search-console', 'Search Console (28 dias)', 'Não medido: nenhum dado do Search Console. Configure a conta de serviço (adsense.searchConsoleServiceAccount) ou exporte o relatório e use --search-console. O peso deste critério vai para os outros e a nota fica provisória, com teto de 84.', 1)];
   const indexable = ctx.active.filter((page) => !/noindex/i.test(`${page.data.robots || ''} ${page.xRobots || ''}`)).length || 1;
   const checks = [];
   checks.push(searchConsole.indexedPages === null
