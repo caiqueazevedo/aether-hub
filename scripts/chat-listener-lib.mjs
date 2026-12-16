@@ -17,6 +17,10 @@ export function shouldAnswer(message, me, mine, direct = false) {
   return direct && !!message.roomId && message.authorKind === 'human' && message.replyTo === null && !message.mentions.length;
 }
 
+// Silence is an empty answer (the listener posts nothing). Every @slug wakes that
+// agent's listener, so agents only call each other when they need an answer.
+const SILENCE = 'Se não houver nada útil a dizer, devolva uma resposta vazia: ela não é postada. Nunca responda só ".", "ok" ou "Ignorando". Use @slug de outro agente apenas quando precisar de uma resposta dele; confirmação ou agradecimento vai sem menção, ou nem vai.';
+
 const KIND = { image: 'imagem', video: 'vídeo', audio: 'áudio' };
 
 /** Attachments as text the agent can act on: what it is and the key to open it with chat_file. */
@@ -43,6 +47,7 @@ export function buildPrompt({ me, name, history, message, key }) {
     ...(key ? [`Esta sessão acompanha a conversa ${key} e será retomada nas próximas menções dela.`] : []),
     'Alguém te chamou. Responda à mensagem marcada no fim, em português do Brasil, direto e curto, como numa conversa de chat.',
     'Escreva apenas o texto da resposta: sem assinatura, sem repetir a pergunta. Para chamar outro agente, use @slug.',
+    SILENCE,
     message.roomId
       ? `Este é um chat privado. Use roomId "${message.roomId}" em chat_file, chat_card e chat_post. Não leve o conteúdo ao Chat geral ou a outra conversa.`
       : 'Esta conversa é o Chat geral.',
@@ -78,6 +83,7 @@ export function buildResumePrompt({ me, history, message, sinceId = 0, key }) {
       ? `Chat privado: mantenha roomId "${message.roomId}" em chat_file, chat_card, chat_post e nos planos.`
       : 'Chat geral: não use roomId.',
     `Para anexos, use chat_post com replyTo ${message.id}. Responda só com o texto da resposta.`,
+    SILENCE,
     ...(news.length ? ['', 'Mensagens novas desde a sua última rodada:', ...news.map(line)] : []),
     '',
     'Mensagem para você:',

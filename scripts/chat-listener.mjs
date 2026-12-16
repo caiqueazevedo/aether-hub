@@ -13,6 +13,9 @@
 // --allow      extra --allowedTools for claude, e.g. "mcp__agent-hub__board_list,Read"
 //              (chat_file, chat_post and the room-scoped chat_plan tools are allowed by default)
 // --permission-mode  passed to claude, e.g. acceptEdits
+// --agent-limit  rounds in a row answering other agents in one conversation before
+//              stopping and calling the owner. Default: 3. A human message resets it.
+// --owner      name used in that call. Default: Caique
 // --parallel   conversations answered at the same time. Default: 1. Mentions of the
 //              same issue always wait for the round before them.
 //
@@ -22,10 +25,11 @@
 // HUB_URL and AGENT_HUB_TOKEN work in place of --hub and --token.
 
 import { spawn } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { buildPrompt, buildResumePrompt, createActivityReporter, findAttachmentReply, parseCliArgs, shouldAnswer, trimReply } from './chat-listener-lib.mjs';
+import { buildPrompt, buildResumePrompt, createActivityReporter, parseCliArgs, shouldAnswer, trimReply } from './chat-listener-lib.mjs';
+import { createLoopGuard, findOwnReply, isSilent, pauseNotice } from './chat-listener-guard.mjs';
 import { askWithSession, claudeArgs, conversationKey, createKeyedQueue, createSessionStore, isIssueKey, noteThread, parseClaudeJson } from './chat-listener-sessions.mjs';
 
 const args = parseCliArgs(process.argv.slice(2));
@@ -40,6 +44,8 @@ const claudeBin = typeof args.claude === 'string' ? args.claude : 'claude';
 const historySize = Number(args.history ?? 20);
 const timeoutMs = Number(args.timeout ?? 600) * 1000;
 const parallel = Math.max(1, Number(args.parallel ?? 1) || 1);
+const agentLimit = Math.max(0, Number(args['agent-limit'] ?? 3) || 0);
+const owner = typeof args.owner === 'string' ? args.owner : 'Caique';
 const permissionMode = typeof args['permission-mode'] === 'string' ? args['permission-mode'] : undefined;
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
@@ -66,10 +72,17 @@ async function loadState() {
   }
 }
 let writing = Promise.resolve();
+// Write to a temp file and rename, so a crash never leaves half a state behind; a
+// failed save is logged, because a lost state is how old messages get answered again.
 const saveState = () => {
-  writing = writing.then(() => writeFile(statePath, JSON.stringify({
-    lastId, mine: [...mine].slice(-500), sessions: sessions.toJSON(), threads: [...threads],
-  }))).catch(() => {});
+  writing = writing.then(async () => {
+    const body = JSON.stringify({
+      lastId, mine: [...mine].slice(-500), sessions: sessions.toJSON(), threads: [...threads], ...guard.toJSON(),
+    });
+    await writeFile(`${statePath}.tmp`, body);
+    // Windows can refuse the rename while something holds the file; write in place then.
+    await rename(`${statePath}.tmp`, statePath).catch(() => writeFile(statePath, body));
+  }).catch((err) => log(`não consegui salvar ${statePath}: ${err.message}`));
   return writing;
 };
 
@@ -77,6 +90,7 @@ let lastId = 0;
 const mine = new Set();
 let sessions = createSessionStore();
 const threads = new Map();
+let guard = createLoopGuard({ limit: agentLimit });
 const activity = createActivityReporter((payload) => api('/ingest/agent/activity', {
   method: 'POST', body: JSON.stringify(payload), signal: AbortSignal.timeout(5000),
 }));
@@ -84,6 +98,7 @@ const activity = createActivityReporter((payload) => api('/ingest/agent/activity
 function remember(message) {
   if (message.id <= lastId) return false;
   noteThread(threads, message);
+  if (message.authorKind === 'human') guard.noteHuman(message);
   if (message.authorKind === 'agent' && message.author === me.slug) noteOwn(message.id);
   lastId = message.id;
   return true;
@@ -145,7 +160,20 @@ function runClaude(prompt, resumeId) {
   });
 }
 
+/** One of our answers to `message` already saved in the hub (by MCP or by an earlier run). */
+async function savedReply(message) {
+  const filter = message.roomId ? `&roomId=${encodeURIComponent(message.roomId)}` : '';
+  const { messages: newest } = await api(`/ingest/chat/messages?limit=200${filter}`);
+  return findOwnReply(newest, message, me.slug);
+}
+
 async function answer(message, key) {
+  const already = await savedReply(message);
+  if (already) {
+    noteOwn(already.id);
+    log(`#${message.id}: já respondida em #${already.id}; não rodei de novo`);
+    return;
+  }
   const saved = sessions.get(key);
   log(`#${message.id} de ${message.authorName} [${key}]: ${saved ? 'retomando a sessão' : 'nova sessão'} com ${agentName ? `o agente ${agentName}` : 'claude'}…`);
   let text;
@@ -162,22 +190,30 @@ async function answer(message, key) {
     });
     if (sessions.get(key)) sessions.set(key, { lastMessageId: message.id });
     text = trimReply(result.text);
-    if (!text) text = 'Não tenho nada a acrescentar.';
   } catch (err) {
     log(`#${message.id}: falhou (${err.message})`);
     text = `Não consegui responder agora: ${err.message}`;
   }
-  // The agent may already have replied via MCP with the attachment. Trust the saved
-  // message, not a line in its stdout or the live socket (which can lag).
-  const { messages: newest } = await api(`/ingest/chat/messages?limit=200${filter}`);
-  const attached = findAttachmentReply(newest, message, me.slug);
-  const sent = attached ?? (await api('/ingest/chat/messages', {
+  if (isSilent(text)) {
+    log(`#${message.id}: nada a dizer; não postei`);
+    await saveState();
+    return;
+  }
+  await postOnce(message, key, text);
+}
+
+/** Posts the reply unless one of ours to this message is already saved in the hub. */
+async function postOnce(message, key, text) {
+  // The agent may already have replied via MCP, or an earlier run did. Trust the
+  // saved messages, not a line in its stdout or the live socket (which can lag).
+  const existing = await savedReply(message);
+  const sent = existing ?? (await api('/ingest/chat/messages', {
     method: 'POST', body: JSON.stringify({ text, replyTo: message.id, roomId: message.roomId }),
   })).message;
   noteOwn(sent.id);
   if (isIssueKey(key)) threads.set(sent.id, key);
   await saveState();
-  log(`#${sent.id} enviada.`);
+  log(existing ? `#${message.id}: já tinha a resposta #${sent.id}; não postei de novo` : `#${sent.id} enviada.`);
 }
 
 const queue = createKeyedQueue({
@@ -202,11 +238,25 @@ async function handle(message, directRooms) {
     if (!directRooms.has(message.roomId)) directRooms.set(message.roomId, false);
   }
   if (!remember(message)) return;
-  if (shouldAnswer(message, me.slug, mine, directRooms.get(message.roomId))) {
-    const key = threads.get(message.id) ?? conversationKey(message, threads);
-    if (queue.isRunning(key)) log(`#${message.id}: ${key} já tem uma rodada em andamento; na fila`);
-    queue.push(key, message);
+  if (guard.isHandled(message.id)) return;
+  if (!shouldAnswer(message, me.slug, mine, directRooms.get(message.roomId))) return;
+  const key = threads.get(message.id) ?? conversationKey(message, threads);
+  const decision = guard.admit(message, key);
+  // Taken before any work, and saved, so a failed round or a restart never answers it twice.
+  guard.markHandled(message.id);
+  await saveState();
+  if (decision === 'skip') {
+    log(`#${message.id}: ${key} está pausada até uma pessoa escrever; ignorada`);
+    return;
   }
+  if (decision === 'pause') {
+    log(`#${message.id}: ${key} chegou a ${agentLimit} trocas seguidas entre agentes; pausando e chamando ${owner}`);
+    await postOnce(message, key, pauseNotice({ owner, key, limit: agentLimit }))
+      .catch((err) => log(`erro ao avisar a pausa de #${message.id}: ${err.message}`));
+    return;
+  }
+  if (queue.isRunning(key)) log(`#${message.id}: ${key} já tem uma rodada em andamento; na fila`);
+  queue.push(key, message);
 }
 
 /** On the first run, old mentions are history, not questions; after a restart, missed ones are answered. */
@@ -217,6 +267,7 @@ async function catchUp(first) {
       lastId = state.lastId ?? 0;
       for (const id of state.mine ?? []) mine.add(id);
       sessions = createSessionStore(state.sessions);
+      guard = createLoopGuard({ limit: agentLimit, initial: state });
       for (const [id, key] of state.threads ?? []) threads.set(id, key);
     } else {
       const page = await api(`/ingest/chat/messages?scope=all&limit=${historySize}`);
