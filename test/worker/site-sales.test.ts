@@ -6,7 +6,7 @@ import { mintAccessJwt, mockAccessJwks } from './access';
 import { call } from './helpers';
 import { SITE_SALES_SCHEMA } from './site-sales-schema';
 
-const TABLES = ['payments', 'sales', 'site_briefs', 'messages', 'lead_events', 'conversations', 'leads'];
+const TABLES = ['payments', 'subscriptions', 'sales', 'site_briefs', 'messages', 'lead_events', 'conversations', 'leads'];
 let auth: Record<string, string>;
 
 beforeAll(async () => {
@@ -73,7 +73,7 @@ describe('site-sales conversations', () => {
 
     const byName = (await (await get(`/api/site-sales/conversations?q=${encodeURIComponent('100%')}`)).json()) as { conversations: SalesConversationSummary[] };
     expect(byName.conversations.map((c) => c.id)).toEqual(['conv-2']);
-    const byPhone = (await (await get('/api/site-sales/conversations?q=999990013')).json()) as { conversations: SalesConversationSummary[] };
+    const byPhone = (await (await get('/api/site-sales/conversations?q=99999003')).json()) as { conversations: SalesConversationSummary[] };
     expect(byPhone.conversations.map((c) => c.id)).toEqual(['conv-3']);
   });
 

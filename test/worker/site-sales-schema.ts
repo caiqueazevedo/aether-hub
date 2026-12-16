@@ -141,6 +141,15 @@ export const SITE_SALES_SCHEMA: string[] = [
   domain TEXT,
   created_at TEXT NOT NULL
 )`,
+  `CREATE TABLE "subscriptions" (
+  id TEXT PRIMARY KEY,
+  lead_id TEXT NOT NULL REFERENCES "leads" (id),
+  sale_id TEXT NOT NULL REFERENCES "sales" (id),
+  plan TEXT NOT NULL CHECK (plan IN ('essential', 'complete')),
+  cycle TEXT NOT NULL CHECK (cycle IN ('monthly', 'annual')),
+  started_at TEXT NOT NULL,
+  canceled_at TEXT
+)`,
   `CREATE TABLE "payments" (
   id TEXT PRIMARY KEY,
   lead_id TEXT NOT NULL REFERENCES "leads" (id),
@@ -178,6 +187,8 @@ export const SITE_SALES_SCHEMA: string[] = [
   `CREATE INDEX messages_conversation_at_idx ON messages (conversation_id, at)`,
   `CREATE INDEX messages_lead_at_idx ON messages (lead_id, at)`,
   `CREATE INDEX sales_lead_idx ON sales (lead_id)`,
+  `CREATE INDEX subscriptions_lead_idx ON subscriptions (lead_id)`,
+  `CREATE INDEX subscriptions_sale_idx ON subscriptions (sale_id)`,
   `CREATE INDEX payments_lead_idx ON payments (lead_id)`,
   `CREATE INDEX payments_sale_idx ON payments (sale_id)`,
   `CREATE INDEX payments_subscription_idx ON payments (subscription_id)`,
