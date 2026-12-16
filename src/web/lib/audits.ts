@@ -220,3 +220,26 @@ export function adsenseOptions(input: { phase: AdsensePhase; publisherId: string
     },
   };
 }
+
+const HAS_SCHEME = /^[a-z][a-z\d+.-]*:\/\//i;
+const LOCAL_HOST = /^(localhost|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])(?=[:/?#]|$)/i;
+
+/**
+ * Reads the address field of the site form. With `autoHttps` on, an address typed without a scheme
+ * gets https:// (http:// for localhost, where dev servers rarely speak TLS); one that already has
+ * http:// or https:// is kept as typed.
+ */
+export function siteAddress(raw: string, autoHttps: boolean): { url: string } | { error: string } {
+  let url = raw.trim();
+  if (autoHttps && url && !HAS_SCHEME.test(url)) {
+    const bare = url.replace(/^\/+/, '');
+    url = `${LOCAL_HOST.test(bare) ? 'http' : 'https'}://${bare}`;
+  }
+  try {
+    const parsed = new URL(url);
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname) return { url };
+  } catch {
+    // falls through to the error below
+  }
+  return { error: autoHttps ? 'Endereço inválido. Use algo como tools.codes ou http://localhost:3000.' : 'Endereço: comece com http:// ou https://.' };
+}

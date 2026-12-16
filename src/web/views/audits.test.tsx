@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuditReport, AuditRun, AuditSite, FleetMessage } from '../../shared/types';
 import { FleetSocketProvider } from '../hooks/fleet-socket';
 import {
-  adsenseOptions, adsenseTone, applyRunToSites, checkStatus, explainChecks, formatDelta, overallLosses, parseReportFile, scoreDelta, scoreTone, sortSites, upsertRun,
+  adsenseOptions, adsenseTone, applyRunToSites, checkStatus, explainChecks, formatDelta, overallLosses, parseReportFile, scoreDelta, scoreTone, siteAddress, sortSites, upsertRun,
 } from '../lib/audits';
 import { AuditReportView } from './AuditReportView';
 import { AuditsView } from './AuditsView';
@@ -109,6 +109,22 @@ const adsense = (): NonNullable<AuditReport['adsense']> => ({
 });
 
 describe('audit helpers', () => {
+  it('completes the site address with https:// when asked, keeping explicit schemes and localhost', () => {
+    expect(siteAddress(' tools.codes ', true)).toEqual({ url: 'https://tools.codes' });
+    expect(siteAddress('tools.codes/blog?x=1', true)).toEqual({ url: 'https://tools.codes/blog?x=1' });
+    expect(siteAddress('http://tools.codes', true)).toEqual({ url: 'http://tools.codes' });
+    expect(siteAddress('HTTPS://tools.codes', true)).toEqual({ url: 'HTTPS://tools.codes' });
+    expect(siteAddress('localhost:3000', true)).toEqual({ url: 'http://localhost:3000' });
+    expect(siteAddress('127.0.0.1:8080/app', true)).toEqual({ url: 'http://127.0.0.1:8080/app' });
+    expect(siteAddress('localhostel.com', true)).toEqual({ url: 'https://localhostel.com' });
+    expect(siteAddress('//tools.codes', true)).toEqual({ url: 'https://tools.codes' });
+    expect(siteAddress('tools .codes', true)).toEqual({ error: expect.stringMatching(/Endereço inválido/) });
+    expect(siteAddress('ftp://tools.codes', true)).toEqual({ error: expect.stringMatching(/Endereço/) });
+    expect(siteAddress('tools.codes', false)).toEqual({ error: expect.stringMatching(/http:\/\/ ou https:\/\//) });
+    expect(siteAddress('localhost:3000', false)).toEqual({ error: expect.stringMatching(/Endereço/) });
+    expect(siteAddress('http://localhost:4321', false)).toEqual({ url: 'http://localhost:4321' });
+  });
+
   it('cleans the AdSense form fields and reads the verdict tone', () => {
     expect(adsenseOptions({ phase: 1, publisherId: ' ', searchConsole: '', review: '' })).toEqual({ options: { phase: 1 } });
     expect(adsenseOptions({ phase: 3, publisherId: 'ca-pub-1234567890123456', searchConsole: ' G:\\sc ', review: 'r.json' }))
@@ -257,6 +273,27 @@ describe('AuditsView', () => {
     const post = calls.find((c) => c.method === 'POST' && c.url === '/api/audits/sites')!;
     expect(post.body).toMatchObject({ name: 'Blog', url: 'http://localhost:4321', startCommand: null, options: { maxPages: 10, responsive: 'full', categories: ['seo'] } });
     expect(await screen.findByText('Blog', { selector: '.au-site-name' })).toBeTruthy();
+  });
+
+  it('adds https:// to an address typed without it, unless the box is unticked', async () => {
+    const calls = serve();
+    renderAt('/auditoria');
+    await screen.findByText('Nenhum site ainda.');
+    await userEvent.click(screen.getByRole('button', { name: /Novo site/ }));
+    const form = screen.getByRole('form', { name: 'Novo site' });
+    const box = within(form).getByLabelText(/Colocar https:\/\/ sozinho/);
+    expect(box).toHaveProperty('checked', true);
+
+    await userEvent.click(box);
+    await userEvent.type(within(form).getByPlaceholderText('http://localhost:3000'), 'tools.codes');
+    await userEvent.click(within(form).getByRole('button', { name: 'Adicionar site' }));
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/audits/sites')).toBeUndefined();
+
+    await userEvent.click(box);
+    await userEvent.click(within(form).getByRole('button', { name: 'Adicionar site' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.url === '/api/audits/sites')).toBeTruthy());
+    const post = calls.find((c) => c.method === 'POST' && c.url === '/api/audits/sites')!;
+    expect(post.body).toMatchObject({ name: 'tools.codes', url: 'https://tools.codes' });
   });
 
   it('turns on the AdSense evaluation for a site', async () => {
