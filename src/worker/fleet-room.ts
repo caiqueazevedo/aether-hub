@@ -123,6 +123,23 @@ export class FleetRoom extends DurableObject<Bindings> {
     return this.broadcast({ kind: 'chat-decisions', ...(roomId ? { roomId } : {}) }, undefined, audience);
   }
 
+  /** Closes every socket of one identity (a removed agent); the others see it leave. */
+  disconnect(kind: SocketIdentity['kind'], id: string): number {
+    let closed = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment() as Attachment | null;
+      if (!a || a.kind !== kind || a.id !== id) continue;
+      try {
+        ws.close(4401, 'removido');
+      } catch {
+        // Already closing.
+      }
+      closed++;
+    }
+    if (closed) this.broadcast({ kind: 'presence', online: this.online().filter((o) => !(o.kind === kind && o.id === id)) });
+    return closed;
+  }
+
   /** Everyone with a socket open, one entry per person or agent however many tabs. */
   online(exclude?: WebSocket): OnlineClient[] {
     const byKey = new Map<string, OnlineClient>();

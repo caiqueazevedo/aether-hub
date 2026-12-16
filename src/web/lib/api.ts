@@ -201,6 +201,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ...input, kind: 'runtime', controllable: false, icon: 'bot' }),
     }),
+  /** Archives the agent: its token stops working and it leaves the lists; its history stays. */
+  removeAgent: (slug: string) => request<{ removed: { slug: string; archivedAt: number } }>(`/api/agents/${slug}`, { method: 'DELETE' }).then((r) => r.removed),
   rotateToken: (slug: string) => request<{ token: string }>(`/api/agents/${slug}/token`, { method: 'POST' }).then((r) => r.token),
   salesConversations: (filter: 'all' | 'waiting', q: string) => {
     const params = new URLSearchParams();

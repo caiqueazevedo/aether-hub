@@ -41,6 +41,7 @@ export function useTalk(): { talk: AgentTalk[]; now: number } {
 
   useFleetSignal((s) => {
     if (s.kind === 'talk') merge(s.talk);
+    else if (s.kind === 'agent-removed') setTalk((list) => list.filter((t) => t.from !== s.slug && t.to !== s.slug));
     else if (s.kind === 'resync') load();
   });
 

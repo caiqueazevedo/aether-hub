@@ -109,7 +109,7 @@ async function bearerHash(c: Context<HubEnv>): Promise<string | null> {
 async function agentFromBearer(c: Context<HubEnv>): Promise<AgentRow | null> {
   const hash = await bearerHash(c);
   if (!hash) return null;
-  return c.env.DB.prepare('SELECT * FROM agents WHERE token_hash = ?').bind(hash).first<AgentRow>();
+  return c.env.DB.prepare('SELECT * FROM agents WHERE token_hash = ? AND archived_at IS NULL').bind(hash).first<AgentRow>();
 }
 
 /** Gate for Claude Code hooks: the token is a project's collector, not an agent. */

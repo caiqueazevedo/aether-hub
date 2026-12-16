@@ -8,7 +8,7 @@ import { agentBySlug, summarize, summarizeAll, toEvent, toRun } from '../db';
 import type { AgentRow, EventRow, HubEnv, RunRow } from '../env';
 import { parentError, ParentRef } from '../hierarchy';
 import { resolveSegment, SegmentRef } from '../segments';
-import { DASH_MULTICHAT_TAG, joinRoom, pushToFleet } from '../fleet-room';
+import { DASH_MULTICHAT_TAG, fleetRoom, joinRoom, pushToFleet } from '../fleet-room';
 import { touchMember } from '../presence';
 import { dayRange, localDate, monthRange } from '../time';
 
@@ -198,6 +198,34 @@ apiRoutes.post('/agents/:slug/token', async (c) => {
   const token = generateAgentToken();
   await c.env.DB.prepare('UPDATE agents SET token_hash = ?, updated_at = ? WHERE id = ?').bind(await sha256Hex(token), Date.now(), agent.id).run();
   return c.json({ token });
+});
+
+/**
+ * Removes an agent. It is archived, not erased: runs, events, chat messages,
+ * issues and decisions keep pointing at it, so the history still reads who
+ * did what. From now on its token stops working, it leaves every list, room
+ * and the graph, its running runs are cancelled and its subordinates become
+ * tops of their segment. The slug stays taken.
+ */
+apiRoutes.delete('/agents/:slug', async (c) => {
+  const agent = await agentBySlug(c.env.DB, c.req.param('slug'));
+  if (!agent) return c.json({ error: 'Agente nao encontrado' }, 404);
+  const now = Date.now();
+  await c.env.DB.batch([
+    // Never a SHA-256 hex, so no bearer token can match it again.
+    c.env.DB.prepare(
+      `UPDATE agents SET archived_at = ?, token_hash = ?, desired_state = 'off', parent_slug = NULL,
+         activity_state = NULL, activity_expires_at = NULL, updated_at = ?
+       WHERE id = ?`,
+    ).bind(now, `revoked:${crypto.randomUUID()}`, now, agent.id),
+    c.env.DB.prepare(`UPDATE runs SET status = 'cancelled', cancel_requested = 1, ended_at = ? WHERE agent_id = ? AND status = 'running'`).bind(now, agent.id),
+    c.env.DB.prepare('UPDATE agents SET parent_slug = NULL, updated_at = ? WHERE parent_slug = ?').bind(now, agent.slug),
+    c.env.DB.prepare('DELETE FROM chat_room_agents WHERE agent_id = ?').bind(agent.id),
+    c.env.DB.prepare('DELETE FROM audit_runners WHERE agent_id = ?').bind(agent.id),
+  ]);
+  c.executionCtx.waitUntil(fleetRoom(c.env).disconnect('agent', agent.slug).catch(() => 0));
+  pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'agent-removed', id: agent.id, slug: agent.slug }]);
+  return c.json({ removed: { slug: agent.slug, archivedAt: now } });
 });
 
 const StateBody = z.object({ state: z.enum(['online', 'paused', 'off']) });

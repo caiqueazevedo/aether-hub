@@ -279,9 +279,14 @@ function connect() {
       // Frames we do not understand are ignored.
     }
   });
-  ws.addEventListener('close', () => {
+  ws.addEventListener('close', (e) => {
     clearInterval(ping);
     activity.disconnect();
+    // 4401: this agent was removed in the hub and its token revoked; retrying is pointless.
+    if (e.code === 4401) {
+      log(`@${me.slug} foi removido do hub; encerrando o ouvinte`);
+      process.exit(0);
+    }
     const delay = Math.min(30_000, 1000 * 2 ** attempt++);
     log(`desconectado; tentando de novo em ${Math.round(delay / 1000)}s`);
     setTimeout(connect, delay);

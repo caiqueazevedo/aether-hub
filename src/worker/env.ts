@@ -32,6 +32,8 @@ export interface AgentRow {
   segment_id: string | null;
   parent_slug: string | null;
   icon: string | null;
+  /** Set when the agent was removed; the row stays for its history. */
+  archived_at?: number | null;
   created_at: number;
   updated_at: number;
 }

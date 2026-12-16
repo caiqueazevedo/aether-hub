@@ -50,7 +50,7 @@ export async function canUseRoom(db: D1Database, actor: ChatActor, roomId: strin
 
 export async function createRoom(db: D1Database, owner: string, input: z.infer<typeof NewRoom>, now: number): Promise<ChatRoom | null> {
   if (!isPerson(owner)) return null;
-  const { results } = await db.prepare(`SELECT id, slug FROM agents WHERE slug IN (${input.agents.map(() => '?').join(',')})`)
+  const { results } = await db.prepare(`SELECT id, slug FROM agents WHERE archived_at IS NULL AND slug IN (${input.agents.map(() => '?').join(',')})`)
     .bind(...input.agents).all<{ id: string; slug: string }>();
   if (results.length !== input.agents.length) return null;
   const id = crypto.randomUUID();

@@ -143,6 +143,10 @@ export function usePresence() {
 
   useFleetSignal((s) => {
     if (s.kind === 'resync') return load();
+    if (s.kind === 'agent-removed') {
+      setState((st) => (st.data ? { ...st, data: { ...st.data, agents: st.data.agents.filter((a) => a.slug !== s.slug) } } : st));
+      return;
+    }
     if (s.kind === 'agent') {
       setState((st) => {
         if (!st.data) return st;
