@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuditReport, AuditRun, AuditSite, FleetMessage } from '../../shared/types';
 import { FleetSocketProvider } from '../hooks/fleet-socket';
 import {
-  applyRunToSites, checkStatus, explainChecks, formatDelta, overallLosses, parseReportFile, scoreDelta, scoreTone, sortSites, upsertRun,
+  adsenseOptions, adsenseTone, applyRunToSites, checkStatus, explainChecks, formatDelta, overallLosses, parseReportFile, scoreDelta, scoreTone, sortSites, upsertRun,
 } from '../lib/audits';
 import { AuditReportView } from './AuditReportView';
 import { AuditsView } from './AuditsView';
@@ -87,7 +87,39 @@ const report = (): AuditReport => ({
   ],
 });
 
+const adsense = (): NonNullable<AuditReport['adsense']> => ({
+  phase: 1,
+  publisherId: 'ca-pub-1234567890123456',
+  verdict: {
+    score: 84, rawScore: 88, provisional: true, cap: 84, capped: true, notMeasured: ['Sinais de procura e indexação'], blocked: false,
+    failedVetoes: [], band: 'reenvio-condicional', status: 'reenvio-condicional', label: 'Reenvio condicional, sem bloqueios duros, depois da revisão humana de 1 item(ns)', clean: false,
+  },
+  vetoes: [
+    { id: 'privacy', title: 'Política de privacidade com cookies de anúncios do Google', status: 'pass', source: 'heurística', details: 'Encontrada em /privacidade.' },
+    { id: 'copied-content', title: 'Sem conteúdo copiado ou raspado de outros sites', status: 'review', source: 'revisão humana', details: 'Não medido, revisão humana.' },
+  ],
+  criteria: [
+    { id: 'value', name: 'Valor único e utilidade real das ferramentas', weight: 25, score: 80, status: 'partial', lost: 5, checks: [{ id: 'value-task', title: 'Tarefa e público claros', weight: 3, score: 0.8 }] },
+    { id: 'demand', name: 'Sinais de procura e indexação', weight: 5, score: null, status: 'not_measured', lost: null, checks: [] },
+  ],
+  review: { pending: [{ id: 'copied-content', title: 'Conteúdo copiado', details: 'Confira se o texto é próprio.' }], confirmed: [], cleared: [] },
+  alerts: [{ id: 'ads-txt', level: 'warning', title: 'ads.txt não publicado', details: '/ads.txt respondeu 404.' }],
+  inventory: { htmlPages: 40 },
+  provisionalCap: 84,
+});
+
 describe('audit helpers', () => {
+  it('cleans the AdSense form fields and reads the verdict tone', () => {
+    expect(adsenseOptions({ phase: 1, publisherId: ' ', searchConsole: '', review: '' })).toEqual({ options: { phase: 1 } });
+    expect(adsenseOptions({ phase: 3, publisherId: 'ca-pub-1234567890123456', searchConsole: ' G:\\sc ', review: 'r.json' }))
+      .toEqual({ options: { phase: 3, publisherId: 'ca-pub-1234567890123456', searchConsole: 'G:\\sc', review: 'r.json' } });
+    expect(adsenseOptions({ phase: 1, publisherId: 'pub-12', searchConsole: '', review: '' })).toEqual({ error: expect.stringMatching(/Publisher ID/) });
+    expect(adsenseTone({ blocked: true, band: 'pronto', clean: true })).toBe('fail');
+    expect(adsenseTone({ blocked: false, band: 'pronto', clean: true })).toBe('pass');
+    expect(adsenseTone({ blocked: false, band: 'pronto', clean: false })).toBe('warn');
+    expect(adsenseTone({ blocked: false, band: 'nao-reenviar', clean: false })).toBe('fail');
+  });
+
   it('tones and labels scores and checks', () => {
     expect([scoreTone(95), scoreTone(60), scoreTone(10), scoreTone(null)]).toEqual(['good', 'fair', 'poor', 'none']);
     expect([checkStatus({ score: null }).label, checkStatus({ score: 1 }).label, checkStatus({ score: 0.6 }).label, checkStatus({ score: 0 }).label])
@@ -161,6 +193,7 @@ function serve(opts: { sites?: AuditSite[]; runs?: AuditRun[]; runners?: { slug:
       return json({ run: run({ id: 'r9', status: 'queued', score: null, grade: null, createdAt: 10, finishedAt: null }) }, 201);
     }
     if (url === '/api/audits/runs/r1') return json({ run: run({ categories: [] }), site: site(), report: report(), previous: run({ id: 'r0', score: 60, finishedAt: 1, categories: [{ id: 'seo', name: 'SEO', score: 50, grade: 'D', weight: 2 }] }) });
+    if (url === '/api/audits/runs/r2') return json({ run: run({ id: 'r2' }), site: site(), report: { ...report(), adsense: adsense() }, previous: null });
     if (url === '/api/audits/runs/r5') return json({ run: run({ id: 'r5', status: 'running', score: null, logTail: ['Auditando /'] }), site: site(), report: null, previous: null });
     if (url === '/api/audits/runs/r5/cancel') return json({ run: run({ id: 'r5', status: 'running', cancelRequested: true }) });
     return json({ error: 'não encontrado' }, 404);
@@ -225,6 +258,28 @@ describe('AuditsView', () => {
     expect(post.body).toMatchObject({ name: 'Blog', url: 'http://localhost:4321', startCommand: null, options: { maxPages: 10, responsive: 'full', categories: ['seo'] } });
     expect(await screen.findByText('Blog', { selector: '.au-site-name' })).toBeTruthy();
   });
+
+  it('turns on the AdSense evaluation for a site', async () => {
+    const calls = serve();
+    renderAt('/auditoria');
+    await screen.findByText('Nenhum site ainda.');
+    await userEvent.click(screen.getByRole('button', { name: /Novo site/ }));
+    const form = screen.getByRole('form', { name: 'Novo site' });
+    await userEvent.type(within(form).getByPlaceholderText('http://localhost:3000'), 'https://tools.codes');
+    expect(within(form).queryByPlaceholderText('ca-pub-0000000000000000')).toBeNull();
+    await userEvent.click(within(form).getByLabelText(/prontidão para o Google AdSense/));
+    await userEvent.selectOptions(within(form).getByLabelText('Fase'), '3');
+    await userEvent.type(within(form).getByPlaceholderText('ca-pub-0000000000000000'), 'pub-1');
+    await userEvent.click(within(form).getByRole('button', { name: 'Adicionar site' }));
+    expect(await within(form).findByRole('alert')).toHaveProperty('textContent', expect.stringMatching(/Publisher ID/));
+
+    await userEvent.clear(within(form).getByPlaceholderText('ca-pub-0000000000000000'));
+    await userEvent.type(within(form).getByPlaceholderText('ca-pub-0000000000000000'), 'ca-pub-1234567890123456');
+    await userEvent.click(within(form).getByRole('button', { name: 'Adicionar site' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.url === '/api/audits/sites')).toBeTruthy());
+    const post = calls.find((c) => c.method === 'POST' && c.url === '/api/audits/sites')!;
+    expect((post.body as { options: unknown }).options).toMatchObject({ adsense: { phase: 3, publisherId: 'ca-pub-1234567890123456' } });
+  });
 });
 
 describe('AuditReportView', () => {
@@ -242,6 +297,30 @@ describe('AuditReportView', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /Segurança/ }));
     expect(screen.getByRole('region', { name: 'Detalhes de Segurança' })).toBeTruthy();
+  });
+
+  it('shows the AdSense evaluation apart from the categories', async () => {
+    serve();
+    renderAt('/auditoria/r/r2');
+    const summary = await screen.findByRole('region', { name: 'Prontidão para o AdSense' });
+    expect(within(summary).getByLabelText('AdSense nota 84')).toBeTruthy();
+    expect(within(summary).getByText(/provisória, teto 84 \(sem o teto seria 88\)/)).toBeTruthy();
+    expect(within(summary).getByText(/1 pendente\(s\) de revisão humana/)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Vetos AdSense' })).toBeNull();
+
+    await userEvent.click(within(summary).getByRole('button', { name: 'Ver avaliação AdSense' }));
+    const vetoes = screen.getByRole('region', { name: 'Vetos AdSense' });
+    expect(within(vetoes).getByText('Revisão humana')).toBeTruthy();
+    const criteria = screen.getByRole('region', { name: 'Critérios AdSense' });
+    expect(within(criteria).getByText('Valor único e utilidade real das ferramentas')).toBeTruthy();
+    expect(within(criteria).getByText('redistribuído')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Revisão humana AdSense' })).getByText('copied-content')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Alertas AdSense' })).getByText('ads.txt não publicado')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: /Detalhes de/ })).toBeNull();
+
+    await userEvent.click(within(screen.getByRole('region', { name: 'Categorias' })).getByRole('button', { name: /^SEO/ }));
+    expect(screen.getByRole('region', { name: 'Detalhes de SEO' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Vetos AdSense' })).toBeNull();
   });
 
   it('follows a running audit and asks to cancel it', async () => {

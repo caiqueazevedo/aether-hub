@@ -35,6 +35,45 @@ describe('audit runner', () => {
     expect(on.notes).toEqual([]);
   });
 
+  it('asks for the AdSense evaluation with its optional files', () => {
+    const { args } = buildAuditorArgs(
+      job({ options: { adsense: { phase: 3, publisherId: 'ca-pub-1234567890123456', searchConsole: 'G:\\sc', review: 'revisao.json' } } }),
+      { outDir: 'o', allowStart: false },
+    );
+    expect(args).toEqual([
+      'http://localhost:3000', '--out', 'o', '--adsense', '--adsense-phase', '3', '--publisher-id', 'ca-pub-1234567890123456',
+      '--search-console', 'G:\\sc', '--adsense-review', 'revisao.json',
+    ]);
+    expect(buildAuditorArgs(job({ options: { adsense: {} } }), { outDir: 'o' }).args).toEqual(['http://localhost:3000', '--out', 'o', '--adsense']);
+    expect(buildAuditorArgs(job(), { outDir: 'o' }).args).not.toContain('--adsense');
+  });
+
+  it('trims the AdSense section of a big report but keeps its verdict and criteria', () => {
+    const pages = Array.from({ length: 2000 }, (_, i) => `https://site.com/p${i}-${'x'.repeat(80)}`);
+    const big = {
+      url: 'u',
+      overall: { score: 50, grade: 'D' },
+      categories: [],
+      adsense: {
+        phase: 1,
+        verdict: { score: 70, provisional: true, cap: 84, label: 'Corrigir primeiro' },
+        vetoes: [{ id: 'privacy', title: 'Privacidade', status: 'pass', evidence: pages }],
+        criteria: [{ id: 'value', name: 'Valor', weight: 25, score: 60, checks: [{ id: 'v1', title: 'V1', weight: 1, score: 0.5, pages, items: pages }] }],
+        review: { pending: [{ id: 'copied-content', title: 'Copiado', hints: pages }], confirmed: [], cleared: [] },
+        alerts: [{ id: 'noindex', level: 'warning', title: 'Noindex', pages }],
+        inventory: { htmlPages: 2000, errors: pages.map((url) => ({ url, status: 404 })), sitemaps: [] },
+      },
+    };
+    const { report, trimmed, bytes } = compactReport(big, 60_000);
+    expect(trimmed).toBe(true);
+    expect(bytes).toBeLessThanOrEqual(60_000);
+    expect(report.adsense.verdict).toEqual(big.adsense.verdict);
+    expect(report.adsense.criteria[0]).toMatchObject({ id: 'value', score: 60 });
+    expect(report.adsense.criteria[0].checks[0].pages.length).toBeLessThanOrEqual(10);
+    expect(report.adsense.review.pending[0].id).toBe('copied-content');
+    expect(report.adsense.alerts[0].pages.length).toBeLessThanOrEqual(10);
+  });
+
   it('splits streamed output into whole lines', () => {
     const split = lineSplitter();
     expect(split.push('Navegando /\nAudit')).toEqual(['Navegando /']);

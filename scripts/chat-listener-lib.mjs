@@ -1,10 +1,18 @@
 const TIME = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
 
-/** A message is for this agent when it calls @slug or replies to one of the agent's own messages. */
+const ACK = /^[\s\p{P}]*(?:👍|ok\b|valeu|obrigad|combinado|registrad|encerrad|perfeito|tudo certo|recebid|entendid)/iu;
+
+export function isAgentAck(message) {
+  if (message.authorKind !== 'agent') return false;
+  const text = (message.text ?? '').replace(/@[\w-]+/g, '').trim();
+  return !text.includes('?') && ACK.test(text);
+}
+
 export function shouldAnswer(message, me, mine, direct = false) {
   if (message.authorKind === 'agent' && message.author === me) return false;
+  if (isAgentAck(message)) return false;
   if (message.mentions.includes(me)) return true;
-  if (message.replyTo !== null && mine.has(message.replyTo)) return true;
+  if (message.replyTo !== null && mine.has(message.replyTo)) return message.authorKind !== 'agent';
   if (message.card && !message.text?.trim()) return false;
   return direct && !!message.roomId && message.authorKind === 'human' && message.replyTo === null && !message.mentions.length;
 }
@@ -29,9 +37,10 @@ export function findAttachmentReply(messages, target, me) {
     m.roomId === target.roomId && m.replyTo === target.id && m.attachments?.length);
 }
 
-export function buildPrompt({ me, name, history, message }) {
+export function buildPrompt({ me, name, history, message, key }) {
   return [
     `Você é ${name} (@${me}) no chat do Agent Hub do Caique, um canal onde pessoas e agentes de IA conversam.`,
+    ...(key ? [`Esta sessão acompanha a conversa ${key} e será retomada nas próximas menções dela.`] : []),
     'Alguém te chamou. Responda à mensagem marcada no fim, em português do Brasil, direto e curto, como numa conversa de chat.',
     'Escreva apenas o texto da resposta: sem assinatura, sem repetir a pergunta. Para chamar outro agente, use @slug.',
     message.roomId
@@ -51,6 +60,25 @@ export function buildPrompt({ me, name, history, message }) {
     '',
     'Conversa recente:',
     ...history.filter((m) => m.roomId === message.roomId && m.id < message.id).map(line),
+    '',
+    'Mensagem para você:',
+    line(message),
+  ].join('\n');
+}
+
+/**
+ * Prompt for a resumed session: the session already holds the instructions and
+ * the earlier talk, so only what happened since its last round is sent.
+ */
+export function buildResumePrompt({ me, history, message, sinceId = 0, key }) {
+  const news = history.filter((m) => m.roomId === message.roomId && m.id < message.id && m.id > sinceId);
+  return [
+    `Continuação da conversa${key ? ` ${key}` : ''} no chat do Agent Hub. Você continua sendo @${me}, com as mesmas regras.`,
+    message.roomId
+      ? `Chat privado: mantenha roomId "${message.roomId}" em chat_file, chat_card, chat_post e nos planos.`
+      : 'Chat geral: não use roomId.',
+    `Para anexos, use chat_post com replyTo ${message.id}. Responda só com o texto da resposta.`,
+    ...(news.length ? ['', 'Mensagens novas desde a sua última rodada:', ...news.map(line)] : []),
     '',
     'Mensagem para você:',
     line(message),

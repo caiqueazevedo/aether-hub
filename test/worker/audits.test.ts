@@ -67,6 +67,28 @@ describe('audits', () => {
     expect((await owner('POST', '/api/audits/sites', { name: 'x', url: 'http://x', options: { categories: ['nope'] } })).status).toBe(400);
   });
 
+  it('keeps the AdSense options and hands them to the runner', async () => {
+    const adsense = { phase: 2, publisherId: 'ca-pub-1234567890123456', searchConsole: 'G:\\dados\\sc', review: 'revisao.json' };
+    const site = await createSite({ options: { maxPages: 5, adsense } });
+    expect(site.options).toEqual({ maxPages: 5, adsense });
+    const bad = (value: unknown) => owner('POST', '/api/audits/sites', { name: 'x', url: 'http://x', options: { adsense: value } });
+    expect((await bad({ phase: 4 })).status).toBe(400);
+    expect((await bad({ publisherId: '1234' })).status).toBe(400);
+    expect((await bad({ extra: true })).status).toBe(400);
+
+    const agent = await seedAgent({ slug: 'pc-ads' });
+    const queued = await queue(site.slug);
+    expect(queued.status).toBe(201);
+    const claim = (await (await runner(agent.token, '/claim')).json()) as { run: { options: Record<string, unknown> } };
+    expect(claim.run.options).toEqual({ maxPages: 5, adsense });
+
+    const adsenseReport = { phase: 2, verdict: { score: 70, label: 'Corrigir primeiro' }, vetoes: [], criteria: [], review: { pending: [], confirmed: [], cleared: [] }, alerts: [] };
+    const runId = ((await queued.json()) as { run: AuditRun }).run.id;
+    expect((await runner(agent.token, `/${runId}/result`, { report: report({ adsense: adsenseReport }) })).status).toBe(200);
+    const detail = (await (await owner('GET', `/api/audits/runs/${runId}`)).json()) as AuditRunDetail;
+    expect(detail.report?.adsense).toEqual(adsenseReport);
+  });
+
   it('runs the whole cycle: queue, claim, log, result, detail', async () => {
     const site = await createSite({ startCommand: 'npm run dev', cwd: 'G:\\site', options: { maxPages: 5 } });
     const agent = await seedAgent();

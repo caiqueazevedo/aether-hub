@@ -1,4 +1,4 @@
-import type { AuditCategory, AuditCheck, AuditReport, AuditRun, AuditRunStatus, AuditSite } from '../../shared/types';
+import type { AdsenseAlertLevel, AdsensePhase, AdsenseVerdict, AdsenseVetoStatus, AuditAdsenseOptions, AuditCategory, AuditCheck, AuditReport, AuditRun, AuditRunStatus, AuditSite } from '../../shared/types';
 
 export const RUN_STATUS: Record<AuditRunStatus, string> = {
   queued: 'Na fila',
@@ -170,4 +170,53 @@ export function runnerCommand(origin: string, auditorPath = 'G:\\auditor'): stri
 
 export function isRunnerOnline(seenAt: number, now = Date.now()): boolean {
   return now - seenAt < RUNNER_ONLINE_MS;
+}
+
+export const ADSENSE_PHASE_LABEL: Record<AdsensePhase, string> = {
+  1: 'Fase 1',
+  2: 'Fase 2',
+  3: 'Fase 3 (com o smoke test das ferramentas)',
+};
+
+export const ADSENSE_VETO: Record<AdsenseVetoStatus, { key: 'pass' | 'fail' | 'warn' | 'skip'; label: string }> = {
+  pass: { key: 'pass', label: 'OK' },
+  fail: { key: 'fail', label: 'Veto' },
+  review: { key: 'warn', label: 'Revisão humana' },
+  not_measured: { key: 'skip', label: 'Não medido' },
+};
+
+export const ADSENSE_CRITERION_STATUS: Record<string, string> = {
+  measured: 'medido',
+  partial: 'parte não medida',
+  not_measured: 'não medido',
+  na: 'não se aplica',
+};
+
+export const ADSENSE_ALERT: Record<AdsenseAlertLevel, 'fail' | 'warn' | 'skip' | 'pass'> = { danger: 'fail', warning: 'warn', info: 'skip', ok: 'pass' };
+
+export const ADSENSE_THRESHOLDS = 'Abaixo de 60, não reenviar · 60 a 74, corrigir primeiro · 75 a 84, reenvio condicional sem bloqueios duros · 85 ou mais, pronto para reenviar. Qualquer veto bloqueia, seja qual for a nota.';
+
+/** Same reading as the auditor: blocked or below 60 is bad, ready and clean is good, anything else needs work. */
+export function adsenseTone(verdict: Pick<AdsenseVerdict, 'blocked' | 'band' | 'clean'>): 'pass' | 'warn' | 'fail' {
+  if (verdict.blocked || verdict.band === 'nao-reenviar') return 'fail';
+  if (verdict.band === 'pronto' && verdict.clean) return 'pass';
+  return 'warn';
+}
+
+const PUBLISHER_ID = /^(ca-)?pub-\d{10,20}$/;
+
+/** Cleans the AdSense fields of the site form; empty fields are left out so the auditor keeps its defaults. */
+export function adsenseOptions(input: { phase: AdsensePhase; publisherId: string; searchConsole: string; review: string }): { options: AuditAdsenseOptions } | { error: string } {
+  const publisherId = input.publisherId.trim();
+  if (publisherId && !PUBLISHER_ID.test(publisherId)) return { error: 'Publisher ID: use o formato ca-pub-0000000000000000.' };
+  const searchConsole = input.searchConsole.trim();
+  const review = input.review.trim();
+  return {
+    options: {
+      phase: input.phase,
+      ...(publisherId ? { publisherId } : {}),
+      ...(searchConsole ? { searchConsole } : {}),
+      ...(review ? { review } : {}),
+    },
+  };
 }

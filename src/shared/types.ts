@@ -564,6 +564,17 @@ export type AuditRunStatus = (typeof AUDIT_RUN_STATUSES)[number];
 export const RESPONSIVE_PRESETS = ['full', 'quick', 'off'] as const;
 export type ResponsivePreset = (typeof RESPONSIVE_PRESETS)[number];
 
+export const ADSENSE_PHASES = [1, 2, 3] as const;
+export type AdsensePhase = (typeof ADSENSE_PHASES)[number];
+
+/** The auditor's AdSense readiness evaluation (--adsense). Paths are on the PC that runs the auditor. */
+export interface AuditAdsenseOptions {
+  phase?: AdsensePhase;
+  publisherId?: string;
+  searchConsole?: string;
+  review?: string;
+}
+
 /** What the runner passes to the auditor CLI; anything left out keeps the CLI's default. */
 export interface AuditOptions {
   maxPages?: number;
@@ -572,6 +583,7 @@ export interface AuditOptions {
   lighthouse?: boolean;
   ai?: boolean;
   externalLinks?: boolean;
+  adsense?: AuditAdsenseOptions;
 }
 
 export interface AuditCategoryScore {
@@ -693,6 +705,80 @@ export interface AuditImprovement {
   priority?: number;
 }
 
+export type AdsenseVetoStatus = 'pass' | 'fail' | 'review' | 'not_measured';
+export type AdsenseCriterionStatus = 'measured' | 'partial' | 'not_measured' | 'na';
+export type AdsenseAlertLevel = 'danger' | 'warning' | 'info' | 'ok';
+
+export interface AdsenseVerdict {
+  score: number | null;
+  rawScore: number | null;
+  provisional: boolean;
+  cap: number | null;
+  capped: boolean;
+  notMeasured: string[];
+  blocked: boolean;
+  failedVetoes: string[];
+  band: string | null;
+  status: string;
+  label: string;
+  clean: boolean;
+}
+
+export interface AdsenseVeto {
+  id: string;
+  title: string;
+  status: AdsenseVetoStatus;
+  source?: string;
+  details?: string;
+  recommendation?: string;
+  evidence?: string[];
+}
+
+export interface AdsenseCriterion {
+  id: string;
+  name: string;
+  weight: number;
+  score: number | null;
+  status: AdsenseCriterionStatus;
+  lost: number | null;
+  checks: AuditCheck[];
+}
+
+export interface AdsenseReviewItem {
+  id: string;
+  kind?: string;
+  title: string;
+  url?: string;
+  details?: string;
+  hints?: string[];
+  note?: string;
+}
+
+export interface AdsenseAlert {
+  id: string;
+  level: AdsenseAlertLevel;
+  title: string;
+  details?: string;
+  recommendation?: string;
+  pages?: string[];
+}
+
+/** The `adsense` section of report.json: not a category, it has its own verdict, vetoes and 9 weighted criteria. */
+export interface AuditAdsense {
+  version?: number;
+  phase: number;
+  publisherId?: string | null;
+  verdict: AdsenseVerdict;
+  vetoes: AdsenseVeto[];
+  criteria: AdsenseCriterion[];
+  review: { pending: AdsenseReviewItem[]; confirmed: AdsenseReviewItem[]; cleared: AdsenseReviewItem[] };
+  alerts: AdsenseAlert[];
+  inventory?: { urls?: number; htmlPages?: number; sitemaps?: unknown[]; truncated?: boolean };
+  thresholds?: { id: string; min: number; label: string }[];
+  provisionalCap?: number;
+  notes?: string[];
+}
+
 export interface AuditReport {
   tool?: { name: string; version: string };
   url: string;
@@ -705,6 +791,7 @@ export interface AuditReport {
   categories: AuditCategory[];
   improvements?: AuditImprovement[];
   notes?: string[];
+  adsense?: AuditAdsense;
 }
 
 export interface AuditRunDetail {
@@ -713,4 +800,96 @@ export interface AuditRunDetail {
   report: AuditReport | null;
   /** The site's run finished just before this one, to show what changed. */
   previous: AuditRun | null;
+}
+
+// --- Vendas: the site-sales pilot's WhatsApp conversations -------------------
+
+export const SALES_STAGES = [
+  'prospected',
+  'demo_generated',
+  'first_message_sent',
+  'demo_clicked',
+  'conversation_opened',
+  'negotiating',
+  'payment_link_sent',
+  'paid',
+  'collecting_data',
+  'in_production',
+  'delivered',
+] as const;
+export type SalesStage = (typeof SALES_STAGES)[number];
+
+export type SalesMessageAuthor = 'lead' | 'bot' | 'owner';
+
+/** One row of the conversation list: the lead, where the funnel stands and the last message. */
+export interface SalesConversationSummary {
+  id: string;
+  leadId: string;
+  businessName: string;
+  phone: string;
+  stage: SalesStage;
+  botPaused: boolean;
+  /** Why the bot handed the conversation to Caique ("Aguardando você"). */
+  handoffReason: string | null;
+  lastMessage: { body: string; author: SalesMessageAuthor; at: string } | null;
+  /** ISO time of the last message, or of the conversation's start without one. */
+  lastActivityAt: string;
+  paid: boolean;
+}
+
+export interface SalesMessage {
+  id: string;
+  direction: 'inbound' | 'outbound';
+  author: SalesMessageAuthor;
+  body: string;
+  at: string;
+}
+
+export interface SalesSale {
+  id: string;
+  product: 'landing' | 'multi_page' | 'test';
+  listPriceCents: number;
+  discountCents: number;
+  deliveryStatus: string;
+  paidAt: string | null;
+}
+
+export interface SalesPayment {
+  id: string;
+  kind: string;
+  status: 'created' | 'paid' | 'settled' | 'canceled' | 'refunded';
+  method: 'pix' | 'card';
+  installments: number;
+  chargedAmountCents: number;
+  createdAt: string;
+  checkoutUrl: string | null;
+}
+
+export interface SalesConversationDetail {
+  conversation: {
+    id: string;
+    waPhone: string;
+    botPaused: boolean;
+    handoff: { reason: string; at: string } | null;
+    lastInboundAt: string | null;
+    createdAt: string;
+  };
+  lead: {
+    id: string;
+    businessName: string;
+    stage: SalesStage;
+    neighborhood: string | null;
+    code: string;
+    demoUrl: string | null;
+  };
+  /** Oldest first, the last 200. */
+  messages: SalesMessage[];
+  sales: SalesSale[];
+  payments: SalesPayment[];
+  /** What the lead told the bot for the site (name, hours, services…). */
+  brief: Record<string, string> | null;
+  /** WhatsApp only lets a free-form reply out within 24 h of the customer's last message. */
+  windowOpen: boolean;
+  /** The same conversation in the site-sales admin, where replies are sent. */
+  adminUrl: string;
 }

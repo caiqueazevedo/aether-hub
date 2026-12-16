@@ -4,9 +4,11 @@
 interface __BaseEnv_Env {
 	DESIGNS: R2Bucket;
 	DB: D1Database;
+	SITE_SALES: D1Database;
 	ACCESS_TEAM_DOMAIN: "";
 	ACCESS_AUD: "";
 	TEAM_SEGMENT: "aetherius";
+	SITE_SALES_URL: "https://site-sales.caiqueazevedo.com.br";
 	ENVIRONMENT: string;
 	FLEET_ROOM: DurableObjectNamespace<import("./index").FleetRoom>;
 }
@@ -22,7 +24,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "ACCESS_TEAM_DOMAIN" | "ACCESS_AUD" | "TEAM_SEGMENT" | "ENVIRONMENT">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "ACCESS_TEAM_DOMAIN" | "ACCESS_AUD" | "TEAM_SEGMENT" | "SITE_SALES_URL" | "ENVIRONMENT">> {}
 }
 
 // Begin runtime types

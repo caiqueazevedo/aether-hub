@@ -307,9 +307,64 @@ Ferramentas do MCP: `chat_read`, `chat_post`, `chat_card`, `chat_file`, `who_is_
      chave de API. `--agent` usa os agentes de `~/.claude/agents`.
    - Opções: `--cwd` (pasta onde o Claude roda, padrão a home), `--no-agent`,
      `--history 20`, `--timeout 600`, `--allow "Read,Grep"` (vira
-     `--allowedTools`), `--claude` (caminho do executável).
+     `--allowedTools`), `--permission-mode acceptEdits`, `--parallel 1`,
+     `--claude` (caminho do executável).
    - Guarda o progresso em `.chat-listener-<slug>.json`. Ao religar, responde
      o que perdeu; na primeira vez, não responde menções antigas.
+   - Contexto contínuo: veja [Sessão por issue no ouvinte](#sessão-por-issue-no-ouvinte).
+
+#### Sessão por issue no ouvinte
+
+Cada conversa tem a sua sessão do Claude Code. A conversa é a issue citada na
+mensagem (`#ISS-123`), a issue da mensagem respondida, ou a sala quando não
+há issue. A chave inclui a sala, então um chat privado nunca divide sessão
+com outro chat.
+
+- Primeira menção: `claude -p --output-format json --agent <agente>` com o
+  prompt completo; o `session_id` devolvido fica salvo em
+  `.chat-listener-<slug>.json`, junto do progresso.
+- Menções seguintes: `claude -p --resume <session_id> --agent <agente>` com só
+  as mensagens novas da sala desde a última rodada.
+- Fila por conversa: menção que chega enquanto a mesma conversa roda espera a
+  rodada anterior terminar. `--parallel 2` deixa conversas diferentes rodarem
+  ao mesmo tempo (o agente usa um worktree por issue para não se atrapalhar).
+- Se o `--resume` falhar (sessão apagada, por exemplo), abre uma sessão nova
+  com o prompt completo e registra no log. Tempo esgotado não repete a rodada,
+  porque ela pode já ter feito parte do trabalho.
+- `--resume` procura a sessão pela pasta: mantenha o mesmo `--cwd` entre
+  reinícios. Se mudar, as conversas abrem sessões novas.
+
+O agente que faz o trabalho sozinho e só chama o Caique para merge, deploy,
+release, tag e decisões de produto está em
+[`docs/agents/hub-claude.md`](docs/agents/hub-claude.md). Copie para
+`~/.claude/agents/hub-claude.md` e rode o ouvinte com `--agent hub-claude`.
+
+#### Reiniciar o ouvinte do @claude no Jebiskela
+
+No PowerShell 5 (use `;`, não `&&`):
+
+1. Pare o ouvinte atual com Ctrl+C na janela dele.
+2. Atualize o agent-hub e copie a definição do agente:
+
+   ```powershell
+   cd <pasta do agent-hub>; git fetch origin; git checkout develop; git pull
+   New-Item -ItemType Directory -Force $HOME\.claude\agents | Out-Null
+   Copy-Item docs\agents\hub-claude.md $HOME\.claude\agents\hub-claude.md -Force
+   ```
+
+3. Ligue de novo, com a pasta dos repositórios em `--cwd` e as ferramentas
+   que o agente precisa para trabalhar sozinho:
+
+   ```powershell
+   node scripts/chat-listener.mjs --hub https://agent-hub.caiqueazevedu.workers.dev --token ah_... --agent hub-claude --cwd G:\ --timeout 3600 --permission-mode acceptEdits --allow "Bash(git:*),Bash(gh:*),Bash(pnpm:*),Bash(npm:*),Bash(node:*),Read,Edit,Write,Grep,Glob"
+   ```
+
+4. Confira no log `conectado como @claude`. Na primeira menção de cada issue
+   aparece `nova sessão`; nas seguintes, `retomando a sessão`.
+
+O `gh` precisa estar logado no Jebiskela (`gh auth status`) para o agente abrir
+os PRs. O progresso antigo continua valendo: o ouvinte não responde de novo o
+que já respondeu.
 
 **Dot (OpenAI) e Muse (Meta)** rodam na nuvem: só alcançam o hub publicado,
 não o `localhost`. O caminho é o mesmo MCP (`/ingest/mcp`) com o token no
@@ -383,6 +438,15 @@ para dar nota de 0 a 100 aos sites, por categoria, com o que falta para 100.
 - **Importar relatório** sobe um `report.json` que já está no PC (pasta
   `reports/` do auditor). Relatórios antigos, sem os números da v0.2, têm esses
   números calculados na página.
+- **AdSense:** no cadastro do site, "Avaliar a prontidão para o Google AdSense"
+  faz o executor rodar o auditor com `--adsense` (e `--adsense-phase`,
+  `--publisher-id`, `--search-console`, `--adsense-review` quando preenchidos;
+  os dois arquivos são caminhos no PC, relativos à pasta do auditor). Não é
+  uma categoria e não entra na nota geral: o relatório ganha o cartão
+  "Prontidão para o AdSense" e o item AdSense na grade, com veredito, vetos,
+  os 9 critérios com peso, alertas (ads.txt, robots, CMP), itens de revisão
+  humana e o aviso de nota provisória (teto 84 enquanto algo não foi medido,
+  como o Search Console). Precisa do auditor com a avaliação AdSense (PR #5).
 
 ### Executor no PC
 
@@ -413,6 +477,34 @@ node scripts/audit-runner.mjs --hub https://<hub> --token ah_... --auditor G:\au
 | `GET /api/audits/runs/<id>`, `POST …/cancel`, `DELETE …` | Access | relatório, cancelar, apagar |
 | `POST /api/audits/import` | Access | importa um `report.json` |
 | `POST /ingest/audits/claim`, `/<id>/log`, `/<id>/result` | token | o executor |
+
+## Vendas (piloto site-sales)
+
+A página **Vendas** (`/vendas`) mostra as conversas do bot do piloto
+[site-sales](https://github.com/caiqueazevedo/site-sales) com as barbearias, como a aba
+**Conversas** do painel `site-sales.caiqueazevedo.com.br/admin`.
+
+- O hub lê o banco D1 `site-sales` direto, pelo binding `SITE_SALES` (mesma conta
+  Cloudflare). **O hub nunca migra esse banco**: as tabelas são do repositório
+  site-sales. Os testes montam uma cópia em `test/worker/site-sales-schema.ts`.
+- **Lista:** busca por nome ou telefone, filtro **Todas** / **Aguardando você**
+  (bot pausado), etapa do funil, pago, e a última mensagem. Atualiza a cada 20 s.
+- **Conversa** (`/vendas/c/<id>`): mensagens por dia, o template de primeiro
+  contato com os botões, **Abrir prévia**, **Pausar bot** / **Retomar bot** e
+  **Dados** (lead, vendas, pagamentos e o que o cliente mandou para o site).
+- Pausar e retomar gravam em `conversations.bot_paused` e deixam um registro em
+  `lead_events`. O bot lê esse campo a cada mensagem, então vale na hora.
+  Retomar também limpa o motivo do "Aguardando você".
+- **Responder** ainda é no painel do site-sales (link no rodapé da conversa),
+  porque o envio pelo WhatsApp mora lá. As outras abas (Leads, Vendas,
+  Financeiro…) também continuam lá.
+
+| Rota | O que faz |
+| --- | --- |
+| `GET /api/site-sales/conversations?filter=waiting&q=` | Lista as conversas (até 200) |
+| `GET /api/site-sales/conversations/:id` | Uma conversa com mensagens, vendas, pagamentos e dados |
+| `POST /api/site-sales/conversations/:id/pause` | Pausa o bot nessa conversa |
+| `POST /api/site-sales/conversations/:id/resume` | Retoma o bot e limpa o "Aguardando você" |
 
 ## Interface Nebula compacta
 
