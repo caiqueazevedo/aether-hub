@@ -14,7 +14,7 @@ import { isChatKey, MAX_ATTACHMENTS, storeMedia } from './chat-media';
 import type { AgentRow, Bindings, TaskRow } from './env';
 import { fleetRoom, pushChat, pushChatCard, pushChatPlans, pushChatDecisions, pushToFleet } from './fleet-room';
 import { touchAgent } from './presence';
-import { storeProfileMedia } from './routes/agent-profile';
+import { PROFILE_MEDIA_LIMIT, storeProfileMedia } from './routes/agent-profile';
 import { isTeamAgent } from './team-access';
 
 export const MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -145,6 +145,10 @@ const TOOLS: Tool[] = [
       if (!isChatKey(key)) throw new ToolError('Anexo nao encontrado');
       const object = await c.env.DESIGNS.get(key);
       if (!object || object.customMetadata?.roomId !== roomId) throw new ToolError('Anexo nao encontrado');
+      if (object.size > PROFILE_MEDIA_LIMIT) {
+        await object.body.cancel();
+        throw new ToolError('Máximo de 8 MiB');
+      }
       const stored = await storeProfileMedia(c.ctx, c.env, c.agent, {
         bytes: new Uint8Array(await object.arrayBuffer()), name: key.split('/').pop()!,
         type: object.httpMetadata?.contentType ?? '', kind, state: kind === 'clip' ? state! : null,

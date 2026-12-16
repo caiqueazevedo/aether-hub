@@ -8,7 +8,8 @@ import type { AgentRow, Bindings, HubEnv } from '../env';
 import { pushToFleet } from '../fleet-room';
 import { inspectMedia } from '../profile-media';
 
-const limit = 8 * 1024 * 1024;
+export const PROFILE_MEDIA_LIMIT = 8 * 1024 * 1024;
+const limit = PROFILE_MEDIA_LIMIT;
 const key = (id: string) => 'agent-profiles/' + id;
 type MediaRow = Pick<AgentProfileMedia, 'id' | 'name' | 'size' | 'type'> & { state: AgentActivityState | null; duration: number | null };
 type ProfileRow = {
