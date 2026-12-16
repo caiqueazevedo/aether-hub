@@ -81,7 +81,9 @@ test('adsense readiness end to end on a fixture site', { timeout: 60000 }, async
     assert.equal(result.criteria.length, 9);
     assert.equal(result.criteria.reduce((sum, item) => sum + item.weight, 0), 100);
     assert.equal(result.publisherId, PUB);
-    assert.ok(result.inventory.htmlPages >= 15, 'inventory reads robots-only sitemaps too');
+    assert.equal(result.inventory.htmlPages, 13, 'inventory covers every page of the fixture site');
+    assert.equal(result.inventory.sitemaps.find((item) => item.url.endsWith('/sitemap-arena.xml'))?.entries, 2, 'inventory reads robots-only sitemaps too');
+    assert.ok(result.inventory.sitemaps.find((item) => item.url.endsWith('/sitemap-pages.xml'))?.inIndex, 'inventory follows sitemap indexes');
 
     const veto = (id) => result.vetoes.find((item) => item.id === id);
     assert.equal(veto('ownership').status, 'fail', 'arena page without meta fails ownership');
