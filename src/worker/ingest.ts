@@ -136,10 +136,10 @@ function talkOf(from: string, events: IngestInput['events'], stamps: number[]) {
   return [...by.values()].slice(0, MAX_TALK_PER_BATCH);
 }
 
-/** Params: ?1 from, ?2 to, ?3 at, ?4 count. Only between agents that exist. */
+/** Params: ?1 from, ?2 to, ?3 at, ?4 count. Only toward agents that exist and were not removed. */
 const UPSERT_TALK = `
   INSERT INTO agent_talk (from_slug, to_slug, last_at, count)
-  SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM agents WHERE slug = ?2)
+  SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM agents WHERE slug = ?2 AND archived_at IS NULL)
   ON CONFLICT (from_slug, to_slug) DO UPDATE SET
     last_at = MAX(last_at, excluded.last_at),
     count = count + excluded.count
@@ -152,7 +152,13 @@ export async function bumpTalk(db: D1Database, from: string, to: string, at: num
 }
 
 export async function listTalk(db: D1Database): Promise<AgentTalk[]> {
-  const { results } = await db.prepare('SELECT * FROM agent_talk').all<TalkRow>();
+  // Links to or from a removed agent stay stored but leave the graph with it.
+  const { results } = await db
+    .prepare(
+      `SELECT t.* FROM agent_talk t
+        WHERE NOT EXISTS (SELECT 1 FROM agents a WHERE a.archived_at IS NOT NULL AND a.slug IN (t.from_slug, t.to_slug))`,
+    )
+    .all<TalkRow>();
   return results.map(toTalk);
 }
 

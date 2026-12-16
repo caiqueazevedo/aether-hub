@@ -4,11 +4,12 @@ import { z } from 'zod';
 import { AGENT_ACTIVITY_STATES, type AgentActivityState, type AgentProfile, type AgentProfileMedia } from '../../shared/agent-profile';
 import { parseRange, safeName } from '../chat-media';
 import { agentBySlug, summarize } from '../db';
-import type { AgentRow, HubEnv } from '../env';
+import type { AgentRow, Bindings, HubEnv } from '../env';
 import { pushToFleet } from '../fleet-room';
 import { inspectMedia } from '../profile-media';
 
-const limit = 8 * 1024 * 1024;
+export const PROFILE_MEDIA_LIMIT = 8 * 1024 * 1024;
+const limit = PROFILE_MEDIA_LIMIT;
 const key = (id: string) => 'agent-profiles/' + id;
 type MediaRow = Pick<AgentProfileMedia, 'id' | 'name' | 'size' | 'type'> & { state: AgentActivityState | null; duration: number | null };
 type ProfileRow = {
@@ -83,8 +84,44 @@ profileRoutes.patch('/', async (c) => {
   return respond(c, agent, true);
 });
 
-function cleanup(c: Context<HubEnv>, id: string) {
-  c.executionCtx.waitUntil(c.env.DESIGNS.delete(key(id)).catch(() => console.error('Falha ao limpar mídia', id)));
+type WaitUntil = { waitUntil(promise: Promise<unknown>): void };
+export type ProfileUpload = { bytes: Uint8Array; name: string; type: string; kind: 'photo' | 'clip'; state: AgentActivityState | null };
+export type ProfileUploadResult = { id: string } | { status: 409 | 413 | 415; error: string };
+
+function cleanup(ctx: WaitUntil, env: Bindings, id: string) {
+  ctx.waitUntil(env.DESIGNS.delete(key(id)).catch(() => console.error('Falha ao limpar mídia', id)));
+}
+
+export async function storeProfileMedia(ctx: WaitUntil, env: Bindings, agent: AgentRow, upload: ProfileUpload): Promise<ProfileUploadResult> {
+  const { bytes, name, type, kind } = upload;
+  if (bytes.length > limit) return { status: 413, error: 'Máximo de 8 MiB' };
+  const checked = inspectMedia(bytes, type, kind);
+  if (!checked) return { status: 415, error: 'Use JPG, PNG, WebP ou vídeo MP4/WebM de 5 a 10 segundos' };
+  const slot = kind === 'clip' ? upload.state : null;
+  const id = crypto.randomUUID();
+  await env.DESIGNS.put(key(id), bytes);
+  const db = env.DB;
+  // Serialize replacements and quota checks within D1. Only delete the exact old R2 object.
+  try {
+    const [removed, inserted] = await db.batch<{ id: string }>([
+      db.prepare('DELETE FROM agent_profile_media WHERE agent_id=? AND state=? RETURNING id').bind(agent.id, slot),
+      db.prepare(`INSERT INTO agent_profile_media (id,agent_id,state,name,type,size,duration,created_at)
+        SELECT ?,?,?,?,?,?,?,? WHERE ? IS NOT NULL OR
+          (SELECT count(*) FROM agent_profile_media WHERE agent_id=? AND state IS NULL)<12 RETURNING id`)
+        .bind(id, agent.id, slot, safeName(name, type), type, bytes.length, checked.duration, Date.now(), slot, agent.id),
+      db.prepare(`UPDATE agents SET primary_photo_id=? WHERE id=? AND primary_photo_id IS NULL AND ? IS NULL
+        AND EXISTS (SELECT 1 FROM agent_profile_media WHERE id=?)`).bind(id, agent.id, slot, id),
+    ]);
+    if (!inserted.results.length) {
+      cleanup(ctx, env, id);
+      return { status: 409, error: 'Limite de 12 fotos' };
+    }
+    for (const old of removed.results) cleanup(ctx, env, old.id);
+  } catch (error) {
+    cleanup(ctx, env, id);
+    throw error;
+  }
+  return { id };
 }
 
 profileRoutes.post('/media', bodyLimit({ maxSize: limit + 65536, onError: c => c.json({ error: 'Arquivo muito grande' }, 413) }), async (c) => {
@@ -97,33 +134,11 @@ profileRoutes.post('/media', bodyLimit({ maxSize: limit + 65536, onError: c => c
     return c.json({ error: 'Informe arquivo, tipo e ação do vídeo' }, 400);
   }
   if (file.size > limit) return c.json({ error: 'Máximo de 8 MiB' }, 413);
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const checked = inspectMedia(bytes, file.type, kind);
-  if (!checked) return c.json({ error: 'Use JPG, PNG, WebP ou vídeo MP4/WebM de 5 a 10 segundos' }, 415);
-  const slot = kind === 'clip' && state.success ? state.data : null;
-  const id = crypto.randomUUID();
-  await c.env.DESIGNS.put(key(id), bytes);
-  const db = c.env.DB;
-  // Serialize replacements and quota checks within D1. Only delete the exact old R2 object.
-  try {
-    const [removed, inserted] = await db.batch<{ id: string }>([
-      db.prepare('DELETE FROM agent_profile_media WHERE agent_id=? AND state=? RETURNING id').bind(agent.id, slot),
-      db.prepare(`INSERT INTO agent_profile_media (id,agent_id,state,name,type,size,duration,created_at)
-        SELECT ?,?,?,?,?,?,?,? WHERE ? IS NOT NULL OR
-          (SELECT count(*) FROM agent_profile_media WHERE agent_id=? AND state IS NULL)<12 RETURNING id`)
-        .bind(id, agent.id, slot, safeName(file.name, file.type), file.type, file.size, checked.duration, Date.now(), slot, agent.id),
-      db.prepare(`UPDATE agents SET primary_photo_id=? WHERE id=? AND primary_photo_id IS NULL AND ? IS NULL
-        AND EXISTS (SELECT 1 FROM agent_profile_media WHERE id=?)`).bind(id, agent.id, slot, id),
-    ]);
-    if (!inserted.results.length) {
-      cleanup(c, id);
-      return c.json({ error: 'Limite de 12 fotos' }, 409);
-    }
-    for (const old of removed.results) cleanup(c, old.id);
-  } catch (error) {
-    cleanup(c, id);
-    throw error;
-  }
+  const stored = await storeProfileMedia(c.executionCtx, c.env, agent, {
+    bytes: new Uint8Array(await file.arrayBuffer()), name: file.name, type: file.type, kind,
+    state: kind === 'clip' && state.success ? state.data : null,
+  });
+  if ('error' in stored) return c.json({ error: stored.error }, stored.status);
   return respond(c, agent, true);
 });
 
@@ -137,7 +152,7 @@ profileRoutes.delete('/media/:id', async (c) => {
       WHERE id=? AND primary_photo_id=?`).bind(agent.id, agent.id, id),
   ]);
   if (!deleted.results.length) return c.json({ error: 'Mídia não encontrada' }, 404);
-  cleanup(c, id);
+  cleanup(c.executionCtx, c.env, id);
   return respond(c, agent, true);
 });
 

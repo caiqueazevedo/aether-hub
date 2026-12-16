@@ -105,6 +105,7 @@ const allowedTools = [
   'mcp__agent-hub__chat_issue_read',
   'mcp__agent-hub__chat_decision_ask',
   'mcp__agent-hub__chat_decision_list',
+  'mcp__agent-hub__agent_profile_media',
   ...(typeof args.allow === 'string' ? args.allow.split(',').map((t) => t.trim()).filter(Boolean) : []),
 ];
 
@@ -279,9 +280,14 @@ function connect() {
       // Frames we do not understand are ignored.
     }
   });
-  ws.addEventListener('close', () => {
+  ws.addEventListener('close', (e) => {
     clearInterval(ping);
     activity.disconnect();
+    // 4401: this agent was removed in the hub and its token revoked; retrying is pointless.
+    if (e.code === 4401) {
+      log(`@${me.slug} foi removido do hub; encerrando o ouvinte`);
+      process.exit(0);
+    }
     const delay = Math.min(30_000, 1000 * 2 ** attempt++);
     log(`desconectado; tentando de novo em ${Math.round(delay / 1000)}s`);
     setTimeout(connect, delay);

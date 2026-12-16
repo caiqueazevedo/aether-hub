@@ -83,7 +83,7 @@ export async function summarize(db: D1Database, agent: AgentRow, now = Date.now(
 export async function summarizeAll(db: D1Database, now = Date.now()): Promise<AgentSummary[]> {
   const [start, end] = dayRange(localDate(now));
   const [agents, active, last, today] = await db.batch([
-    db.prepare('SELECT * FROM agents ORDER BY name'),
+    db.prepare('SELECT * FROM agents WHERE archived_at IS NULL ORDER BY name'),
     db.prepare(`SELECT * FROM runs WHERE status = 'running' ORDER BY started_at DESC`),
     db.prepare(
       `SELECT e.* FROM events e
@@ -143,7 +143,8 @@ function buildSummary(agent: AgentRow, activeRow: RunRow | null, lastRow: EventR
   };
 }
 
+/** A removed (archived) agent reads as not found. */
 export function agentBySlug(db: D1Database, slug: string): Promise<AgentRow | null> {
-  return db.prepare('SELECT * FROM agents WHERE slug = ?').bind(slug).first<AgentRow>();
+  return db.prepare('SELECT * FROM agents WHERE slug = ? AND archived_at IS NULL').bind(slug).first<AgentRow>();
 }
 

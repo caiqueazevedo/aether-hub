@@ -11,7 +11,7 @@ import { Avatar, LoadingRows, Sheet } from './WorkspaceParts';
 import './agent-profile.css';
 
 const labels: Record<AgentActivityState, string> = {
-  working: 'Trabalhando', idle: 'Ocioso', thinking: 'Pensando', typing: 'Digitando', waiting: 'Aguardando',
+  working: 'Trabalhando', idle: 'Ocioso', thinking: 'Pensando', typing: 'Digitando', waiting: 'Aguardando', milestone: 'Comemorando',
 };
 const photos = ['image/jpeg', 'image/png', 'image/webp'];
 const videos = ['video/mp4', 'video/webm'];

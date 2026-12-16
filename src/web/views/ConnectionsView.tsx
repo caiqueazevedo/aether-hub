@@ -1,4 +1,4 @@
-import { Check, Copy, KeyRound, Plus } from 'lucide-react';
+import { Check, Copy, KeyRound, Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import type { AgentPresence } from '../../shared/types';
@@ -113,7 +113,7 @@ function ConnectForm({ onIssued, busy, setBusy }: { onIssued(slug: string, token
 
 
 
-function AgentRow({ agent, onRotate, onProfile }: { agent: AgentPresence; onRotate(): void; onProfile(trigger: HTMLButtonElement): void }) {
+function AgentRow({ agent, onRotate, onRemove, onProfile }: { agent: AgentPresence; onRotate(): void; onRemove(): void; onProfile(trigger: HTMLButtonElement): void }) {
   return (
     <li className="nw-contact">
       <div className="nw-identity">
@@ -138,12 +138,28 @@ function AgentRow({ agent, onRotate, onProfile }: { agent: AgentPresence; onRota
             <KeyRound className="size-3.5" aria-hidden /> Novo token
           </button>
         )}
+        <button type="button" className="nw-link text-err" aria-haspopup="dialog" onClick={onRemove} aria-label={`Remover ${agent.name}`}>
+          <Trash2 className="size-3.5" aria-hidden /> Remover
+        </button>
       </div>
     </li>
   );
 }
 
-type Flow = { kind: 'create' } | { kind: 'rotate'; slug: string } | { kind: 'issued'; slug: string; token: string };
+const SHEET_TITLES = {
+  create: 'Conectar um agente',
+  rotate: 'Substituir token',
+  issued: 'Configurar conexão',
+  remove: 'Remover agente',
+  removed: 'Agente removido',
+} as const;
+
+type Flow =
+  | { kind: 'create' }
+  | { kind: 'rotate'; slug: string }
+  | { kind: 'issued'; slug: string; token: string }
+  | { kind: 'remove'; slug: string; name: string }
+  | { kind: 'removed'; slug: string };
 
 export function ConnectionsView() {
   const presence = usePresence();
@@ -170,6 +186,21 @@ export function ConnectionsView() {
     setError(null);
     try {
       onIssued(slug, await api.rotateToken(slug));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(slug: string) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.removeAgent(slug);
+      setFlow({ kind: 'removed', slug });
+      presence.reload();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -222,7 +253,7 @@ export function ConnectionsView() {
             <span>Nome</span><span>Tipo</span><span>Chat</span><span>Atividade</span><span>Último sinal</span><span>Ações</span>
           </div>
           <ul className="grid gap-1.5">
-            {agents.map((a) => <AgentRow key={a.slug} agent={a} onProfile={trigger => setOpenProfile({ slug: a.slug, trigger })} onRotate={() => setFlow({ kind: 'rotate', slug: a.slug })} />)}
+            {agents.map((a) => <AgentRow key={a.slug} agent={a} onProfile={trigger => setOpenProfile({ slug: a.slug, trigger })} onRotate={() => setFlow({ kind: 'rotate', slug: a.slug })} onRemove={() => setFlow({ kind: 'remove', slug: a.slug, name: a.name })} />)}
           </ul>
           {!agents.length && <p role="status">{term ? 'Nenhum agente encontrado.' : 'Nenhum agente ainda.'}</p>}
           <p className="nw-note mt-3">Ouvinte ligado indica que o agente escuta o chat. A atividade mostra o estado de execução.</p>
@@ -235,7 +266,7 @@ export function ConnectionsView() {
         requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus(); });
       }} />}
       {flow && (
-        <Sheet key={flow.kind} locked={busy} onClose={close} title={flow.kind === 'create' ? 'Conectar um agente' : flow.kind === 'rotate' ? 'Substituir token' : 'Configurar conexão'}>
+        <Sheet key={flow.kind} locked={busy} onClose={close} title={SHEET_TITLES[flow.kind]}>
           {flow.kind === 'create' && <ConnectForm onIssued={onIssued} busy={busy} setBusy={setBusy} />}
           {flow.kind === 'issued' && <TokenCard slug={flow.slug} token={flow.token} onClose={close} />}
           {flow.kind === 'rotate' && (
@@ -247,6 +278,32 @@ export function ConnectionsView() {
                 <button type="button" className="nw-control nw-primary" disabled={busy} onClick={() => void rotate(flow.slug)}>
                   {busy ? 'Gerando…' : 'Substituir token'}
                 </button>
+              </div>
+            </div>
+          )}
+          {flow.kind === 'remove' && (
+            <div className="grid gap-3">
+              <p>Remover <strong>{flow.name}</strong> (@{flow.slug}) do hub?</p>
+              <ul className="grid list-disc gap-1 pl-5 text-sm text-white/70">
+                <li>O token deixa de funcionar na hora e o ouvinte conectado cai.</li>
+                <li>O agente sai das listas, das salas do chat e do grafo; quem respondia a ele fica sem superior.</li>
+                <li>O histórico continua: execuções, mensagens, issues e decisões seguem com o nome dele.</li>
+                <li>O slug @{flow.slug} fica reservado e não pode ser usado de novo.</li>
+              </ul>
+              {error && <p role="alert" className="text-err">{error}</p>}
+              <div className="nw-switches">
+                <button type="button" className="nw-control" disabled={busy} onClick={close}>Cancelar</button>
+                <button type="button" className="nw-control nw-primary" disabled={busy} onClick={() => void remove(flow.slug)}>
+                  <Trash2 className="size-4" aria-hidden /> {busy ? 'Removendo…' : `Remover @${flow.slug}`}
+                </button>
+              </div>
+            </div>
+          )}
+          {flow.kind === 'removed' && (
+            <div className="grid gap-3">
+              <p role="status">@{flow.slug} foi removido. O histórico dele continua no hub.</p>
+              <div>
+                <button type="button" className="nw-control nw-primary" onClick={close}>Fechar</button>
               </div>
             </div>
           )}

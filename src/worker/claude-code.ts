@@ -190,7 +190,7 @@ export const SESSION_TTL_S = 900;
  * to them. Created on the collector's first hook; it adopts the project's
  * subagents that have no superior yet, once, so a later choice in the hub stands.
  */
-export async function ensureSession(db: D1Database, collector: CollectorRow, now = Date.now()): Promise<AgentRow> {
+export async function ensureSession(db: D1Database, collector: CollectorRow, now = Date.now()): Promise<AgentRow | null> {
   const slug = agentSlug('claude-code', collector.project);
   const created = await db
     .prepare(
@@ -220,14 +220,17 @@ export async function ensureSession(db: D1Database, collector: CollectorRow, now
       .run();
     return created;
   }
-  const row = await db.prepare('UPDATE agents SET last_seen_at = ? WHERE slug = ? RETURNING *').bind(now, slug).first<AgentRow>();
-  if (!row) throw new Error(`Agente ${slug} sumiu entre o INSERT e o UPDATE`);
-  return row;
+  const row = await db.prepare('UPDATE agents SET last_seen_at = ? WHERE slug = ? AND archived_at IS NULL RETURNING *').bind(now, slug).first<AgentRow>();
+  if (row) return row;
+  // Removed in the hub: its hooks are dropped instead of bringing it back.
+  if (await db.prepare('SELECT 1 FROM agents WHERE slug = ? AND archived_at IS NOT NULL').bind(slug).first()) return null;
+  throw new Error(`Agente ${slug} sumiu entre o INSERT e o UPDATE`);
 }
 
 /**
  * The hub agent behind a subagent type, created on first sight. It is
  * watch-only and gets a token nobody holds: it reports through the collector.
+ * Null once it was removed in the hub.
  */
 export async function ensureSubagent(
   db: D1Database,
@@ -237,7 +240,7 @@ export async function ensureSubagent(
   segmentId: string | null = null,
   /** The main session it is born below. */
   parentSlug: string | null = null,
-): Promise<AgentRow> {
+): Promise<AgentRow | null> {
   const slug = agentSlug(agentType, project);
   const now = Date.now();
   const created = await db
@@ -264,7 +267,8 @@ export async function ensureSubagent(
   if (created) return created;
   const existing = await db.prepare('SELECT * FROM agents WHERE slug = ?').bind(slug).first<AgentRow>();
   if (!existing) throw new Error(`Agente ${slug} sumiu entre o INSERT e o SELECT`);
-  return existing;
+  // Removed in the hub: null, so the hook is dropped.
+  return existing.archived_at == null ? existing : null;
 }
 
 export function rememberTask(db: D1Database, sessionId: string, agentType: string, description: string) {

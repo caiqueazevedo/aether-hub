@@ -16,11 +16,11 @@ export async function parentError(db: D1Database, slug: string, parent: string |
   if (parent === slug) return 'um agente nao pode ser superior de si mesmo';
   let current: string | null = parent;
   for (let depth = 0; current !== null && depth < MAX_DEPTH; depth++) {
-    const row: { parent_slug: string | null } | null = await db
-      .prepare('SELECT parent_slug FROM agents WHERE slug = ?')
+    const row: { parent_slug: string | null; archived_at: number | null } | null = await db
+      .prepare('SELECT parent_slug, archived_at FROM agents WHERE slug = ?')
       .bind(current)
-      .first<{ parent_slug: string | null }>();
-    if (!row) return depth === 0 ? `agente "${parent}" nao existe` : null;
+      .first<{ parent_slug: string | null; archived_at: number | null }>();
+    if (!row || (depth === 0 && row.archived_at !== null)) return depth === 0 ? `agente "${parent}" nao existe` : null;
     if (row.parent_slug === slug) return `"${parent}" ja responde a este agente`;
     current = row.parent_slug;
   }
