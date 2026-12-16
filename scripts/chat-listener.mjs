@@ -12,13 +12,21 @@
 // --timeout    seconds before giving up on one answer. Default: 600
 // --allow      extra --allowedTools for claude, e.g. "mcp__agent-hub__board_list,Read"
 //              (chat_file, chat_post and the room-scoped chat_plan tools are allowed by default)
+// --permission-mode  passed to claude, e.g. acceptEdits
+// --parallel   conversations answered at the same time. Default: 1. Mentions of the
+//              same issue always wait for the round before them.
+//
+// Each issue (#ISS-123, per room) or room without issue keeps its own Claude Code
+// session: the first mention starts one, the next ones run `claude --resume`.
+// Sessions are saved in .chat-listener-<slug>.json next to the progress.
 // HUB_URL and AGENT_HUB_TOKEN work in place of --hub and --token.
 
 import { spawn } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { buildPrompt, createActivityReporter, findAttachmentReply, parseCliArgs, shouldAnswer, trimReply } from './chat-listener-lib.mjs';
+import { buildPrompt, buildResumePrompt, createActivityReporter, findAttachmentReply, parseCliArgs, shouldAnswer, trimReply } from './chat-listener-lib.mjs';
+import { askWithSession, claudeArgs, conversationKey, createKeyedQueue, createSessionStore, isIssueKey, noteThread, parseClaudeJson } from './chat-listener-sessions.mjs';
 
 const args = parseCliArgs(process.argv.slice(2));
 const hub = String(args.hub ?? process.env.HUB_URL ?? 'http://localhost:5178').replace(/\/$/, '');
@@ -31,6 +39,8 @@ const cwd = typeof args.cwd === 'string' ? args.cwd : homedir();
 const claudeBin = typeof args.claude === 'string' ? args.claude : 'claude';
 const historySize = Number(args.history ?? 20);
 const timeoutMs = Number(args.timeout ?? 600) * 1000;
+const parallel = Math.max(1, Number(args.parallel ?? 1) || 1);
+const permissionMode = typeof args['permission-mode'] === 'string' ? args['permission-mode'] : undefined;
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
 const log = (...m) => console.log(new Date().toLocaleTimeString('pt-BR'), ...m);
@@ -57,20 +67,23 @@ async function loadState() {
 }
 let writing = Promise.resolve();
 const saveState = () => {
-  writing = writing.then(() => writeFile(statePath, JSON.stringify({ lastId, mine: [...mine].slice(-500) }))).catch(() => {});
+  writing = writing.then(() => writeFile(statePath, JSON.stringify({
+    lastId, mine: [...mine].slice(-500), sessions: sessions.toJSON(), threads: [...threads],
+  }))).catch(() => {});
   return writing;
 };
 
 let lastId = 0;
 const mine = new Set();
-const queue = [];
+let sessions = createSessionStore();
+const threads = new Map();
 const activity = createActivityReporter((payload) => api('/ingest/agent/activity', {
   method: 'POST', body: JSON.stringify(payload), signal: AbortSignal.timeout(5000),
 }));
-let working = false;
 
 function remember(message) {
   if (message.id <= lastId) return false;
+  noteThread(threads, message);
   if (message.authorKind === 'agent' && message.author === me.slug) noteOwn(message.id);
   lastId = message.id;
   return true;
@@ -81,32 +94,33 @@ function noteOwn(id) {
   if (mine.size > 500) mine.delete(mine.values().next().value);
 }
 
-function runClaude(prompt) {
+const allowedTools = [
+  'mcp__agent-hub__chat_file',
+  'mcp__agent-hub__chat_post',
+  'mcp__agent-hub__chat_plan_list',
+  'mcp__agent-hub__chat_plan_create',
+  'mcp__agent-hub__chat_plan_update_task',
+  'mcp__agent-hub__chat_issue_projects',
+  'mcp__agent-hub__chat_issue_create',
+  'mcp__agent-hub__chat_issue_read',
+  'mcp__agent-hub__chat_decision_ask',
+  'mcp__agent-hub__chat_decision_list',
+  ...(typeof args.allow === 'string' ? args.allow.split(',').map((t) => t.trim()).filter(Boolean) : []),
+];
+
+// The listener can publish status in the current chat. The Worker still
+// enforces authenticated room membership and plan ownership.
+function runClaude(prompt, resumeId) {
   return new Promise((resolve, reject) => {
-    const cliArgs = ['-p', '--output-format', 'text'];
-    if (agentName) cliArgs.push('--agent', agentName);
-    // The listener can publish status in the current chat. The Worker still
-    // enforces authenticated room membership and plan ownership.
-    const allow = [
-      'mcp__agent-hub__chat_file',
-      'mcp__agent-hub__chat_post',
-      'mcp__agent-hub__chat_plan_list',
-      'mcp__agent-hub__chat_plan_create',
-      'mcp__agent-hub__chat_plan_update_task',
-      'mcp__agent-hub__chat_issue_projects',
-      'mcp__agent-hub__chat_issue_create',
-      'mcp__agent-hub__chat_issue_read',
-      'mcp__agent-hub__chat_decision_ask',
-      'mcp__agent-hub__chat_decision_list',
-      ...(typeof args.allow === 'string' ? args.allow.split(',') : []),
-    ];
-    cliArgs.push('--allowedTools', allow.join(','));
-    const child = spawn(claudeBin, cliArgs, { cwd, shell: process.platform === 'win32', windowsHide: true });
+    const cliArgs = claudeArgs({ agent: agentName, allow: allowedTools, resume: resumeId, permissionMode });
+    // On Windows claude is a .cmd shim, so it needs the shell; quote what has spaces or parentheses.
+    const shellArgs = process.platform === 'win32' ? cliArgs.map((a) => (/[\s()]/.test(a) ? `"${a}"` : a)) : cliArgs;
+    const child = spawn(claudeBin, shellArgs, { cwd, shell: process.platform === 'win32', windowsHide: true });
     let out = '';
     let err = '';
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error(`passou de ${timeoutMs / 1000}s`));
+      reject(Object.assign(new Error(`passou de ${timeoutMs / 1000}s`), { timeout: true }));
     }, timeoutMs);
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (err += d));
@@ -116,20 +130,37 @@ function runClaude(prompt) {
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve(out);
-      else reject(new Error(`claude saiu com código ${code}${err ? `: ${err.trim().slice(0, 300)}` : ''}`));
+      if (code !== 0) {
+        reject(new Error(`claude saiu com código ${code}${err ? `: ${err.trim().slice(0, 300)}` : ''}`));
+        return;
+      }
+      try {
+        resolve(parseClaudeJson(out));
+      } catch (e) {
+        reject(e);
+      }
     });
     child.stdin.end(prompt);
   });
 }
 
-async function answer(message) {
-  log(`#${message.id} de ${message.authorName}: respondendo com ${agentName ? `o agente ${agentName}` : 'claude'}…`);
+async function answer(message, key) {
+  const saved = sessions.get(key);
+  log(`#${message.id} de ${message.authorName} [${key}]: ${saved ? 'retomando a sessão' : 'nova sessão'} com ${agentName ? `o agente ${agentName}` : 'claude'}…`);
   let text;
   const filter = message.roomId ? `&roomId=${encodeURIComponent(message.roomId)}` : '';
   try {
     const { messages: history } = await api(`/ingest/chat/messages?limit=${historySize}&before=${message.id}${filter}`);
-    text = trimReply(await runClaude(buildPrompt({ me: me.slug, name: me.name, history, message })));
+    const result = await askWithSession({
+      key,
+      store: sessions,
+      exec: runClaude,
+      resumePrompt: buildResumePrompt({ me: me.slug, history, message, sinceId: saved?.lastMessageId ?? 0, key }),
+      freshPrompt: buildPrompt({ me: me.slug, name: me.name, history, message, key }),
+      log,
+    });
+    if (sessions.get(key)) sessions.set(key, { lastMessageId: message.id });
+    text = trimReply(result.text);
     if (!text) text = 'Não tenho nada a acrescentar.';
   } catch (err) {
     log(`#${message.id}: falhou (${err.message})`);
@@ -143,28 +174,22 @@ async function answer(message) {
     method: 'POST', body: JSON.stringify({ text, replyTo: message.id, roomId: message.roomId }),
   })).message;
   noteOwn(sent.id);
+  if (isIssueKey(key)) threads.set(sent.id, key);
   await saveState();
   log(`#${sent.id} enviada.`);
 }
 
-async function drain() {
-  if (working) return;
-  working = true;
-  activity.setWorking(true);
-  try {
-    while (queue.length) {
-      const next = queue.shift();
-      try {
-        await answer(next);
-      } catch (err) {
-        log(`erro ao postar a resposta de #${next.id}: ${err.message}`);
-      }
+const queue = createKeyedQueue({
+  concurrency: parallel,
+  onBusy: (busy) => activity.setWorking(busy),
+  async run(key, message) {
+    try {
+      await answer(message, key);
+    } catch (err) {
+      log(`erro ao postar a resposta de #${message.id}: ${err.message}`);
     }
-  } finally {
-    working = false;
-    activity.setWorking(false);
-  }
-}
+  },
+});
 
 async function handle(message, directRooms) {
   if (message.id <= lastId) return;
@@ -177,8 +202,9 @@ async function handle(message, directRooms) {
   }
   if (!remember(message)) return;
   if (shouldAnswer(message, me.slug, mine, directRooms.get(message.roomId))) {
-    queue.push(message);
-    void drain();
+    const key = threads.get(message.id) ?? conversationKey(message, threads);
+    if (queue.isRunning(key)) log(`#${message.id}: ${key} já tem uma rodada em andamento; na fila`);
+    queue.push(key, message);
   }
 }
 
@@ -189,6 +215,8 @@ async function catchUp(first) {
     if (state) {
       lastId = state.lastId ?? 0;
       for (const id of state.mine ?? []) mine.add(id);
+      sessions = createSessionStore(state.sessions);
+      for (const [id, key] of state.threads ?? []) threads.set(id, key);
     } else {
       const page = await api(`/ingest/chat/messages?scope=all&limit=${historySize}`);
       page.messages.forEach(remember);
