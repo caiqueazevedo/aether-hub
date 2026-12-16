@@ -144,6 +144,7 @@ describe('mcp', () => {
     const list = await rpc(agent.token, 'tools/list');
     expect(list.body?.result.tools.map((t: { name: string }) => t.name)).toEqual([
       'agent_set_activity',
+      'agent_profile_media',
       'chat_rooms',
       'chat_read',
       'chat_post',

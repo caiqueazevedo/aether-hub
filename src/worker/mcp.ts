@@ -14,6 +14,7 @@ import { isChatKey, MAX_ATTACHMENTS, storeMedia } from './chat-media';
 import type { AgentRow, Bindings, TaskRow } from './env';
 import { fleetRoom, pushChat, pushChatCard, pushChatPlans, pushChatDecisions, pushToFleet } from './fleet-room';
 import { touchAgent } from './presence';
+import { storeProfileMedia } from './routes/agent-profile';
 import { isTeamAgent } from './team-access';
 
 export const MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -89,7 +90,15 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(out);
 }
 
-const statusList = { type: 'array', items: { type: 'string', enum: [...TASK_STATUSES] } };
+const ProfileMediaInput = z.object({
+  roomId: z.string().optional(),
+  key: z.string(),
+  kind: z.enum(['photo', 'clip']),
+  state: z.enum(AGENT_ACTIVITY_STATES).optional(),
+  primary: z.boolean().optional(),
+}).strict().refine((v) => v.kind === 'photo' || v.state, { message: 'state é obrigatório para clip', path: ['state'] });
+
+const statusList ={ type: 'array', items: { type: 'string', enum: [...TASK_STATUSES] } };
 
 async function requireTeam(c: McpContext) {
   if (!(await isTeamAgent(c.env, c.agent))) {
@@ -115,6 +124,38 @@ const TOOLS: Tool[] = [
       },
     },
     run: (input, c) => reportActivity(c.ctx, c.env, c.agent, parse(Activity, input)),
+  },
+  {
+    name: 'agent_profile_media',
+    description:
+      'Coloca um anexo do chat (a "key" de um item de attachments) no SEU perfil: foto (JPG, PNG ou WebP) ou vídeo de um estado (MP4/WebM de 5 a 10 s), até 8 MiB. Vídeo substitui o do mesmo estado; "primary" torna a foto a principal. Só altera o perfil do próprio agente.',
+    inputSchema: {
+      type: 'object', required: ['key', 'kind'], additionalProperties: false,
+      properties: {
+        roomId: roomProperty,
+        key: { type: 'string', description: 'Ex.: chat/<id>/foto.webp' },
+        kind: { type: 'string', enum: ['photo', 'clip'] },
+        state: { type: 'string', enum: AGENT_ACTIVITY_STATES, description: 'Obrigatório para clip.' },
+        primary: { type: 'boolean', description: 'Só para photo.' },
+      },
+    },
+    run: async (input, c) => {
+      const roomId = await agentRoom(c, input.roomId);
+      const { key, kind, state, primary } = parse(ProfileMediaInput, input);
+      if (!isChatKey(key)) throw new ToolError('Anexo nao encontrado');
+      const object = await c.env.DESIGNS.get(key);
+      if (!object || object.customMetadata?.roomId !== roomId) throw new ToolError('Anexo nao encontrado');
+      const stored = await storeProfileMedia(c.ctx, c.env, c.agent, {
+        bytes: new Uint8Array(await object.arrayBuffer()), name: key.split('/').pop()!,
+        type: object.httpMetadata?.contentType ?? '', kind, state: kind === 'clip' ? state! : null,
+      });
+      if ('error' in stored) throw new ToolError(stored.error);
+      if (kind === 'photo' && primary) {
+        await c.env.DB.prepare('UPDATE agents SET primary_photo_id=?, updated_at=? WHERE id=?').bind(stored.id, Date.now(), c.agent.id).run();
+      }
+      pushToFleet(c.ctx, c.env, async () => [{ kind: 'agent-profile', slug: c.agent.slug }]);
+      return { id: stored.id, kind, state: kind === 'clip' ? state : null, primary: kind === 'photo' && !!primary };
+    },
   },
   {
     name: 'chat_rooms',
