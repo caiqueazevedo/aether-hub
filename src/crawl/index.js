@@ -51,6 +51,10 @@ export async function crawl(config, visitor, discovery, log) {
     seen.add(url);
     log(`  [${pages.length + 1}/${config.crawl.maxPages}] ${url}`);
     const snapshot = await visitor.visit(url);
+    if (snapshot.finalUrl && !isSameOrigin(snapshot.finalUrl, origin)) {
+      log(`    ignorada: redireciona para outro site (${new URL(snapshot.finalUrl).host})`);
+      continue;
+    }
     const finalUrl = normalizeUrl(snapshot.finalUrl, origin, keep);
     if (finalUrl && finalUrl !== url) {
       if (seen.has(finalUrl) && snapshot.status < 400) continue;
