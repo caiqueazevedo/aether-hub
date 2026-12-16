@@ -18,13 +18,17 @@ import { IssueCreateDialog, IssueDetailDialog } from './ChatIssueDialogs';
 import { IssueDraftReferences, IssueReferenceProvider } from './IssueReferences';
 import { useChatAgentPlans } from './ChatAgentPlans';
 import { AgentProfileDialog } from './AgentProfileDialog';
+import { useReducedMotion } from '../hooks/reduced-motion';
+import { ChatAgentPortrait, useChatAgentProfiles } from './ChatAgentPortrait';
+import type { AgentProfile } from '../../shared/agent-profile';
 import { ChatDecisionMessage } from './ChatDecisionMessage';
 import { ChatDecisionTabs } from './ChatDecisionTabs';
 import { useChatDecisions } from '../hooks/chat-decisions';
 import { useFleetSignal } from '../hooks/fleet-socket';
 
-function MessageRow({ message, replied, me, agent, onReply, day, onOpenAttachment, decision, onAnswer, onOpenProfile }: {
+function MessageRow({ message, replied, me, agent, onReply, day, onOpenAttachment, decision, onAnswer, onOpenProfile, profile, animate }: {
   message: ChatMessage; replied?: ChatMessage; me?: string; agent?: AgentPresence; onReply(): void; day?: string;
+  profile?: AgentProfile; animate: boolean;
   onOpenAttachment(file: ChatAttachment, trigger: HTMLButtonElement): void;
   onOpenProfile(slug: string, trigger: HTMLButtonElement): void;
   decision?: ChatDecision; onAnswer(id: string, selection: number[]): Promise<void>;
@@ -37,7 +41,7 @@ function MessageRow({ message, replied, me, agent, onReply, day, onOpenAttachmen
         {message.authorKind === 'agent'
           ? <button type="button" className="nw-agent-profile-trigger" aria-haspopup="dialog"
             aria-label={`Abrir perfil de ${message.authorName}`} onClick={e => onOpenProfile(message.author, e.currentTarget)}>
-            <Avatar name={message.author} kind={message.authorKind} agent={agent} />
+            <ChatAgentPortrait key={message.author} slug={message.author} agent={agent} profile={profile} animate={animate} />
           </button>
           : <Avatar name={message.author} kind={message.authorKind} agent={agent} />}
         <div className="min-w-0 flex-1">
@@ -246,6 +250,11 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
   const canRecord = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && !!recorderType();
   const { hash, key } = useLocation();
   const target = /^#m-\d+$/.test(hash) ? Number(hash.slice(3)) : 0;
+  // Play at most one video per agent, on their latest message in this room.
+  const latestAuthorMessage = new Map<string, number>();
+  for (const m of chat.messages) if (m.authorKind === 'agent') latestAuthorMessage.set(m.author, m.id);
+  const { profiles: portraits, pageVisible } = useChatAgentProfiles([...latestAuthorMessage.keys()]);
+  const reducePortraitMotion = useReducedMotion();
   const byId = new Map(chat.messages.map((m) => [m.id, m]));
   const visiblePresence = room && presence.data ? {
     ...presence.data,
@@ -619,6 +628,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
                   day={!i || day !== localDate(chat.messages[i - 1].at) ? day : undefined}
                   decision={byQuestionMessage.get(m.id)} onAnswer={answerPanelDecision}
                   me={me} agent={m.authorKind === 'agent' ? agents.get(m.author) : undefined}
+                  profile={portraits.get(m.author)} animate={pageVisible && !reducePortraitMotion && !openProfile && !openAttachment && latestAuthorMessage.get(m.author) === m.id}
                   onOpenAttachment={(file, trigger) => setOpenAttachment({ file, trigger })}
                   onOpenProfile={(slug, trigger) => setOpenProfile({ slug, trigger })}
                   onReply={() => { update({ ...draft, replyTo: m }); input.current?.focus(); }} />;
