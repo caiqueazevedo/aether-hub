@@ -422,11 +422,12 @@ Claude Code. Cada ouvinte precisa do seu agente no hub, com token próprio.
    ```
 
 3. Ligue o ouvinte numa janela separada da do `@claude`, com o token da
-   redatora e as ferramentas de quem escreve (edição de texto, git e gh para o
-   PR, busca na web para artigos com fontes):
+   redatora e as mesmas ferramentas do `@claude` mais a busca na web (ela lê os
+   repositórios e os sites, abre PR e pesquisa fontes, mas só edita texto). A
+   definição usa `model: opus`:
 
    ```powershell
-   node scripts/chat-listener.mjs --hub https://agent-hub.caiqueazevedu.workers.dev --token ah_... --agent hub-redatora --cwd G:\ --timeout 1800 --permission-mode acceptEdits --allow "Bash(git:*),Bash(gh:*),Read,Edit,Write,Grep,Glob,WebSearch,WebFetch"
+   node scripts/chat-listener.mjs --hub https://agent-hub.caiqueazevedu.workers.dev --token ah_... --agent hub-redatora --cwd G:\ --timeout 1800 --permission-mode acceptEdits --allow "Bash(git:*),Bash(gh:*),Bash(pnpm:*),Bash(npm:*),Bash(node:*),Read,Edit,Write,Grep,Glob,WebSearch,WebFetch"
    ```
 
 4. Confira no log `conectado como @redatora` (ou o slug que você escolheu) e
