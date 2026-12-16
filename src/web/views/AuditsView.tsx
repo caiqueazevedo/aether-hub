@@ -5,7 +5,7 @@ import { ADSENSE_PHASES, AUDIT_CATEGORIES, RESPONSIVE_PRESETS, type AdsensePhase
 import { EmptyState } from '../components/EmptyState';
 import { useAudits } from '../hooks/audits';
 import { api } from '../lib/api';
-import { adsenseOptions, ADSENSE_PHASE_LABEL, isOpen, isRunnerOnline, parseReportFile, RUN_STATUS, runnerCommand, scoreTone, shownScore, sortSites, TONE_TEXT } from '../lib/audits';
+import { adsenseOptions, ADSENSE_PHASE_LABEL, isOpen, isRunnerOnline, parseReportFile, RUN_STATUS, runnerCommand, scoreTone, shownScore, siteAddress, sortSites, TONE_TEXT } from '../lib/audits';
 import { hubOrigin } from '../lib/chat';
 import { formatAgo } from '../lib/format';
 import { LoadingRows, Sheet } from './WorkspaceParts';
@@ -32,6 +32,7 @@ type SiteInput = { name: string; url: string; startCommand: string | null; cwd: 
 function SiteForm({ site, onSaved, onCancel }: { site?: AuditSite; onSaved(site: AuditSite): void; onCancel(): void }) {
   const [name, setName] = useState(site?.name ?? '');
   const [url, setUrl] = useState(site?.url ?? '');
+  const [autoHttps, setAutoHttps] = useState(true);
   const [startCommand, setStartCommand] = useState(site?.startCommand ?? '');
   const [cwd, setCwd] = useState(site?.cwd ?? '');
   const [maxPages, setMaxPages] = useState(String(site?.options.maxPages ?? 10));
@@ -54,13 +55,15 @@ function SiteForm({ site, onSaved, onCancel }: { site?: AuditSite; onSaved(site:
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    const address = siteAddress(url, autoHttps);
+    if ('error' in address) return setError(address.error);
     const pages = Number(maxPages);
     if (!Number.isInteger(pages) || pages < 1 || pages > 200) return setError('Páginas: um número de 1 a 200.');
     const ads = adsense ? adsenseOptions({ phase, publisherId, searchConsole, review }) : null;
     if (ads && 'error' in ads) return setError(ads.error);
     const input: SiteInput = {
       name: name.trim() || url.trim(),
-      url: url.trim(),
+      url: address.url,
       startCommand: startCommand.trim() || null,
       cwd: cwd.trim() || null,
       options: { maxPages: pages, responsive, lighthouse, ai, externalLinks, ...(categories.length ? { categories } : {}), ...(ads ? { adsense: ads.options } : {}) },
@@ -80,7 +83,20 @@ function SiteForm({ site, onSaved, onCancel }: { site?: AuditSite; onSaved(site:
     <form className="au-form" onSubmit={submit} aria-label={site ? `Editar ${site.name}` : 'Novo site'}>
       <label>
         <span className="nw-note">Endereço</span>
-        <input required type="url" className="nw-field" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://localhost:3000" />
+        <input
+          required
+          type={autoHttps ? 'text' : 'url'}
+          inputMode="url"
+          autoCapitalize="off"
+          spellCheck={false}
+          className="nw-field"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="http://localhost:3000"
+        />
+      </label>
+      <label className="au-inline">
+        <input type="checkbox" checked={autoHttps} onChange={(e) => setAutoHttps(e.target.checked)} /> Colocar https:// sozinho quando faltar (localhost fica com http://)
       </label>
       <label>
         <span className="nw-note">Nome</span>
