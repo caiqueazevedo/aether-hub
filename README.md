@@ -80,6 +80,21 @@ npx auditor https://exemplo.com.br --only seo,security --max-pages 50
 
 Os relatórios ficam em `reports/<data>/report.html` e `report.json`. Com `--min-score 70` o comando sai com código 1 se a nota geral ficar abaixo de 70, para usar em CI.
 
+### Prontidão para o AdSense
+
+```bash
+npx auditor https://tools.codes --adsense --adsense-phase 1 --search-console ./search-console --adsense-review adsense-review.json
+```
+
+Avaliação à parte da nota geral, com inventário completo (todos os sitemaps do robots.txt e dos índices, até `adsense.maxPages`). Resultado em `report.adsense`:
+
+- **Vetos** (`vetoes`): propriedade verificada em todas as URLs, política do programa por lista, conteúdo copiado e páginas enganosas (só com revisão humana), smoke test (só na Fase 3) e política de privacidade com os cookies de anúncios do Google.
+- **9 critérios** (`criteria`) com pesos 25/20/15/10/10/5/5/5/5. Critério sem dados sai da conta e a nota fica provisória com teto de 84.
+- **Veredito** (`verdict`): abaixo de 60 não reenviar, 60 a 74 corrigir primeiro, 75 a 84 reenvio condicional, 85+ pronto. Qualquer veto bloqueia.
+- **Revisão humana** (`review.pending`): listada à parte. As decisões vão num JSON: `{ "items": [{ "id": "copied-content", "status": "cleared" }, { "id": "deceptive-pages", "status": "confirmed", "note": "…" }] }`.
+- **Search Console**: arquivo JSON `{ "clicks": 0, "impressions": 0, "indexedPages": 0 }`, o `Chart.csv`/`Gráfico.csv` exportado do relatório de desempenho ou do de páginas, ou uma pasta com esses arquivos.
+- **Alertas** (não vetam): ads.txt, robots.txt bloqueando os robôs do Google, CMP para Europa e Reino Unido, noindex no sitemap e inventário cortado.
+
 Demonstração com um site cheio de problemas de propósito:
 
 ```bash
@@ -101,6 +116,14 @@ npm run demo
   "links": { "checkExternal": true, "maxExternal": 100 },
   "ai": { "enabled": "auto", "model": "claude-opus-5-5", "maxPages": 5 },
   "project": { "dir": ".", "npmAudit": true },
+  "adsense": {
+    "enabled": false, "phase": 1, "publisherId": "ca-pub-…", "maxPages": 1000,
+    "tools": [], "guides": [], "exclude": [], "catalog": "catalogo.json",
+    "searchConsole": "search-console/", "review": "adsense-review.json",
+    "smoke": [{ "name": "Comprimir PDF", "url": "/comprimir-pdf", "file": "pdf", "trigger": "button#processar" }],
+    "policy": { "extra": [{ "id": "minha-lista", "name": "Termo proibido", "pattern": "regex" }], "ignore": [] },
+    "ai": true
+  },
   "categories": null,
   "weights": { "seo": 12, "security": 12, "performance": 12, "accessibility": 10, "technical": 10, "privacy": 8, "mobile": 8, "responsive": 10, "images": 7, "code": 7, "usability": 7, "text": 7 },
   "output": { "dir": "reports", "formats": ["html", "json"] }
@@ -114,6 +137,7 @@ npm run demo
 - `src/tools`: integrações (Lighthouse, axe, npm audit, verificação de links, Claude)
 - `src/audits`: uma auditoria por categoria, cada uma devolvendo verificações com nota de 0 a 1
 - `src/responsive`: telas simuladas, medição dentro da página e notas da Responsividade
+- `src/adsense`: prontidão para o AdSense (inventário, vetos, critérios, veredito, smoke test)
 - `src/report`: relatório HTML e JSON
 - `src/web`: interface local (servidor sem framework, telas, Markdown do blog)
 - `content/blog`: artigos do blog em Markdown

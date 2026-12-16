@@ -1,6 +1,8 @@
 import { escapeHtml, formatDate, layout } from '../ui.js';
 import { AUDITS } from '../../audits/index.js';
-import { DEFAULT_CATEGORY_WEIGHTS } from '../../core/config.js';
+import { DEFAULT_CATEGORY_WEIGHTS, DEFAULT_CONFIG } from '../../core/config.js';
+import { CRITERIA } from '../../adsense/criteria.js';
+import { PROVISIONAL_CAP } from '../../adsense/verdict.js';
 import { IMPACT, EFFORT } from '../../core/check.js';
 import { RESPONSIVE_CHECKS } from '../../responsive/analyze.js';
 import { buildScenarios } from '../../responsive/scenarios.js';
@@ -55,6 +57,9 @@ export function aboutPage() {
   const full = buildScenarios({ preset: 'full' }).filter((item) => !item.supportOnly);
   const quick = buildScenarios({ preset: 'quick' }).filter((item) => !item.supportOnly);
   const count = (deviceClass) => full.filter((item) => item.deviceClass === deviceClass).length;
+  const ADSENSE_ROWS = CRITERIA.map((criterion, index) => `<tr><td>${index + 1}. ${escapeHtml(criterion.name)}</td><td class="num">${criterion.weight}</td></tr>`).join('');
+  const ADSENSE_CAP = PROVISIONAL_CAP;
+  const ADSENSE_MAX = DEFAULT_CONFIG.adsense.maxPages.toLocaleString('pt-BR');
   const body = `<article>
 <h1>Sobre as notas</h1>
 <p>O auditor abre o site como um visitante, mede o que dá para medir e transforma cada medida numa nota de 0 a 100. Esta página explica a conta inteira, para você saber de onde veio cada ponto e o que fazer para ganhar os que faltaram.</p>
@@ -100,11 +105,31 @@ export function aboutPage() {
 <h2 id="sobe-desce">7. O que sobe e o que desce cada categoria</h2>
 <ul>${notes}</ul>
 
-<h2 id="limites">8. Limites</h2>
+<h2 id="adsense">8. Prontidão para o AdSense</h2>
+<p>Com <code>--adsense</code> (ou a caixa "Prontidão para o AdSense" no formulário), o auditor faz uma avaliação separada, que não entra na nota geral. Ela lê <strong>todo o inventário</strong>: todos os sitemaps listados no robots.txt e nos índices, mais as páginas achadas por links, até ${ADSENSE_MAX} URLs (sem o limite de páginas da auditoria normal, para não esconder páginas do arena ou em inglês).</p>
+<h3>Bloqueios duros (vetos)</h3>
+<p>Não têm peso. Qualquer um reprova o site, seja qual for a nota:</p>
+<ul>
+<li><strong>Propriedade:</strong> a meta <code>google-adsense-account</code> ou o código do AdSense com o mesmo <code>ca-pub</code> em todas as URLs do inventário.</li>
+<li><strong>Política do programa:</strong> veta só com evidência de lista (termo proibido no endereço, título, H1 ou descrição). Termo só no corpo do texto e suspeita da IA vão para revisão humana.</li>
+<li><strong>Conteúdo copiado ou raspado e páginas enganosas:</strong> o auditor não prova isso sozinho. Saem como "não medido, revisão humana" e só viram veto quando alguém confirma.</li>
+<li><strong>Ferramenta que não funciona no smoke test:</strong> só a partir da Fase 3. Nas Fases 1 e 2 sai como não medido.</li>
+<li><strong>Política de privacidade:</strong> em falta ou sem citar os cookies de anúncios do Google. Sobre, Contato e Termos não vetam: descontam no critério 4.</li>
+</ul>
+<h3>Nota ponderada</h3>
+<div class="table-wrap"><table><thead><tr><th>Critério</th><th class="num">Peso</th></tr></thead><tbody>${ADSENSE_ROWS}</tbody></table></div>
+<p>Cada critério é a média ponderada das suas verificações, como nas categorias. A nota é a média dos critérios ponderada pelos pesos acima. Critério sem dados (por exemplo, sem export do Search Console) sai da conta, o peso vai para os outros e a nota fica <strong>provisória, com teto de ${ADSENSE_CAP}</strong>. O mesmo vale para o smoke test nas Fases 1 e 2. Não há teto extra além desse.</p>
+<h3>Veredito</h3>
+<ul><li><strong>Abaixo de 60:</strong> não reenviar.</li><li><strong>60 a 74:</strong> corrigir primeiro.</li><li><strong>75 a 84:</strong> reenvio condicional, sem bloqueios duros.</li><li><strong>85 ou mais:</strong> pronto para reenviar.</li></ul>
+<p>Os itens pendentes de revisão humana aparecem numa lista à parte, para uma nota alta não ser lida como "limpo" enquanto a revisão não fechar. A decisão vai num JSON com o código de cada item e <code>"confirmed"</code> ou <code>"cleared"</code>, passado com <code>--adsense-review</code>.</p>
+<p>Alertas que não vetam: <code>ads.txt</code> sem o seu <code>pub-id</code>, robots.txt bloqueando os robôs do Google, ausência de plataforma de consentimento (CMP) para Europa e Reino Unido, páginas com noindex no sitemap e inventário cortado.</p>
+
+<h2 id="limites">9. Limites</h2>
 <ul>
 <li>A nota mede o que a ferramenta consegue observar de fora. Ela não substitui teste com pessoas nem uma auditoria de segurança completa.</li>
 <li>Sem navegador, o auditor roda em modo estático: Velocidade, Acessibilidade, Responsividade e parte de Mobile e Código ficam sem as medidas que dependem de JavaScript e layout.</li>
 <li>Sem chave de IA, Texto e Usabilidade usam só heurísticas.</li>
+<li>A avaliação AdSense mede sinais públicos do site. A decisão é do Google, que olha também a conta, o histórico e o tráfego, e o auditor não vê o painel do AdSense.</li>
 <li>A responsividade simula telas e zoom no Chromium. Diferenças próprias do Safari ou do navegador de uma TV específica não aparecem.</li>
 </ul>
 </article>`;

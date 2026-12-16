@@ -26,6 +26,11 @@ program
   .option('--no-lighthouse', 'não rodar o Lighthouse')
   .option('--no-ai', 'não usar IA em Texto e Usabilidade')
   .option('--no-external-links', 'não verificar links externos')
+  .option('--adsense', 'avalia também a prontidão para o Google AdSense (vetos, 9 critérios e veredito)')
+  .option('--adsense-phase <n>', 'fase da avaliação AdSense (1 a 3; o smoke test só entra na 3)', (value) => Number.parseInt(value, 10))
+  .option('--publisher-id <id>', 'ca-pub esperado na verificação do AdSense')
+  .option('--search-console <file>', 'export do Search Console (CSV, JSON ou pasta com os CSVs) para o critério de procura')
+  .option('--adsense-review <file>', 'JSON com as decisões da revisão humana (confirmed/cleared)')
   .option('--min-score <n>', 'sai com código 1 se a nota geral ficar abaixo deste valor', (value) => Number.parseFloat(value))
   .option('-q, --quiet', 'menos mensagens')
   .action(async (url, options) => {
@@ -43,6 +48,13 @@ program
     if (options.lighthouse === false) overrides.lighthouse = { enabled: false };
     if (options.ai === false) overrides.ai = { enabled: false };
     if (options.externalLinks === false) overrides.links = { checkExternal: false };
+    const adsense = {};
+    if (options.adsense) adsense.enabled = true;
+    if (options.adsensePhase) adsense.phase = options.adsensePhase;
+    if (options.publisherId) adsense.publisherId = options.publisherId;
+    if (options.searchConsole) adsense.searchConsole = path.resolve(options.searchConsole);
+    if (options.adsenseReview) adsense.review = path.resolve(options.adsenseReview);
+    if (Object.keys(adsense).length) overrides.adsense = { ...adsense, enabled: true };
 
     const log = options.quiet ? () => {} : (message) => console.log(message);
     try {
@@ -86,6 +98,12 @@ function printSummary(report, files) {
   if (report.improvements.length) {
     console.log('\nPrincipais melhorias:');
     report.improvements.slice(0, 5).forEach((item, index) => console.log(`  ${index + 1}. [${item.categoryName}] ${item.title} (+${item.overallGain.toFixed(1)})`));
+  }
+  if (report.adsense) {
+    const { verdict, vetoes, review } = report.adsense;
+    console.log(`\nAdSense: ${verdict.score ?? '–'}/100${verdict.provisional ? ' (provisória, teto 84)' : ''}: ${verdict.label}`);
+    for (const veto of vetoes.filter((item) => item.status !== 'pass')) console.log(`  ${veto.status === 'fail' ? 'VETO' : veto.status === 'review' ? 'Revisão humana' : 'Não medido'}: ${veto.title}`);
+    if (review.pending.length) console.log(`  ${review.pending.length} item(ns) aguardando revisão humana.`);
   }
   console.log(`\nRelatórios:\n${files.map((file) => `  ${file}`).join('\n')}`);
 }
