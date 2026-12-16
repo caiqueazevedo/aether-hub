@@ -60,6 +60,21 @@ type RunWithJoins = AuditRunRow & { site_slug: string; runner_slug: string | nul
 
 const CATEGORY_IDS = AUDIT_CATEGORIES.map((c) => c.id) as [AuditCategoryId, ...AuditCategoryId[]];
 
+const pcPath = z.string().trim().min(1).max(300).optional();
+
+export const AdsenseOptionsSchema = z
+  .object({
+    phase: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+    publisherId: z
+      .string()
+      .trim()
+      .regex(/^(ca-)?pub-\d{10,20}$/, 'Use o formato ca-pub-0000000000000000')
+      .optional(),
+    searchConsole: pcPath,
+    review: pcPath,
+  })
+  .strict();
+
 export const AuditOptionsSchema = z
   .object({
     maxPages: z.number().int().min(1).max(500).optional(),
@@ -68,6 +83,7 @@ export const AuditOptionsSchema = z
     lighthouse: z.boolean().optional(),
     ai: z.boolean().optional(),
     externalLinks: z.boolean().optional(),
+    adsense: AdsenseOptionsSchema.optional(),
   })
   .strict();
 

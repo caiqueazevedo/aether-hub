@@ -42,3 +42,5 @@
 .au-form fieldset { border: 1px solid var(--nw-line); border-radius: .55rem; padding: .6rem .7rem; }
 .au-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .3rem .8rem; }
 .au-checks label { display: flex; align-items: center; gap: .45rem; font-size: .875rem; }
+.au-form .au-inline { display: flex; align-items: center; gap: .45rem; font-size: .875rem; }
+.au-cat--adsense { border-style: dashed; }

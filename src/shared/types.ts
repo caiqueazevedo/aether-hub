@@ -564,6 +564,17 @@ export type AuditRunStatus = (typeof AUDIT_RUN_STATUSES)[number];
 export const RESPONSIVE_PRESETS = ['full', 'quick', 'off'] as const;
 export type ResponsivePreset = (typeof RESPONSIVE_PRESETS)[number];
 
+export const ADSENSE_PHASES = [1, 2, 3] as const;
+export type AdsensePhase = (typeof ADSENSE_PHASES)[number];
+
+/** The auditor's AdSense readiness evaluation (--adsense). Paths are on the PC that runs the auditor. */
+export interface AuditAdsenseOptions {
+  phase?: AdsensePhase;
+  publisherId?: string;
+  searchConsole?: string;
+  review?: string;
+}
+
 /** What the runner passes to the auditor CLI; anything left out keeps the CLI's default. */
 export interface AuditOptions {
   maxPages?: number;
@@ -572,6 +583,7 @@ export interface AuditOptions {
   lighthouse?: boolean;
   ai?: boolean;
   externalLinks?: boolean;
+  adsense?: AuditAdsenseOptions;
 }
 
 export interface AuditCategoryScore {
@@ -693,6 +705,80 @@ export interface AuditImprovement {
   priority?: number;
 }
 
+export type AdsenseVetoStatus = 'pass' | 'fail' | 'review' | 'not_measured';
+export type AdsenseCriterionStatus = 'measured' | 'partial' | 'not_measured' | 'na';
+export type AdsenseAlertLevel = 'danger' | 'warning' | 'info' | 'ok';
+
+export interface AdsenseVerdict {
+  score: number | null;
+  rawScore: number | null;
+  provisional: boolean;
+  cap: number | null;
+  capped: boolean;
+  notMeasured: string[];
+  blocked: boolean;
+  failedVetoes: string[];
+  band: string | null;
+  status: string;
+  label: string;
+  clean: boolean;
+}
+
+export interface AdsenseVeto {
+  id: string;
+  title: string;
+  status: AdsenseVetoStatus;
+  source?: string;
+  details?: string;
+  recommendation?: string;
+  evidence?: string[];
+}
+
+export interface AdsenseCriterion {
+  id: string;
+  name: string;
+  weight: number;
+  score: number | null;
+  status: AdsenseCriterionStatus;
+  lost: number | null;
+  checks: AuditCheck[];
+}
+
+export interface AdsenseReviewItem {
+  id: string;
+  kind?: string;
+  title: string;
+  url?: string;
+  details?: string;
+  hints?: string[];
+  note?: string;
+}
+
+export interface AdsenseAlert {
+  id: string;
+  level: AdsenseAlertLevel;
+  title: string;
+  details?: string;
+  recommendation?: string;
+  pages?: string[];
+}
+
+/** The `adsense` section of report.json: not a category, it has its own verdict, vetoes and 9 weighted criteria. */
+export interface AuditAdsense {
+  version?: number;
+  phase: number;
+  publisherId?: string | null;
+  verdict: AdsenseVerdict;
+  vetoes: AdsenseVeto[];
+  criteria: AdsenseCriterion[];
+  review: { pending: AdsenseReviewItem[]; confirmed: AdsenseReviewItem[]; cleared: AdsenseReviewItem[] };
+  alerts: AdsenseAlert[];
+  inventory?: { urls?: number; htmlPages?: number; sitemaps?: unknown[]; truncated?: boolean };
+  thresholds?: { id: string; min: number; label: string }[];
+  provisionalCap?: number;
+  notes?: string[];
+}
+
 export interface AuditReport {
   tool?: { name: string; version: string };
   url: string;
@@ -705,6 +791,7 @@ export interface AuditReport {
   categories: AuditCategory[];
   improvements?: AuditImprovement[];
   notes?: string[];
+  adsense?: AuditAdsense;
 }
 
 export interface AuditRunDetail {
