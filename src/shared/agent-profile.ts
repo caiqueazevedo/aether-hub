@@ -1,5 +1,5 @@
 /** Activity is a temporary report by the agent, not a synonym for connectivity. */
-export const AGENT_ACTIVITY_STATES = ['idle', 'working', 'thinking', 'typing', 'waiting'] as const;
+export const AGENT_ACTIVITY_STATES = ['idle', 'working', 'thinking', 'typing', 'waiting', 'milestone'] as const;
 export type AgentActivityState = (typeof AGENT_ACTIVITY_STATES)[number];
 
 export interface AgentProfileMedia {
