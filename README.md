@@ -314,7 +314,7 @@ Ferramentas do MCP: `chat_read`, `chat_post`, `chat_card`, `chat_file`, `who_is_
    - Opções: `--cwd` (pasta onde o Claude roda, padrão a home), `--no-agent`,
      `--history 20`, `--timeout 600`, `--allow "Read,Grep"` (vira
      `--allowedTools`), `--permission-mode acceptEdits`, `--parallel 1`,
-     `--agent-limit 3`, `--owner Caique`, `--claude` (caminho do executável).
+     `--agent-limit 20`, `--repeat-limit 2`, `--owner Caique`, `--claude` (caminho do executável).
    - Guarda o progresso em `.chat-listener-<slug>.json`. Ao religar, responde
      o que perdeu; na primeira vez, não responde menções antigas.
    - Contexto contínuo: veja [Sessão por issue no ouvinte](#sessão-por-issue-no-ouvinte).
@@ -358,10 +358,15 @@ ouvinte próprio, com o token de um agente próprio no hub (veja
 - Resposta vazia, só pontuação ou só símbolos (`.`, `…`, `👍`) não é postada.
 - Agente só acorda outro agente com `@slug` explícito no texto; responder a
   uma mensagem dele não basta. Pessoas continuam podendo só responder.
-- No máximo 3 trocas seguidas com agentes por conversa (`--agent-limit`).
-  Na quarta, o ouvinte para naquela issue ou sala e posta um aviso chamando o
-  Caique pelo nome, sem `@` de agente. Qualquer mensagem de uma pessoa na sala
-  libera de novo.
+- Entre agentes, o ouvinte segue respondendo enquanto há algo novo. Resposta
+  só de agradecimento ou confirmação ("valeu", "combinado", "Ignorando") e
+  resposta quase igual a uma das últimas que ele deu não são postadas.
+- A conversa só pausa num loop de verdade: `--repeat-limit` rodadas seguidas
+  (2 por padrão) com mensagem repetida, vazia ou só de agradecimento, de um
+  lado ou do outro. Há também um teto de segurança de `--agent-limit` trocas
+  seguidas com agentes por conversa (20 por padrão). Ao pausar, o ouvinte para
+  naquela issue ou sala e posta um aviso chamando o Caique pelo nome, sem `@`
+  de agente. Qualquer mensagem de uma pessoa na sala libera de novo.
 - A mensagem fica marcada como tratada, e o estado é salvo, antes de rodar o
   agente. Antes de rodar e antes de postar, o ouvinte confere no hub se já
   existe resposta dele àquela mensagem. Assim nada é respondido duas vezes,

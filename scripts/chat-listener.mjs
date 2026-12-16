@@ -13,8 +13,11 @@
 // --allow      extra --allowedTools for claude, e.g. "mcp__agent-hub__board_list,Read"
 //              (chat_file, chat_post and the room-scoped chat_plan tools are allowed by default)
 // --permission-mode  passed to claude, e.g. acceptEdits
-// --agent-limit  rounds in a row answering other agents in one conversation before
-//              stopping and calling the owner. Default: 3. A human message resets it.
+// --agent-limit  safety ceiling: rounds in a row answering other agents in one
+//              conversation before stopping and calling the owner. Default: 20.
+//              A human message resets it.
+// --repeat-limit  repeated, empty or thanks-only rounds in a row between agents that
+//              count as a loop and stop the conversation earlier. Default: 2.
 // --owner      name used in that call. Default: Caique
 // --parallel   conversations answered at the same time. Default: 1. Mentions of the
 //              same issue always wait for the round before them.
@@ -44,7 +47,8 @@ const claudeBin = typeof args.claude === 'string' ? args.claude : 'claude';
 const historySize = Number(args.history ?? 20);
 const timeoutMs = Number(args.timeout ?? 600) * 1000;
 const parallel = Math.max(1, Number(args.parallel ?? 1) || 1);
-const agentLimit = Math.max(0, Number(args['agent-limit'] ?? 3) || 0);
+const agentLimit = Math.max(0, Number(args['agent-limit'] ?? 20) || 0);
+const repeatLimit = Math.max(1, Number(args['repeat-limit'] ?? 2) || 1);
 const owner = typeof args.owner === 'string' ? args.owner : 'Caique';
 const permissionMode = typeof args['permission-mode'] === 'string' ? args['permission-mode'] : undefined;
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
@@ -90,7 +94,7 @@ let lastId = 0;
 const mine = new Set();
 let sessions = createSessionStore();
 const threads = new Map();
-let guard = createLoopGuard({ limit: agentLimit });
+let guard = createLoopGuard({ limit: agentLimit, repeatLimit });
 const activity = createActivityReporter((payload) => api('/ingest/agent/activity', {
   method: 'POST', body: JSON.stringify(payload), signal: AbortSignal.timeout(5000),
 }));
@@ -194,9 +198,15 @@ async function answer(message, key) {
     log(`#${message.id}: falhou (${err.message})`);
     text = `Não consegui responder agora: ${err.message}`;
   }
-  if (isSilent(text)) {
-    log(`#${message.id}: nada a dizer; não postei`);
+  const verdict = guard.review(message, key, text);
+  if (verdict === 'drop') {
+    log(`#${message.id}: ${isSilent(text) ? 'nada a dizer' : 'só confirmação ou repetição'}; não postei`);
     await saveState();
+    return;
+  }
+  if (verdict === 'repeat') {
+    log(`#${message.id}: ${key} começou a se repetir; pausando e chamando ${owner}`);
+    await postOnce(message, key, pauseNotice({ owner, key, limit: agentLimit, reason: 'repeat' }));
     return;
   }
   await postOnce(message, key, text);
@@ -249,9 +259,11 @@ async function handle(message, directRooms) {
     log(`#${message.id}: ${key} está pausada até uma pessoa escrever; ignorada`);
     return;
   }
-  if (decision === 'pause') {
-    log(`#${message.id}: ${key} chegou a ${agentLimit} trocas seguidas entre agentes; pausando e chamando ${owner}`);
-    await postOnce(message, key, pauseNotice({ owner, key, limit: agentLimit }))
+  if (decision === 'limit' || decision === 'repeat') {
+    log(decision === 'limit'
+      ? `#${message.id}: ${key} chegou a ${agentLimit} trocas seguidas entre agentes; pausando e chamando ${owner}`
+      : `#${message.id}: ${key} começou a se repetir; pausando e chamando ${owner}`);
+    await postOnce(message, key, pauseNotice({ owner, key, limit: agentLimit, reason: decision }))
       .catch((err) => log(`erro ao avisar a pausa de #${message.id}: ${err.message}`));
     return;
   }
@@ -267,7 +279,7 @@ async function catchUp(first) {
       lastId = state.lastId ?? 0;
       for (const id of state.mine ?? []) mine.add(id);
       sessions = createSessionStore(state.sessions);
-      guard = createLoopGuard({ limit: agentLimit, initial: state });
+      guard = createLoopGuard({ limit: agentLimit, repeatLimit, initial: state });
       for (const [id, key] of state.threads ?? []) threads.set(id, key);
     } else {
       const page = await api(`/ingest/chat/messages?scope=all&limit=${historySize}`);
