@@ -1,11 +1,11 @@
 import { ArrowDown, ChevronDown, ChartBar, ListChecks, CornerDownRight, Film, Hash, ListTodo, Mic, Music, PencilLine, Paperclip, Reply, Send, Square, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
-import type { AgentPresence, ChatAttachment, ChatCardDraft, ChatIssue, ChatIssueAttachment, ChatMediaKind, ChatMessage, ChatRoom, NewChatIssueInput, Presence } from '../../shared/types';
+import type { AgentPresence, ChatAttachment, ChatCardDraft, ChatDecision, ChatIssue, ChatIssueAttachment, ChatMediaKind, ChatMessage, ChatRoom, NewChatIssueInput, Presence } from '../../shared/types';
 import { useChat, usePresence } from '../hooks/chat';
 import { api } from '../lib/api';
 import {
-  CHAT_ACCEPT, chatLink, checkChatFile, fileUrl, formatBytes, kindLabel, MAX_CHAT_FILES, previewText, recorderType,
+  CHAT_ACCEPT, chatLink, checkChatFile, formatBytes, kindLabel, MAX_CHAT_FILES, pickedChatKind, previewText, recorderType,
 } from '../lib/chat';
 import { formatAgo, formatLongDate, formatShortTime, localDate } from '../lib/format';
 import { Avatar, LoadingRows, Sheet } from './WorkspaceParts';
@@ -13,49 +13,33 @@ import { ChatRooms } from './ChatRooms';
 import { ChatMarkdown, ChatMarkdownTools } from './ChatMarkdown';
 import { ChatCardEditor } from './ChatCards';
 import { ChatCardMessage } from './ChatCardMessage';
+import { ChatAttachmentDialog, ChatAttachments } from './ChatAttachments';
 import { IssueCreateDialog, IssueDetailDialog } from './ChatIssueDialogs';
 import { IssueDraftReferences, IssueReferenceProvider } from './IssueReferences';
 import { useChatAgentPlans } from './ChatAgentPlans';
+import { AgentProfileDialog } from './AgentProfileDialog';
+import { ChatDecisionMessage } from './ChatDecisionMessage';
 import { ChatDecisionTabs } from './ChatDecisionTabs';
 import { useChatDecisions } from '../hooks/chat-decisions';
 import { useFleetSignal } from '../hooks/fleet-socket';
 
-function Attachments({ list, roomId }: { list: ChatAttachment[]; roomId?: string }) {
-  if (!list?.length) return null;
-  return (
-    <ul className="nw-media" aria-label="Anexos">
-      {list.map((a) => {
-        const src = fileUrl(a, roomId);
-        return (
-          <li key={a.key} className={`nw-media-${a.kind}`}>
-            {a.kind === 'image' ? (
-              <a href={src} target="_blank" rel="noreferrer" aria-label={`Abrir imagem ${a.name}`}>
-                <img src={src} alt={a.name} loading="lazy" />
-              </a>
-            ) : a.kind === 'video' ? (
-              <video src={src} controls preload="metadata" aria-label={`Vídeo ${a.name}`} />
-            ) : (
-              <audio src={src} controls preload="metadata" aria-label={`Áudio ${a.name}`} />
-            )}
-            {a.kind !== 'image' && (
-              <a href={src} download={a.name} className="nw-note block truncate hover:underline">{a.name} · {formatBytes(a.size)}</a>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function MessageRow({ message, replied, me, agent, onReply, day }: {
+function MessageRow({ message, replied, me, agent, onReply, day, onOpenAttachment, decision, onAnswer, onOpenProfile }: {
   message: ChatMessage; replied?: ChatMessage; me?: string; agent?: AgentPresence; onReply(): void; day?: string;
+  onOpenAttachment(file: ChatAttachment, trigger: HTMLButtonElement): void;
+  onOpenProfile(slug: string, trigger: HTMLButtonElement): void;
+  decision?: ChatDecision; onAnswer(id: string, selection: number[]): Promise<void>;
 }) {
   const mine = message.authorKind === 'human' && message.author === me;
   return (
     <li id={`m-${message.id}`} tabIndex={-1} className="nw-message">
       {day && <p className="nw-day">{day === localDate(Date.now()) ? 'Hoje' : formatLongDate(day)}</p>}
       <div className="flex items-start gap-2.5">
-        <Avatar name={message.author} kind={message.authorKind} agent={agent} />
+        {message.authorKind === 'agent'
+          ? <button type="button" className="nw-agent-profile-trigger" aria-haspopup="dialog"
+            aria-label={`Abrir perfil de ${message.authorName}`} onClick={e => onOpenProfile(message.author, e.currentTarget)}>
+            <Avatar name={message.author} kind={message.authorKind} agent={agent} />
+          </button>
+          : <Avatar name={message.author} kind={message.authorKind} agent={agent} />}
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-baseline gap-x-2">
             <strong>{mine ? 'Você' : message.authorName}</strong>
@@ -70,9 +54,10 @@ function MessageRow({ message, replied, me, agent, onReply, day }: {
               <span className="truncate">{replied ? `${replied.authorName}: ${previewText(replied)}` : 'Ver mensagem anterior'}</span>
             </Link>
           )}
-          {message.text && <ChatMarkdown text={message.text} mentions={message.mentions} />}
+          {decision ? <ChatDecisionMessage key={decision.id} item={decision} onAnswer={onAnswer} />
+            : message.text && <ChatMarkdown text={message.text} mentions={message.mentions} />}
           {message.card && <ChatCardMessage messageId={message.id} roomId={message.roomId} card={message.card} />}
-          <Attachments list={message.attachments} roomId={message.roomId} />
+          <ChatAttachments list={message.attachments} roomId={message.roomId} onOpen={onOpenAttachment} />
           <button type="button" onClick={onReply} className="nw-link nw-reply" aria-label={`Responder a ${message.authorName}`}>
             <Reply aria-hidden className="size-3.5" /> Responder
           </button>
@@ -196,6 +181,8 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
   const [failed, setFailed] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [openAttachment, setOpenAttachment] = useState<{ file: ChatAttachment; trigger: HTMLButtonElement }>();
+  const [openProfile, setOpenProfile] = useState<{ slug: string; trigger: HTMLButtonElement }>();
   const [cardEditor, setCardEditor] = useState<ChatCardDraft['kind'] | null>(null);
   const [issueCreateOpen, setIssueCreateOpen] = useState(false);
   const [issueProjects, setIssueProjects] = useState<{ id: string; name: string }[]>([]);
@@ -323,7 +310,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
         problems.push(problem);
         continue;
       }
-      const kind = file.type.split('/')[0] as ChatMediaKind;
+      const kind = pickedChatKind(file)!;
       pending.push({
         file,
         item: {
@@ -524,7 +511,10 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
   async function answerPanelDecision(id: string, selection: number[]) {
     const question = decisions.data?.questions.find((entry) => entry.id === id);
     if (!question) throw new Error('Essa pergunta não está mais disponível.');
-    const result = await api.answerChatDecision(id, selection, question.roomId);
+    const result = await api.answerChatDecision(id, selection, question.roomId).catch((error: unknown) => {
+      decisions.reload();
+      throw error;
+    });
     decisions.record(result.decision);
     if (result.message && result.message.roomId === roomId) chat.append(result.message);
     decisions.reload();
@@ -544,6 +534,11 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
     update({ ...draft, text: next });
     if (peopleMenu.current) peopleMenu.current.open = false;
     requestAnimationFrame(() => input.current?.focus());
+  }
+
+  const byQuestionMessage = new Map<number, ChatDecision>();
+  for (const item of decisions.data?.questions ?? []) {
+    if (item.roomId === roomId && item.questionMessageId !== undefined) byQuestionMessage.set(item.questionMessageId, item);
   }
 
   const panelProps = {
@@ -622,7 +617,10 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
                 const day = localDate(m.at);
                 return <MessageRow key={m.id} message={m} replied={m.replyTo ? byId.get(m.replyTo) : undefined}
                   day={!i || day !== localDate(chat.messages[i - 1].at) ? day : undefined}
+                  decision={byQuestionMessage.get(m.id)} onAnswer={answerPanelDecision}
                   me={me} agent={m.authorKind === 'agent' ? agents.get(m.author) : undefined}
+                  onOpenAttachment={(file, trigger) => setOpenAttachment({ file, trigger })}
+                  onOpenProfile={(slug, trigger) => setOpenProfile({ slug, trigger })}
                   onReply={() => { update({ ...draft, replyTo: m }); input.current?.focus(); }} />;
               })}
             </ol>
@@ -668,7 +666,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
                   <Hash className="size-4" aria-hidden /> Nova issue
                 </button>
                 <button type="button" className="nw-control nw-icon" onClick={() => picker.current?.click()} disabled={recording}
-                  aria-label="Anexar imagem, vídeo ou áudio" title="Anexar imagem, vídeo ou áudio">
+                  aria-label="Anexar arquivo" title="Anexar arquivo">
                   <Paperclip className="size-4" aria-hidden />
                 </button>
                 {canRecord && (recording ? (
@@ -711,7 +709,17 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
           <ChatDecisionTabs {...panelProps} />
         </aside>
       </div>
+      {openProfile && <AgentProfileDialog key={openProfile.slug} slug={openProfile.slug} onClose={() => {
+        const { trigger } = openProfile;
+        setOpenProfile(undefined);
+        requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus(); });
+      }} />}
       {cardEditor && <ChatCardEditor kind={cardEditor} onSubmit={sendCard} onClose={() => setCardEditor(null)} />}
+      {openAttachment && <ChatAttachmentDialog key={openAttachment.file.key} file={openAttachment.file} roomId={roomId} onClose={() => {
+        const { trigger } = openAttachment;
+        setOpenAttachment(undefined);
+        requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus(); });
+      }} />}
       {issueCreateOpen && <IssueCreateDialog projects={issueProjects} assignees={[
         ...(visiblePresence?.members ?? []).map((person) => ({ id: person.email, name: person.email })),
         ...(visiblePresence?.agents ?? []).map((agent) => ({ id: '@' + agent.slug, name: agent.name })),

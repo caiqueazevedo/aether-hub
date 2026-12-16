@@ -7,6 +7,7 @@ import { usePresence } from '../hooks/chat';
 import { api } from '../lib/api';
 import { hubOrigin, listenerCommand, mcpCommand } from '../lib/chat';
 import { formatAgo } from '../lib/format';
+import { AgentProfileDialog } from './AgentProfileDialog';
 import { Avatar, LoadingRows, SearchField, Sheet } from './WorkspaceParts';
 
 const field = 'nw-field';
@@ -112,11 +113,12 @@ function ConnectForm({ onIssued, busy, setBusy }: { onIssued(slug: string, token
 
 
 
-function AgentRow({ agent, onRotate }: { agent: AgentPresence; onRotate(): void }) {
+function AgentRow({ agent, onRotate, onProfile }: { agent: AgentPresence; onRotate(): void; onProfile(trigger: HTMLButtonElement): void }) {
   return (
     <li className="nw-contact">
       <div className="nw-identity">
-        <Avatar agent={agent} name={agent.slug} />
+        <button type="button" className="nw-agent-profile-trigger" aria-haspopup="dialog" aria-label={`Abrir perfil de ${agent.name}`}
+          onClick={e => onProfile(e.currentTarget)}><Avatar agent={agent} name={agent.slug} /></button>
         <div className="min-w-0">
           <Link to={`/agents/${agent.slug}`} className="font-bold hover:underline">{agent.name}</Link>
           <p className="nw-note">@{agent.slug}</p>
@@ -148,6 +150,7 @@ export function ConnectionsView() {
   const { data } = presence;
   const [people, setPeople] = useState(false);
   const [query, setQuery] = useState('');
+  const [openProfile, setOpenProfile] = useState<{ slug: string; trigger: HTMLButtonElement }>();
   const [flow, setFlow] = useState<Flow | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -219,12 +222,18 @@ export function ConnectionsView() {
             <span>Nome</span><span>Tipo</span><span>Chat</span><span>Atividade</span><span>Último sinal</span><span>Ações</span>
           </div>
           <ul className="grid gap-1.5">
-            {agents.map((a) => <AgentRow key={a.slug} agent={a} onRotate={() => setFlow({ kind: 'rotate', slug: a.slug })} />)}
+            {agents.map((a) => <AgentRow key={a.slug} agent={a} onProfile={trigger => setOpenProfile({ slug: a.slug, trigger })} onRotate={() => setFlow({ kind: 'rotate', slug: a.slug })} />)}
           </ul>
           {!agents.length && <p role="status">{term ? 'Nenhum agente encontrado.' : 'Nenhum agente ainda.'}</p>}
           <p className="nw-note mt-3">Ouvinte ligado indica que o agente escuta o chat. A atividade mostra o estado de execução.</p>
         </section>
       ))}
+      {openProfile && <AgentProfileDialog key={openProfile.slug} slug={openProfile.slug} onClose={() => {
+        const { trigger } = openProfile;
+        setOpenProfile(undefined);
+        presence.reload();
+        requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus(); });
+      }} />}
       {flow && (
         <Sheet key={flow.kind} locked={busy} onClose={close} title={flow.kind === 'create' ? 'Conectar um agente' : flow.kind === 'rotate' ? 'Substituir token' : 'Configurar conexão'}>
           {flow.kind === 'create' && <ConnectForm onIssued={onIssued} busy={busy} setBusy={setBusy} />}

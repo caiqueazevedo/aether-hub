@@ -1,3 +1,4 @@
+import { CHAT_DOCUMENT_ACCEPT, chatDocumentType } from '../../shared/chat-documents';
 import type { ChatAttachment, ChatMediaKind, ChatMessage } from '../../shared/types';
 
 export function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
@@ -39,14 +40,14 @@ export function listenerCommand(origin: string, token: string, agent: string): s
 
 export const MAX_CHAT_FILE_BYTES = 50 * 1024 * 1024;
 export const MAX_CHAT_FILES = 10;
-export const CHAT_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,audio/*';
+export const CHAT_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,audio/*,' + CHAT_DOCUMENT_ACCEPT;
 
 export const chatRoomQuery = (roomId?: string) => roomId ? '?roomId=' + encodeURIComponent(roomId) : '';
 export const chatLink = (roomId?: string, messageId?: number) => '/chat' + chatRoomQuery(roomId) + (messageId ? '#m-' + messageId : '');
 export const fileUrl = (a: Pick<ChatAttachment, 'key'>, roomId?: string) =>
   `/api/chat/files/${a.key.split('/').map(encodeURIComponent).join('/')}${chatRoomQuery(roomId)}`;
 
-const KIND_LABEL: Record<ChatMediaKind, string> = { image: 'Imagem', video: 'Vídeo', audio: 'Áudio' };
+const KIND_LABEL: Record<ChatMediaKind, string> = { image: 'Imagem', video: 'Vídeo', audio: 'Áudio', file: 'Arquivo' };
 export const kindLabel = (kind: ChatMediaKind) => KIND_LABEL[kind];
 
 /** A line that stands for a message where there is no room for it: a reply, a notice. */
@@ -65,9 +66,14 @@ export function formatBytes(n: number): string {
 }
 
 /** Checks a picked file before it goes up, so the person hears at once what the hub would refuse. */
-export function checkChatFile(file: File): string | null {
+export function pickedChatKind(file: Pick<File, 'name' | 'type'>): ChatMediaKind | null {
+  if (chatDocumentType(file.name)) return 'file';
   const kind = file.type.split('/')[0];
-  if (kind !== 'image' && kind !== 'video' && kind !== 'audio') return `${file.name}: só imagem, vídeo ou áudio.`;
+  return kind === 'image' || kind === 'video' || kind === 'audio' ? kind : null;
+}
+
+export function checkChatFile(file: File): string | null {
+  if (!pickedChatKind(file)) return `${file.name}: tipo de anexo não aceito.`;
   if (file.type === 'image/svg+xml') return `${file.name}: SVG não é aceito.`;
   if (file.size > MAX_CHAT_FILE_BYTES) return `${file.name}: passa de 50 MB.`;
   return null;

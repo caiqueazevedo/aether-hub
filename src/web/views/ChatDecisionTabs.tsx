@@ -31,7 +31,6 @@ function Question({ item, roomId, onAnswer }: { item: ChatDecision; roomId?: str
   const id = useId();
   const [selected, setSelected] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
   const [failure, setFailure] = useState('');
   // Issue previews resolve in the active room, not necessarily the question’s source.
   const otherRoom = item.roomId !== roomId;
@@ -39,14 +38,12 @@ function Question({ item, roomId, onAnswer }: { item: ChatDecision; roomId?: str
     if (!otherRoom) return <IssueText text={text} htmlFor={htmlFor} />;
     return htmlFor ? <label htmlFor={htmlFor}>{text}</label> : text;
   }
-  const answered = item.selection !== null || sent;
   async function submit() {
-    if (!selected.length || busy || answered) return;
+    if (!selected.length || busy) return;
     setBusy(true);
     setFailure('');
     try {
       await onAnswer(item.id, selected);
-      setSent(true);
     } catch (e) {
       setFailure(e instanceof Error ? e.message : 'Não foi possível responder. Tente novamente.');
     } finally {
@@ -60,22 +57,21 @@ function Question({ item, roomId, onAnswer }: { item: ChatDecision; roomId?: str
       </a></>}
       {item.issue && <> · {content('#ISS-' + item.issue.id + ' ' + item.issue.title)}</>}
     </p>
-    <fieldset disabled={busy || answered} className="min-w-0">
+    <fieldset disabled={busy} className="min-w-0">
       <legend className="font-semibold">{content(item.question)}</legend>
-      {!answered && <p className="nw-note">{item.multiple ? 'Escolha uma ou mais opções' : 'Escolha uma opção'}</p>}
+      <p className="nw-note">{item.multiple ? 'Escolha uma ou mais opções' : 'Escolha uma opção'}</p>
       {item.options.map((option, i) => <div key={i} className="chat-decision-option">
         <input id={id + '-' + i} name={id} type={item.multiple ? 'checkbox' : 'radio'} aria-label={option}
-          checked={(item.selection ?? selected).includes(i)}
+          checked={selected.includes(i)}
           onChange={event => setSelected(!item.multiple ? [i] : event.target.checked
             ? [...selected, i].sort((a, b) => a - b) : selected.filter(value => value !== i))} />
         <span>{content(option, id + '-' + i)}</span>
       </div>)}
     </fieldset>
-    {failure && !answered && <p role="alert" className="text-err">{failure}</p>}
-    {answered ? <p role="status" className="text-ok">Respondida</p> :
-      <button className="nw-control nw-primary mt-1 w-full" disabled={busy || !selected.length}>
-        {busy ? 'Enviando…' : 'Responder'}
-      </button>}
+    {failure && <p role="alert" className="text-err">{failure}</p>}
+    <button className="nw-control nw-primary mt-1 w-full" disabled={busy || !selected.length}>
+      {busy ? 'Enviando…' : 'Responder'}
+    </button>
   </form>;
 }
 
@@ -138,7 +134,8 @@ export function ChatDecisionTabs({ roomId, plans, data, roster, onAnswer, error,
   const maya = exact('maya');
   const claudin = exact('claudin') ?? roster.find(agent => agent.slug === 'claude' && agent !== maya);
   const fixed = [maya, claudin];
-  const pending = data?.questions.filter(item => item.selection === null).length ?? 0;
+  const pendingQuestions = data?.questions.filter(item => item.selection === null) ?? [];
+  const pending = pendingQuestions.length;
   return <section className="chat-decisions" aria-label="Planos de tarefas dos agentes">
     <div role="tablist" aria-label="Tarefas e decisões">
       {tabs.map((name, i) => <button key={name} type="button" role="tab" aria-selected={active === i}
@@ -150,7 +147,7 @@ export function ChatDecisionTabs({ roomId, plans, data, roster, onAnswer, error,
           event.preventDefault();
           setActive(next);
           buttons.current[next]?.focus();
-        }}>{name}{i === 2 && pending > 0 && <span aria-label={pending + ' pendentes'}> {pending}</span>}</button>)}
+        }}>{name}{i === 2 && pending > 0 && <span aria-label={pending + (pending === 1 ? ' pendente' : ' pendentes')}> {pending}</span>}</button>)}
     </div>
     {error && <p role="alert" className="nw-note">{error}{' '}
       {onRetry && <button type="button" className="nw-link" onClick={onRetry}>Tentar novamente</button>}
@@ -163,8 +160,8 @@ export function ChatDecisionTabs({ roomId, plans, data, roster, onAnswer, error,
         tabIndex={0} hidden={active !== i} key={name} className="mt-3 space-y-2">
         {loading && !error && <p className="nw-note">Carregando…</p>}
         {i === 2 ? <>
-          {data?.questions.length === 0 && <p className="nw-note">Nenhuma pergunta para você.</p>}
-          {data?.questions.map(item => <Question roomId={roomId} key={item.id} item={item} onAnswer={onAnswer} />)}
+          {data && pending === 0 && <p role="status" className="nw-note">Nenhuma pergunta pendente.</p>}
+          {pendingQuestions.map(item => <Question roomId={roomId} key={item.id} item={item} onAnswer={onAnswer} />)}
         </> : active === i && <>
           {!fixed[i] && <select className="nw-control w-full" aria-label={'Agente de ' + name}
             value={agent?.slug ?? ''} onChange={event => assign(i, event.target.value)}>

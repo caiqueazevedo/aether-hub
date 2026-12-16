@@ -1,3 +1,4 @@
+import { profileRoutes } from './agent-profile';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { AGENT_ICONS } from '../../shared/types';
@@ -14,6 +15,7 @@ import { dayRange, localDate, monthRange } from '../time';
 export const apiRoutes = new Hono<HubEnv>();
 
 apiRoutes.use('*', requireAccess);
+apiRoutes.route('/agents/:slug/profile', profileRoutes);
 
 apiRoutes.get('/ws', async (c) => {
   if (c.req.header('Upgrade') !== 'websocket') return c.json({ error: 'Esperado WebSocket' }, 426);

@@ -95,6 +95,11 @@ function serve(messages: ChatMessage[] = [], plans: () => ChatAgentPlan[] = () =
       const file = (body as FormData).get('file') as File;
       return json({ attachment: { key: `chat/00000000-0000-4000-8000-000000000001/${file.name}`, name: file.name, type: file.type, size: file.size, kind: file.type.split('/')[0] } }, 201);
     }
+    if (url.endsWith('/notas.txt')) return new Response('Primeira linha\n<em>Texto literal</em>', { headers: { 'Content-Type': 'text/plain' } });
+    if (url === '/api/agents/gerente/profile') return json({
+      profile: { slug: 'gerente', name: 'Gerente de produto', role: 'Planejamento e produto',
+        primaryPhotoId: null, photos: [], clips: {}, activity: null },
+    });
     if (url === '/api/presence') return json(presence);
     if (url === '/api/agents' && method === 'POST') return json({ agent: { slug: 'muse' }, token: 'ah_secret' }, 201);
     return json({}, 404);
@@ -417,7 +422,7 @@ it('mantém formatação, cartões, anexos e gravação na mesma faixa acima da 
   renderView(<ChatView />);
   const controls = screen.getByRole('group', { name: 'Ferramentas da mensagem' });
   expect(within(controls).getAllByRole('button').map((b) => b.getAttribute('aria-label') || b.textContent?.trim())).toEqual([
-    'Inserir negrito', 'Inserir código', 'Prévia', 'Enquete', 'Lista', 'Nova issue', 'Anexar imagem, vídeo ou áudio', 'Gravar áudio',
+    'Inserir negrito', 'Inserir código', 'Prévia', 'Enquete', 'Lista', 'Nova issue', 'Anexar arquivo', 'Gravar áudio',
   ]);
   const field = screen.getByRole('textbox', { name: 'Mensagem' });
   expect(controls.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -448,10 +453,118 @@ it('responde pela aba Caique, atualiza o contexto e retira o bloqueio da tarefa'
   await user.click(within(area).getByRole('tab', { name: /Caique/ }));
   await user.click(await within(area).findByRole('radio', { name: 'Continuar' }));
   await user.click(within(area).getByRole('button', { name: 'Responder' }));
-  expect(await within(area).findByText('Respondida')).toBeInTheDocument();
+  expect(await within(area).findByText('Nenhuma pergunta pendente.')).toBeInTheDocument();
   expect(await screen.findByText('Decisão registrada: Continuar')).toBeInTheDocument();
   expect(calls).toContainEqual({ method: 'POST', url: '/api/chat/decisions/q1/answer', body: { selection: [0] } });
   await user.click(within(area).getByRole('tab', { name: 'Maya' }));
   expect(await within(area).findByText('Em progresso', { exact: true })).toBeInTheDocument();
   expect(within(area).queryByText('Bloqueado', { exact: true })).not.toBeInTheDocument();
+});
+
+it('abre imagem, áudio, vídeo e arquivos no modal sem perder o rascunho', async () => {
+  const attachment = (name: string, kind: NonNullable<ChatMessage['attachments']>[number]['kind'], type: string) =>
+    ({ key: 'chat/00000000-0000-4000-8000-000000000001/' + name, name, kind, type, size: 80 });
+  const attachments = [attachment('tela.png', 'image', 'image/png'), attachment('fala.ogg', 'audio', 'audio/ogg'),
+    attachment('demo.mp4', 'video', 'video/mp4'), attachment('notas.txt', 'file', 'text/plain'),
+    attachment('relatorio.pdf', 'file', 'application/octet-stream')];
+  const calls = serve([msg({ authorKind: 'agent', text: 'Anexei os arquivos', attachments })]);
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  const input = await screen.findByRole('textbox', { name: 'Mensagem' });
+  await user.clear(input);
+  await user.type(input, 'rascunho');
+  for (const [label, file] of ['imagem', 'áudio', 'vídeo', 'arquivo', 'arquivo'].map((label, i) => [label, attachments[i]] as const)) {
+    const trigger = await screen.findByRole('button', { name: 'Abrir ' + label + ' ' + file.name });
+    await user.click(trigger);
+    const dialog = screen.getByRole('dialog', { name: 'Visualizar anexo' });
+    expect(within(dialog).getByRole('link', { name: 'Baixar anexo' })).toHaveAttribute('download', file.name);
+    if (file.kind === 'image') expect(within(dialog).getByRole('img', { name: file.name })).toBeVisible();
+    if (file.type === 'text/plain') {
+      expect(await within(dialog).findByText(/<em>Texto literal<\/em>/)).toBeVisible();
+      expect(dialog.querySelector('em')).toBeNull();
+    }
+    if (file.name.endsWith('.pdf')) expect(within(dialog).getByText(/Não há prévia/)).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: 'Fechar' }));
+    expect(screen.queryByRole('dialog', { name: 'Visualizar anexo' })).toBeNull();
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(input).toHaveValue('rascunho');
+  }
+  expect(calls.some(call => call.method === 'POST')).toBe(false);
+});
+
+it.each([false, true])('salva decisões na mensagem e atualiza a aba Caique (múltipla: %s)', async (multiple) => {
+  const question = { id: 'q1', question: 'Qual opção seguir?', options: ['Aprovo', 'Com ajustes'], multiple,
+    selection: null, questionMessageId: 41, issue: null, askedBy: { slug: 'gerente', name: 'Gerente' },
+    createdAt: Date.now(), answeredAt: null, answerMessageId: null };
+  const calls = serve([
+    msg({ id: 41, authorKind: 'agent', author: 'gerente', authorName: 'Gerente', text: 'Decisão: 1. Aprovo' }),
+    msg({ id: 42, authorKind: 'agent', author: 'gerente', authorName: 'Gerente', text: '1. Opção sem decisão estruturada' }),
+  ], undefined, { blockers: [], questions: [question] });
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  const card = await screen.findByRole('group', { name: question.question });
+  const choice = within(card).getByRole('button', { name: 'Aprovo' });
+  await user.click(choice);
+  if (multiple) {
+    expect(calls.some(call => call.url.includes('/answer'))).toBe(false);
+    await user.click(within(card).getByRole('button', { name: 'Com ajustes' }));
+    await user.click(within(card).getByRole('button', { name: 'Confirmar resposta' }));
+  }
+  expect(await within(card).findByText('Resposta salva')).toBeInTheDocument();
+  expect(choice).toHaveAttribute('aria-pressed', 'true');
+  await user.click(choice);
+  expect(calls.filter(call => call.url.includes('/answer'))).toEqual([
+    { method: 'POST', url: '/api/chat/decisions/q1/answer', body: { selection: multiple ? [0, 1] : [0] } },
+  ]);
+  expect(await screen.findByText('Decisão registrada: Aprovo')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Opção sem decisão estruturada' })).not.toBeInTheDocument();
+  const area = screen.getByRole('region', { name: 'Planos de tarefas dos agentes' });
+  await user.click(within(area).getByRole('tab', { name: 'Caique' }));
+  expect(await within(area).findByText('Nenhuma pergunta pendente.')).toBeInTheDocument();
+});
+
+it('exibe a escolha já salva e mantém as opções não escolhidas visíveis após reabrir o chat', async () => {
+  const question = {
+    id: 'q-anterior', question: 'Qual acesso?', options: ['Exportar CSV', 'Conta de leitura', 'Decidir depois'], multiple: false,
+    selection: [1], questionMessageId: 41, issue: null, askedBy: { slug: 'gerente', name: 'Gerente' },
+    createdAt: 1, answeredAt: 2, answerMessageId: 42,
+  };
+  const calls = serve([msg({ id: 41, authorKind: 'agent', text: 'Qual acesso?' })], undefined,
+    { blockers: [], questions: [question] });
+  const user = userEvent.setup();
+  renderView(<ChatView />);
+  const card = await screen.findByRole('group', { name: question.question });
+  expect(card).toHaveAttribute('data-answered', 'true');
+  for (const [i, option] of question.options.entries()) {
+    const button = within(card).getByRole('button', { name: option, pressed: i === 1 });
+    expect(button).toBeVisible();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button.querySelector('svg') !== null).toBe(i === 1);
+    await user.click(button);
+  }
+  expect(calls.some(call => call.url.includes('/answer'))).toBe(false);
+});
+
+it('abre o perfil pelo avatar do agente no chat sem sair da conversa', async () => {
+  const user = userEvent.setup();
+  serve([msg({ authorKind: 'agent', author: 'gerente', authorName: 'Gerente', text: 'Estou no chat.' })]);
+  renderView(<ChatView />);
+  const avatar = await screen.findByRole('button', { name: 'Abrir perfil de Gerente' });
+  expect(screen.getByText('Estou no chat.')).toBeInTheDocument();
+  await user.click(avatar);
+  const dialog = await screen.findByRole('dialog');
+  expect(await within(dialog).findByText('Planejamento e produto')).toBeVisible();
+  await user.click(within(dialog).getByRole('button', { name: /fechar/i }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await waitFor(() => expect(avatar).toHaveFocus());
+  expect(screen.getByText('Estou no chat.')).toBeInTheDocument();
+});
+
+it('abre o mesmo perfil em Conexões sem interferir na gestão do token', async () => {
+  serve();
+  const user = userEvent.setup();
+  renderView(<ConnectionsView />);
+  expect(await screen.findByRole('button', { name: 'Novo token de Gerente' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Abrir perfil de Gerente' }));
+  expect(await within(await screen.findByRole('dialog')).findByText('Planejamento e produto')).toBeVisible();
 });

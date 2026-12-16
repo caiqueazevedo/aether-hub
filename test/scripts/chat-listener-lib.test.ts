@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain .mjs script without types
-import { buildPrompt, parseCliArgs, shouldAnswer, trimReply } from '../../scripts/chat-listener-lib.mjs';
+import { buildPrompt, createActivityReporter, findAttachmentReply, parseCliArgs, shouldAnswer, trimReply } from '../../scripts/chat-listener-lib.mjs';
 
 const msg = (over: Record<string, unknown> = {}) => ({
   id: 10,
@@ -67,4 +67,64 @@ it('orienta o agente a atualizar o plano da conversa sem inventar progresso', ()
   const prompt = buildPrompt({ me: 'muse', name: 'Muse', history: [], message });
   expect(prompt).toContain('chat_plan_list, chat_plan_create e chat_plan_update_task com o mesmo roomId');
   expect(prompt).toContain('done só depois de concluir');
+});
+
+it('não duplica uma resposta já enviada com anexo na mesma sala, pelo próprio agente', () => {
+  const target = msg({ roomId: 'sala' });
+  const sent = msg({ id: 11, authorKind: 'agent', author: 'muse', roomId: 'sala', replyTo: target.id,
+    attachments: [{ key: 'chat/id/notas.txt' }] });
+  expect(findAttachmentReply([
+    { ...sent, author: 'outro' }, { ...sent, roomId: 'outra' },
+    { ...sent, replyTo: 9 }, { ...sent, attachments: [] }, sent,
+  ], target, 'muse')).toBe(sent);
+  expect(findAttachmentReply([{ ...sent, roomId: undefined }], target, 'muse')).toBeUndefined();
+  expect(buildPrompt({ me: 'muse', name: 'Muse', history: [], message: target })).toContain('replyTo 10');
+});
+
+describe('listener activity', () => {
+  it('renews idle on alternate pings and working on every ping, stopping on disconnect', async () => {
+    const states: string[] = [];
+    const activity = createActivityReporter(({ state, ttlSeconds }: { state: string; ttlSeconds: number }) => {
+      states.push(state + ':' + ttlSeconds);
+    });
+    activity.connect();
+    await Promise.resolve();
+    activity.heartbeat();
+    expect(states).toEqual(['idle:75']);
+    activity.heartbeat();
+    await Promise.resolve();
+    activity.setWorking(true);
+    await Promise.resolve();
+    activity.heartbeat();
+    await Promise.resolve();
+    activity.disconnect();
+    activity.heartbeat();
+    activity.heartbeat();
+    expect(states).toEqual(['idle:75', 'idle:75', 'working:75', 'working:75']);
+    activity.connect();
+    await Promise.resolve();
+    activity.setWorking(false);
+    await Promise.resolve();
+    activity.heartbeat();
+    await Promise.resolve();
+    expect(states).toEqual(['idle:75', 'idle:75', 'working:75', 'working:75', 'working:75', 'idle:75']);
+  });
+
+  it('serializes requests, drops stale heartbeats and continues after a failed POST', async () => {
+    const states: string[] = [];
+    let fail!: () => void;
+    const activity = createActivityReporter(({ state }: { state: string }) => {
+      states.push(state);
+      if (state === 'working') return new Promise((_, reject) => { fail = () => reject(new Error('offline')); });
+    });
+    activity.connect();
+    await Promise.resolve();
+    activity.setWorking(true);
+    activity.heartbeat();
+    activity.setWorking(false);
+    expect(states).toEqual(['idle', 'working']);
+    fail();
+    await Promise.resolve();
+    expect(states).toEqual(['idle', 'working', 'idle']);
+  });
 });

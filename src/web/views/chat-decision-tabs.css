@@ -21,3 +21,23 @@
 .chat-decision-option input { flex: none; accent-color: var(--acc-strong); }
 .chat-decision-option label { cursor: pointer; }
 .chat-decision-blocked { color: var(--warn, #f3b866); }
+
+.chat-inline-decision { display: grid; gap: .35rem; justify-items: start; max-width: 100%; overflow-wrap: anywhere; }
+.chat-inline-decision > * { min-width: 0; max-width: 100%; }
+.chat-inline-options { display: flex; flex-wrap: wrap; gap: .35rem; }
+.chat-inline-option { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.chat-inline-option[aria-pressed="true"] { background: var(--nw-active); color: var(--acc-strong); }
+.chat-inline-option[aria-disabled="true"] { cursor: default; }
+
+/* A saved answer is a record, not an invitation to vote again. */
+.chat-inline-decision[data-answered="true"] .chat-inline-option[aria-pressed="true"] {
+  background: var(--nw-active);
+  border-color: var(--acc-strong);
+  color: #fff;
+}
+.chat-inline-decision[data-answered="true"] .chat-inline-option[aria-pressed="false"] {
+  background: transparent;
+  border-color: var(--nw-line);
+  color: var(--nw-muted);
+  font-weight: 500;
+}

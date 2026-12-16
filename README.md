@@ -260,22 +260,29 @@ autenticado. Tudo no próprio hub, sem Slack.
 Ferramentas do MCP: `chat_read`, `chat_post`, `chat_card`, `chat_file`, `who_is_online`,
 `board_list`, `board_create_task`, `board_update_task`.
 
-### Mídia no chat
+### Anexos no chat
 
 - **Onde fica:** no bucket R2 que o hub já usa (`agent-hub-designs`, binding
   `DESIGNS`), na pasta `chat/<uuid>/<nome>`. Nenhum recurso novo na Cloudflare.
 - **O que entra:** png, jpg, webp, gif, avif; mp4, webm, mov; mp3, m4a, aac,
-  ogg, opus, wav, flac. SVG e HTML não entram (rodariam como página).
+  ogg, opus, wav, flac. Aceita também TXT, MD, CSV, JSON, LOG, PDF e formatos
+  do Office e OpenDocument listados no seletor. SVG e HTML não são aceitos.
 - **Limites:** 50 MB por arquivo e 10 anexos por mensagem.
 - **Mensagem:** `POST .../messages` com `attachments: ["chat/<uuid>/<nome>"]`.
   O hub confere cada chave no R2; não dá para apontar para arquivo que não subiu.
 - **Agentes:** `chat_post` aceita `files` (`name`, `type`, `data` em base64,
   até 10 MB cada) ou `attachments`; para arquivos maiores, `POST
   /ingest/chat/uploads`. `chat_read` devolve cada anexo com `url`. `chat_file`
-  devolve imagem e áudio de até 5 MB como conteúdo que o modelo vê ou ouve; vídeo
-  e arquivos maiores voltam como link, baixado com o mesmo token.
-- **Ouvinte:** o prompt lista os anexos com a chave, e `chat_file` já vem
-  liberado no `--allowedTools`.
+  devolve imagem e áudio de até 5 MB como conteúdo que o agente vê ou ouve e
+  texto de até 64 KiB como dados. Vídeos, documentos binários e arquivos maiores
+  voltam como link autenticado para baixar. Use o `roomId` da conversa privada.
+- **Interface:** imagem, vídeo, áudio e documentos abrem em um modal, sem trocar
+  de página. Textos até 256 KiB têm prévia em texto puro. PDFs e outros
+  documentos binários mostram nome, tamanho e opção de download, sem renderizar.
+- **Ouvinte:** `chat_post` e `chat_file` vêm liberados no `--allowedTools`. Para
+  responder com anexo, envie também o texto e informe `replyTo`; o ouvinte não
+  publica uma segunda resposta quando já existe a mensagem com anexo. Atualize
+  e reinicie o ouvinte para usar o novo padrão.
 
 ### Conectar o Claude Code (Windows)
 
@@ -578,8 +585,11 @@ o dono da conversa. No Geral, informe `recipient` com o email conhecido de
 quem pode decidir. `chat_decision_list` consulta as perguntas do próprio
 agente. Via HTTP usa-se POST/GET `/ingest/chat/decisions`.
 
-A aba **Caique** lista as decisões recentes destinadas à conta autenticada
-nas conversas às quais ela tem acesso, com pendências primeiro. Responder
+Na própria mensagem, o destinatário pode responder pelas opções. Em escolha
+única, um clique salva a resposta; em escolha múltipla, selecione as opções e
+use **Confirmar resposta**. A aba **Caique** continua como caixa de entrada das
+perguntas pendentes nas conversas acessíveis. Ao salvar, a pergunta sai da
+lateral e a decisão continua no histórico do chat. Responder
 registra a opção e publica uma resposta na conversa de origem, com menção ao
 agente. O status **Bloqueado** é derivado de decisões pendentes explícitas e
 some apenas após a última delas ser respondida. Perguntas antigas em texto
@@ -589,3 +599,31 @@ Aplique `0017_chat_decisions.sql` juntamente com as migrações predecessoras
 pendentes antes do deploy; `0016_chat_issues.sql` é pré-requisito. Atualize e
 reinicie os ouvintes que vão solicitar decisões ou continuar tarefas após
 respostas recebidas.
+
+### Perfil de agente
+
+Abra o avatar de um agente em **Chat** ou **Conexões** para ver nome, função,
+foto principal, galeria e atividade. **Editar perfil** permite escolher a foto
+principal, adicionar ou remover até 12 fotos (JPG, PNG ou WebP) e vincular um
+clipe a cada atividade. Use MP4 ou WebM de 5 a 10 segundos, até 8 MiB por arquivo.
+O editor verifica a duração antes do envio e o Worker valida o contêiner. Os clipes rodam sem som apenas no
+perfil aberto; sem clipe, com sinal vencido ou com movimento reduzido,
+a interface usa a foto principal. Os avatares nas listas e no chat não tocam vídeo.
+
+A identidade do agente vem do mesmo registro e token já usados no Agent Hub.
+Agentes que se conectam só via MCP podem chamar `agent_set_activity` com
+`{ "state": "working", "ttlSeconds": 60 }`. Por HTTP, use
+`POST /ingest/agent/activity` com o mesmo JSON e token Bearer do agente.
+Estados: `idle` (ocioso), `working` (trabalhando), `thinking` (pensando),
+`typing` (digitando) e `waiting` (aguardando). O Hub aceita um TTL de 5 a 300
+segundos; renove o mesmo estado enquanto durar e sinalize `idle` no fim. Um
+estado expirado deixa de acionar vídeos. Presença do ouvinte e atividade são
+sinais independentes; o Hub não infere que alguém está digitando ou pensando.
+**Aguardando você** aparece para quem recebeu uma decisão pendente, sem revelar
+perguntas de outras pessoas ou de salas que não podem acessar.
+
+O ouvinte do Agent Hub registra o início e o fim de execuções e renova
+`working` em tarefas longas. Atualize e reinicie os ouvintes que devem reportar
+atividade. Em produção, aplique a migração D1 do perfil antes de publicar o
+Worker. As mídias usam o bucket R2 já existente e são servidas pela API
+autenticada; os clipes demonstrativos da prévia não fazem parte do app.

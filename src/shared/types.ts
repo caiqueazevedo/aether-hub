@@ -235,6 +235,7 @@ export interface RequestDetail {
  */
 export type FleetMessage =
   | { kind: 'agent'; agent: AgentSummary }
+  | { kind: 'agent-profile'; slug: string }
   | { kind: 'events'; agentSlug: string; run: Run; events: AgentEvent[] }
   | { kind: 'segments'; segments: Segment[] }
   | { kind: 'request'; request: BacklogRequest; message?: RequestMessage }
@@ -292,6 +293,7 @@ export interface ChatDecision {
   askedBy: { slug: string; name: string };
   createdAt: number;
   answeredAt: number | null;
+  questionMessageId?: number;
   answerMessageId: number | null;
 }
 
@@ -373,7 +375,7 @@ export interface ChatMessage {
   at: number;
 }
 
-export type ChatMediaKind = 'image' | 'video' | 'audio';
+export type ChatMediaKind = 'image' | 'video' | 'audio' | 'file';
 
 /** A file sent in the chat. `key` is its place in storage: read it at /api/chat/files/<key> (or /ingest/chat/files/<key>). */
 export interface ChatAttachment {
