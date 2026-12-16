@@ -713,3 +713,95 @@ export interface AuditRunDetail {
   /** The site's run finished just before this one, to show what changed. */
   previous: AuditRun | null;
 }
+
+// --- Vendas: the site-sales pilot's WhatsApp conversations -------------------
+
+export const SALES_STAGES = [
+  'prospected',
+  'demo_generated',
+  'first_message_sent',
+  'demo_clicked',
+  'conversation_opened',
+  'negotiating',
+  'payment_link_sent',
+  'paid',
+  'collecting_data',
+  'in_production',
+  'delivered',
+] as const;
+export type SalesStage = (typeof SALES_STAGES)[number];
+
+export type SalesMessageAuthor = 'lead' | 'bot' | 'owner';
+
+/** One row of the conversation list: the lead, where the funnel stands and the last message. */
+export interface SalesConversationSummary {
+  id: string;
+  leadId: string;
+  businessName: string;
+  phone: string;
+  stage: SalesStage;
+  botPaused: boolean;
+  /** Why the bot handed the conversation to Caique ("Aguardando você"). */
+  handoffReason: string | null;
+  lastMessage: { body: string; author: SalesMessageAuthor; at: string } | null;
+  /** ISO time of the last message, or of the conversation's start without one. */
+  lastActivityAt: string;
+  paid: boolean;
+}
+
+export interface SalesMessage {
+  id: string;
+  direction: 'inbound' | 'outbound';
+  author: SalesMessageAuthor;
+  body: string;
+  at: string;
+}
+
+export interface SalesSale {
+  id: string;
+  product: 'landing' | 'multi_page' | 'test';
+  listPriceCents: number;
+  discountCents: number;
+  deliveryStatus: string;
+  paidAt: string | null;
+}
+
+export interface SalesPayment {
+  id: string;
+  kind: string;
+  status: 'created' | 'paid' | 'settled' | 'canceled' | 'refunded';
+  method: 'pix' | 'card';
+  installments: number;
+  chargedAmountCents: number;
+  createdAt: string;
+  checkoutUrl: string | null;
+}
+
+export interface SalesConversationDetail {
+  conversation: {
+    id: string;
+    waPhone: string;
+    botPaused: boolean;
+    handoff: { reason: string; at: string } | null;
+    lastInboundAt: string | null;
+    createdAt: string;
+  };
+  lead: {
+    id: string;
+    businessName: string;
+    stage: SalesStage;
+    neighborhood: string | null;
+    code: string;
+    demoUrl: string | null;
+  };
+  /** Oldest first, the last 200. */
+  messages: SalesMessage[];
+  sales: SalesSale[];
+  payments: SalesPayment[];
+  /** What the lead told the bot for the site (name, hours, services…). */
+  brief: Record<string, string> | null;
+  /** WhatsApp only lets a free-form reply out within 24 h of the customer's last message. */
+  windowOpen: boolean;
+  /** The same conversation in the site-sales admin, where replies are sent. */
+  adminUrl: string;
+}

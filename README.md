@@ -414,6 +414,34 @@ node scripts/audit-runner.mjs --hub https://<hub> --token ah_... --auditor G:\au
 | `POST /api/audits/import` | Access | importa um `report.json` |
 | `POST /ingest/audits/claim`, `/<id>/log`, `/<id>/result` | token | o executor |
 
+## Vendas (piloto site-sales)
+
+A página **Vendas** (`/vendas`) mostra as conversas do bot do piloto
+[site-sales](https://github.com/caiqueazevedo/site-sales) com as barbearias, como a aba
+**Conversas** do painel `site-sales.caiqueazevedo.com.br/admin`.
+
+- O hub lê o banco D1 `site-sales` direto, pelo binding `SITE_SALES` (mesma conta
+  Cloudflare). **O hub nunca migra esse banco**: as tabelas são do repositório
+  site-sales. Os testes montam uma cópia em `test/worker/site-sales-schema.ts`.
+- **Lista:** busca por nome ou telefone, filtro **Todas** / **Aguardando você**
+  (bot pausado), etapa do funil, pago, e a última mensagem. Atualiza a cada 20 s.
+- **Conversa** (`/vendas/c/<id>`): mensagens por dia, o template de primeiro
+  contato com os botões, **Abrir prévia**, **Pausar bot** / **Retomar bot** e
+  **Dados** (lead, vendas, pagamentos e o que o cliente mandou para o site).
+- Pausar e retomar gravam em `conversations.bot_paused` e deixam um registro em
+  `lead_events`. O bot lê esse campo a cada mensagem, então vale na hora.
+  Retomar também limpa o motivo do "Aguardando você".
+- **Responder** ainda é no painel do site-sales (link no rodapé da conversa),
+  porque o envio pelo WhatsApp mora lá. As outras abas (Leads, Vendas,
+  Financeiro…) também continuam lá.
+
+| Rota | O que faz |
+| --- | --- |
+| `GET /api/site-sales/conversations?filter=waiting&q=` | Lista as conversas (até 200) |
+| `GET /api/site-sales/conversations/:id` | Uma conversa com mensagens, vendas, pagamentos e dados |
+| `POST /api/site-sales/conversations/:id/pause` | Pausa o bot nessa conversa |
+| `POST /api/site-sales/conversations/:id/resume` | Retoma o bot e limpa o "Aguardando você" |
+
 ## Interface Nebula compacta
 
 - No celular, o botão **Abrir menu** mostra as mesmas rotas do desktop sem ocupar

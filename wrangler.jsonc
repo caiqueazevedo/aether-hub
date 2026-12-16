@@ -20,6 +20,13 @@
 			"database_name": "agent-hub",
 			"database_id": "e54ba28a-bb1c-44e6-809c-9b30d47aeeeb",
 			"migrations_dir": "migrations"
+		},
+		// The site-sales pilot's own database (its WhatsApp bot), read for the
+		// "Vendas" page. Its schema belongs to the site-sales repo: never migrate it from here.
+		{
+			"binding": "SITE_SALES",
+			"database_name": "site-sales",
+			"database_id": "e7dd7628-072d-4364-a39f-e6a3530475a7"
 		}
 	],
 	"durable_objects": {
@@ -57,7 +64,9 @@
 		"ACCESS_TEAM_DOMAIN": "lingering-wave-60a8.cloudflareaccess.com",
 		"ACCESS_AUD": "943d7b503273e2d952b361ca9c9b09336332202d3bb62ea1a1182aff3fcc8e96",
 		// Agents of this segment (the autonomous team) read and write the backlog.
-		"TEAM_SEGMENT": "aetherius"
+		"TEAM_SEGMENT": "aetherius",
+		// Where the site-sales admin lives: replies to customers still go out from there.
+		"SITE_SALES_URL": "https://site-sales.caiqueazevedo.com.br"
 	},
 	"observability": {
 		"enabled": true

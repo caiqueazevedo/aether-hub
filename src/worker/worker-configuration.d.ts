@@ -4,9 +4,11 @@
 interface __BaseEnv_Env {
 	DESIGNS: R2Bucket;
 	DB: D1Database;
+	SITE_SALES: D1Database;
 	ACCESS_TEAM_DOMAIN: "";
 	ACCESS_AUD: "";
 	TEAM_SEGMENT: "aetherius";
+	SITE_SALES_URL: "https://site-sales.caiqueazevedo.com.br";
 	ENVIRONMENT: string;
 	FLEET_ROOM: DurableObjectNamespace<import("./index").FleetRoom>;
 }
