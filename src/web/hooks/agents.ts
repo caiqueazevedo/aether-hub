@@ -69,7 +69,10 @@ function useAgentsState(active: boolean): AgentsOverview {
   useFleetSignal((s) => {
     if (!active) return;
     if (s.kind === 'agent') replace(s.agent);
-    else if (s.kind === 'resync') load();
+    else if (s.kind === 'agent-removed') {
+      recentPushes.current.delete(s.id);
+      setState((st) => ({ ...st, data: st.data.filter((a) => a.id !== s.id) }));
+    } else if (s.kind === 'resync') load();
   });
 
   return { ...state, replace };
@@ -99,6 +102,7 @@ export function useAgent(slug: string): Loadable<AgentSummary | null> & { replac
 
   useFleetSignal((s) => {
     if (s.kind === 'agent' && s.agent.slug === slug) replace(s.agent);
+    else if (s.kind === 'agent-removed' && s.slug === slug) load();
     else if (s.kind === 'resync') load();
   });
 

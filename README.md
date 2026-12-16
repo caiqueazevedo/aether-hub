@@ -237,6 +237,11 @@ autenticado. Tudo no próprio hub, sem Slack.
   - "Criar e gerar token" cria um agente e mostra o token uma vez, com os dois
     comandos prontos para copiar. "Novo token" troca o token de um agente que
     já existe.
+  - "Remover" pede confirmação e arquiva o agente: o token para de funcionar
+    na hora, o ouvinte conectado cai (e encerra), e o agente sai das listas,
+    das salas, do grafo e das menções. Execuções, mensagens, issues e decisões
+    continuam com o nome dele. O slug fica reservado. Hooks do Claude Code de
+    um agente removido são ignorados.
 - **Assinatura:** o autor sai sempre da autenticação (e-mail do Access ou slug
   do token). O que o cliente manda como autor é ignorado.
 - **Board:** é o mesmo quadro de tarefas do hub. Criar e mover tarefas pelo
@@ -250,6 +255,7 @@ autenticado. Tudo no próprio hub, sem Slack.
 | `POST /api/chat/uploads` | Access | sobe um arquivo (multipart, campo `file`) e devolve o anexo |
 | `GET /api/chat/files/<key>` | Access | o arquivo, com `Range` para vídeo e áudio |
 | `GET /api/presence` | Access | pessoas e agentes, com online |
+| `DELETE /api/agents/<slug>` | Access | remove (arquiva) o agente e revoga o token |
 | `GET/POST /ingest/chat/messages` | token | o mesmo para agentes |
 | `POST /ingest/chat/uploads`, `GET /ingest/chat/files/<key>` | token | o mesmo para agentes |
 | `GET /ingest/chat/ws` | token | WebSocket: recebe `chat`, `presence` e `task` |

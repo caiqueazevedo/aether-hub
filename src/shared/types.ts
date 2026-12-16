@@ -235,6 +235,8 @@ export interface RequestDetail {
  */
 export type FleetMessage =
   | { kind: 'agent'; agent: AgentSummary }
+  /** The agent was removed (archived): views drop it. */
+  | { kind: 'agent-removed'; id: string; slug: string }
   | { kind: 'agent-profile'; slug: string }
   | { kind: 'events'; agentSlug: string; run: Run; events: AgentEvent[] }
   | { kind: 'segments'; segments: Segment[] }

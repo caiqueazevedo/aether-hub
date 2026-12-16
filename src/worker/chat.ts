@@ -83,7 +83,7 @@ export async function resolveMentions(db: D1Database, text: string): Promise<str
   const candidates = mentionCandidates(text);
   if (!candidates.length) return [];
   const { results } = await db
-    .prepare(`SELECT slug FROM agents WHERE slug IN (${candidates.map(() => '?').join(', ')})`)
+    .prepare(`SELECT slug FROM agents WHERE archived_at IS NULL AND slug IN (${candidates.map(() => '?').join(', ')})`)
     .bind(...candidates)
     .all<{ slug: string }>();
   const known = new Set(results.map((r) => r.slug));

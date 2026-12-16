@@ -27,6 +27,8 @@ hookRoutes.post('/claude-code', async (c) => {
   const now = Date.now();
   // Every hook is a sign of life from the project's main session.
   const session = await ensureSession(c.env.DB, collector, now);
+  // The project's session was removed in the hub: nothing of it is recorded.
+  if (!session) return c.body(null, 204);
   if (action.kind === 'pending') {
     await rememberTask(c.env.DB, action.sessionId, action.agentType, action.description);
     pushToFleet(c.executionCtx, c.env, async () => [{ kind: 'agent', agent: await summarize(c.env.DB, session) }]);
@@ -34,6 +36,7 @@ hookRoutes.post('/claude-code', async (c) => {
   }
 
   const agent = await ensureSubagent(c.env.DB, action.agentType, collector.project, collector.slug, collector.segment_id ?? null, session.slug);
+  if (!agent) return c.body(null, 204);
   const input = action.input;
   // The subagent works for the main session: what it does and says goes back to it.
   input.events = input.events.map((e) => (e.type === 'state' ? e : { ...e, to: session.slug }));

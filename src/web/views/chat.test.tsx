@@ -102,6 +102,7 @@ function serve(messages: ChatMessage[] = [], plans: () => ChatAgentPlan[] = () =
     });
     if (url === '/api/presence') return json(presence);
     if (url === '/api/agents' && method === 'POST') return json({ agent: { slug: 'muse' }, token: 'ah_secret' }, 201);
+    if (url === '/api/agents/gerente' && method === 'DELETE') return json({ removed: { slug: 'gerente', archivedAt: 3 } });
     return json({}, 404);
   });
   return calls;
@@ -558,6 +559,23 @@ it('abre o perfil pelo avatar do agente no chat sem sair da conversa', async () 
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   await waitFor(() => expect(avatar).toHaveFocus());
   expect(screen.getByText('Estou no chat.')).toBeInTheDocument();
+});
+
+it('remove um agente em Conexões só depois de confirmar', async () => {
+  const calls = serve();
+  const user = userEvent.setup();
+  renderView(<ConnectionsView />);
+  await user.click(await screen.findByRole('button', { name: 'Remover Gerente' }));
+  const sheet = await screen.findByRole('dialog', { name: 'Remover agente' });
+  expect(sheet).toHaveTextContent('O token deixa de funcionar na hora');
+  expect(sheet).toHaveTextContent('O histórico continua');
+  await user.click(within(sheet).getByRole('button', { name: 'Cancelar' }));
+  expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+
+  await user.click(screen.getByRole('button', { name: 'Remover Gerente' }));
+  await user.click(within(await screen.findByRole('dialog', { name: 'Remover agente' })).getByRole('button', { name: 'Remover @gerente' }));
+  expect(await screen.findByText('@gerente foi removido. O histórico dele continua no hub.')).toBeInTheDocument();
+  expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual(['/api/agents/gerente']);
 });
 
 it('abre o mesmo perfil em Conexões sem interferir na gestão do token', async () => {
