@@ -105,6 +105,7 @@ const allowedTools = [
   'mcp__agent-hub__chat_issue_read',
   'mcp__agent-hub__chat_decision_ask',
   'mcp__agent-hub__chat_decision_list',
+  'mcp__agent-hub__agent_profile_media',
   ...(typeof args.allow === 'string' ? args.allow.split(',').map((t) => t.trim()).filter(Boolean) : []),
 ];
 
