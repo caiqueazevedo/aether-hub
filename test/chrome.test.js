@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { browserCandidates, systemChromePaths } from '../src/crawl/chrome.js';
 import { loadConfig } from '../src/core/config.js';
 
@@ -26,5 +27,5 @@ test('lists the usual install paths per platform', () => {
 
 test('config accepts chromePath as an alias of executablePath', async () => {
   const loaded = await loadConfig(null, { browser: { chromePath: '/opt/chrome/chrome' } });
-  assert.equal(loaded.browser.executablePath, '/opt/chrome/chrome');
+  assert.equal(loaded.browser.executablePath, path.resolve('/opt/chrome/chrome'));
 });

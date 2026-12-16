@@ -131,9 +131,19 @@ export function measureResponsive(options = {}) {
     if (['P', 'LI', 'DD', 'BLOCKQUOTE', 'TD'].includes(element.tagName) || (element.tagName === 'DIV' && ownText.length > 80)) bodySizes.push({ size, weight: ownText.length });
     const truncatedOnPurpose = style.textOverflow === 'ellipsis' || (style.webkitLineClamp && style.webkitLineClamp !== 'none');
     if (!truncatedOnPurpose && ownText.length > 15 && element.childElementCount <= 3) {
-      const cutY = clipsY(style) && element.scrollHeight > element.clientHeight + 2;
-      const cutX = clipsX(style) && style.overflowX !== 'auto' && style.overflowX !== 'scroll' && element.scrollWidth > element.clientWidth + 2;
-      if ((cutY || cutX) && clippedText.length < 200) clippedText.push(`${describe(element)} (${cutY ? `${element.scrollHeight - element.clientHeight}px de altura` : `${element.scrollWidth - element.clientWidth}px de largura`} escondidos)`);
+      const hidesX = (box) => { const boxStyle = getComputedStyle(box); return clipsX(boxStyle) && boxStyle.overflowX !== 'auto' && boxStyle.overflowX !== 'scroll'; };
+      let hiddenY = clipsY(style) ? element.scrollHeight - element.clientHeight : 0;
+      let hiddenX = hidesX(element) ? element.scrollWidth - element.clientWidth : 0;
+      let box = element;
+      for (let depth = 0; depth < 2 && hiddenY <= 2 && hiddenX <= 2 && box.parentElement && box.parentElement !== body; depth += 1) {
+        box = box.parentElement;
+        const boxRect = box.getBoundingClientRect();
+        if (clipsY(getComputedStyle(box))) hiddenY = Math.round(rect.bottom - boxRect.bottom);
+        if (hidesX(box)) hiddenX = Math.round(rect.right - boxRect.right);
+      }
+      const cutY = hiddenY > 2;
+      const cutX = hiddenX > 2;
+      if ((cutY || cutX) && clippedText.length < 200) clippedText.push(`${describe(element)} (${cutY ? `${hiddenY}px de altura` : `${hiddenX}px de largura`} escondidos)`);
     }
   }
   bodySizes.sort((a, b) => a.size - b.size);
