@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AgentProfileDialog } from './AgentProfileDialog';
 import { api } from '../lib/api';
 import type { AgentProfile } from '../../shared/agent-profile';
@@ -12,6 +12,7 @@ const clip = { ...photo, id: 'v', url: '/v', type: 'video/mp4' };
 const profile: AgentProfile = {
   slug: 'maya', name: 'Maya', role: 'Designer', primaryPhotoId: 'p', photos: [photo], clips: { working: clip }, activity: null,
 };
+beforeEach(() => { vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 async function open(data = profile) {
   vi.mocked(api.agentProfile).mockResolvedValue(data);
@@ -73,4 +74,14 @@ it('does not infer live presence or start a video from a pending decision alone'
   expect(root.querySelector('video')).toBeNull();
   expect(screen.getByRole('status')).toHaveTextContent('Aguardando você');
   expect(screen.getByText('Sem sinal')).toBeVisible();
+});
+
+it('plays the configured idle fallback without claiming a recent agent status', async () => {
+  const root = await open({ ...profile, clips: { idle: clip, typing: { ...clip, id: 't', url: '/t' } } });
+  expect(root.querySelector('video')).toHaveAttribute('src', '/v');
+  expect(screen.getByRole('status')).toHaveTextContent('Sem atividade recente');
+  expect(screen.getByRole('status')).toHaveTextContent('Vídeo padrão: Ocioso');
+  fireEvent.click(screen.getByRole('button', { name: /^Ver vídeo: Digitando$/ }));
+  expect(root.querySelector('video')).toHaveAttribute('src', '/t');
+  expect(root.querySelector('video')).toHaveAttribute('controls');
 });
