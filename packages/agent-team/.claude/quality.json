@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "_": "Manifesto de qualidade do repo. Fonte unica dos comandos reais — lido pelo /verify e pelos hooks. null = etapa nao configurada.",
+  "commands": {
+    "lint": "pnpm lint",
+    "typecheck": "pnpm typecheck",
+    "test": "pnpm test",
+    "e2e": null,
+    "build": null
+  },
+  "coverage": { "min": null },
+  "commit": {
+    "types": ["feature", "bugfix", "release", "refactor", "docs", "test", "chore", "hotfix"],
+    "type_aliases": { "feat": "feature", "fix": "bugfix" },
+    "scopes": null,
+    "scope_required": false,
+    "subject_max": 72
+  },
+  "gate": { "commit": { "run": [], "blocking": true }, "stop": { "run": [], "blocking": false } },
+  "known_issues": ["build: null — o orquestrador roda com tsx, sem etapa de build."]
+}
