@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatDecision, ChatDecisionPanel, ChatIssue, ChatMessage } from '../../src/shared/types';
+import { readTextAnswer } from '../../src/worker/chat-decisions';
 import { mintAccessJwt, mockAccessJwks } from './access';
 import { call, postJson, seedAgent } from './helpers';
 
@@ -39,6 +40,11 @@ async function ask(token: string, extra: Record<string, unknown> = {}) {
 }
 const answer = (id: string, selection: number[], roomId?: string, headers = auth) =>
   postJson(dash + '/' + id + '/answer', { roomId, selection }, headers);
+async function reply(decision: ChatDecision, text: string, roomId?: string, headers = auth) {
+  const res = await postJson('/api/chat/messages', { roomId, text, replyTo: decision.questionMessageId }, headers);
+  expect(res.status).toBe(201);
+  return (await res.json() as { message: ChatMessage }).message;
+}
 async function rpc(token: string, tool: string, args: unknown) {
   const res = await postJson('/ingest/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } }, bearer(token));
   expect(res.status).toBe(200);
@@ -117,5 +123,58 @@ describe('decisões e bloqueios no chat', () => {
     expect(resolutions.filter(r => !!r.message)).toHaveLength(1);
     expect(resolutions[0].decision.answerMessageId).toEqual(resolutions[1].decision.answerMessageId);
     expect((await answer(decision.id, [1])).status).toBe(409);
+  });
+
+  it('fecha a decisão e libera a issue quando a resposta escrita traz o texto da opção', async () => {
+    const agent = await seedAgent();
+    const roomId = await createRoom([agent.slug], 'Resposta por texto');
+    const issue = await makeIssue(roomId);
+    const decision = await ask(agent.token, { roomId, issueId: issue.id, options: ['Aprovo', 'Não aprovo'] });
+    const sent = await reply(decision, 'aprovo!', roomId);
+    expect(sent).toMatchObject({ authorKind: 'human', roomId, mentions: [agent.slug], replyTo: decision.questionMessageId });
+    expect(sent.text).toContain('- Aprovo');
+    expect((await panel(roomId)).questions.find((q) => q.id === decision.id)).toMatchObject({ selection: [0], answerMessageId: sent.id });
+    expect((await readIssue(issue.id, roomId)).status).toBe('open');
+    expect((await reply(decision, 'Não aprovo', roomId)).text).toBe('Não aprovo');
+    expect((await panel(roomId)).questions.find((q) => q.id === decision.id)?.selection).toEqual([0]);
+  });
+
+  it('mantém a decisão aberta em resposta livre, de outra pessoa, com cartão ou fora da pergunta', async () => {
+    const agent = await seedAgent();
+    await call('/api/presence', { headers: auth });
+    const decision = await ask(agent.token, { recipient: 'caique@example.com', options: ['Sim', 'Não'] });
+    const other = { 'Cf-Access-Jwt-Assertion': await mintAccessJwt({ email: 'outra@example.com' }) };
+    const free = await reply(decision, 'Sim, mas só amanhã');
+    expect(free).toMatchObject({ text: 'Sim, mas só amanhã', replyTo: decision.questionMessageId });
+    expect((await reply(decision, 'Sim', undefined, other)).text).toBe('Sim');
+    expect((await postJson('/api/chat/messages', { text: 'Sim' }, auth)).status).toBe(201);
+    expect((await postJson('/api/chat/messages', { text: 'Sim', replyTo: free.id }, auth)).status).toBe(201);
+    const byAgent = await postJson('/ingest/chat/messages', { text: 'Sim', replyTo: decision.questionMessageId }, bearer(agent.token));
+    expect(byAgent.status).toBe(201);
+    const card = { kind: 'poll', title: 'Enquete', options: ['Um', 'Dois'], multiple: false };
+    const withCard = await postJson('/api/chat/messages', { text: 'Sim', replyTo: decision.questionMessageId, card }, auth);
+    expect(withCard.status).toBe(201);
+    expect((await panel()).questions.find((q) => q.id === decision.id)).toMatchObject({ selection: null, answeredAt: null });
+    expect((await reply(decision, '2')).text).toContain('- Não');
+    expect((await panel()).questions.find((q) => q.id === decision.id)?.selection).toEqual([1]);
+  });
+
+  it.each([
+    ['APROVO.', ['Aprovo', 'Não aprovo'], false, [0]],
+    ['nao aprovo', ['Aprovo', 'Não aprovo'], false, [1]],
+    ['opção 2', ['A', 'B'], false, [1]],
+    ['2)', ['A', 'B'], false, [1]],
+    ['3', ['A', 'B'], false, null],
+    ['0', ['A', 'B'], false, null],
+    ['2', ['2', '3'], false, null],
+    ['3', ['2', '3'], false, [1]],
+    ['1, 2', ['A', 'B'], false, null],
+    ['1, 3', ['A', 'B', 'C'], true, [0, 2]],
+    ['a e c', ['A', 'B', 'C'], true, [0, 2]],
+    ['Um e dois', ['Um e dois', 'Três'], true, [0]],
+    ['1 e talvez 2', ['A', 'B'], true, null],
+    ['!', ['A', 'B'], false, null],
+  ])('lê "%s" entre %j (múltipla: %s) como %j', (text, options, multiple, expected) => {
+    expect(readTextAnswer(text, options, multiple)).toEqual(expected);
   });
 });
