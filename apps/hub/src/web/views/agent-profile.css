@@ -1,0 +1,56 @@
+.nw-sheet:has(> .ah-profile) {
+  margin: 0 0 0 auto;
+  width: min(100%, 31rem);
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+  background: linear-gradient(160deg, #8053eb15, transparent 45%), var(--nw-well);
+}
+.ah-profile, .ah-profile form, .ah-profile label, .ah-profile fieldset {
+  display: grid;
+  min-width: 0;
+  gap: .8rem;
+}
+.ah-profile form { grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); }
+.ah-profile form > :is(button, p) { grid-column: 1 / -1; }
+.ah-profile fieldset, .ah-profile label { gap: .45rem; }
+.ah-profile label, .ah-profile h4 { font-weight: 600; font-size: .875rem; }
+.ah-profile h3 { font-size: 1.15rem; font-weight: 700; }
+.ah-profile .nw-control { padding-inline: .62rem; }
+.ah-profile-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem; }
+.ah-portrait {
+  position: relative;
+  background: radial-gradient(ellipse at 50% 80%, #8b5cf655, transparent), var(--nw-surface);
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1.83;
+  overflow: hidden;
+  border-radius: .85rem;
+}
+.ah-portrait > .nw-avatar { width: 4rem; height: 4rem; border-radius: 1.35rem; }
+.ah-portrait .nw-avatar svg { width: 2.3rem; height: 2.3rem; }
+.ah-portrait :is(img,video), .ah-thumbnail img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ah-portrait > span:not(.nw-avatar), .ah-portrait > button, .ah-thumbnail svg {
+  position: absolute;
+  bottom: .6rem;
+  color: white;
+  background: #09091ed9;
+  padding: .35rem .62rem;
+  border-radius: .6rem;
+  font-size: .8rem;
+}
+.ah-portrait > span:not(.nw-avatar) { left: .6rem; }
+.ah-portrait > button { right: .6rem; }
+.ah-profile-row, .ah-activity { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; justify-content: space-between; }
+.ah-presence { padding: .2rem .55rem; font-size: .8rem; color: var(--nw-label); background: var(--nw-surface); border-radius: 1rem; }
+.ah-activity, .ah-clip { padding: .7rem; border-radius: .65rem; background: var(--nw-surface); justify-content: flex-start; font-size: .875rem; }
+.ah-activity svg { color: var(--acc-strong); }
+.ah-clip strong { margin-right: auto; }
+.ah-gallery { display: grid; gap: .55rem; grid-template-columns: repeat(auto-fill, minmax(min(6.25rem, 100%), 1fr)); }
+.ah-thumbnail { display: block; position: relative; cursor: zoom-in; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: .65rem; margin-bottom: .2rem; }
+.ah-thumbnail svg { left: .3rem; bottom: .3rem; padding: .2rem; }
+.ah-profile .nw-attachment-sheet :is(img,video) { max-height: 80dvh; margin: auto; object-fit: contain; }
+.ah-profile > p:is([role=alert],[role=status]) { position: sticky; bottom: 0; background: var(--nw-well); padding: .6rem; color: var(--nw-hint); }
+
+.ah-chat-portrait { display: inline-grid; position: relative; overflow: hidden; border-radius: .65rem; vertical-align: middle; }
+.ah-chat-portrait :is(img, video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }

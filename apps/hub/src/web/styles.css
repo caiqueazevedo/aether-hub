@@ -1,0 +1,554 @@
+@import 'tailwindcss';
+@import './accessibility.css';
+
+/* Keep native width, touch scrolling and system high-contrast colors. */
+@media (forced-colors: none) {
+  :root {
+    --scroll-thumb: #8173a8;
+    --scroll-track: #141724;
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+  }
+
+  :root[data-ah-a11y~="contrast"] {
+    --scroll-thumb: #f0e8ff;
+    --scroll-track: #000;
+  }
+
+  @supports not (scrollbar-color: auto) {
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: var(--scroll-track); }
+    ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--acc-strong); }
+    :root[data-ah-a11y~="contrast"] ::-webkit-scrollbar-thumb:hover { background: #fff; }
+  }
+}
+
+/*
+ * Nebula: the Aetherion identity (glass, one accent, stroke not fill) on a
+ * navy-black field with a violet halo. Glows, never drop shadows.
+ */
+:root {
+  --bg: #07080f;
+  --bg-violet: #2a1052;
+  --acc: #8b5cf6;
+  --acc-strong: #a78bfa;
+  --acc-40: #8b5cf666;
+  --acc-glow: #8b5cf659;
+  --acc-faint: #8b5cf624;
+  --signal: #60a5fa;
+  --signal-glow: #60a5fa80;
+  --signal-cyan: #67e8f9;
+  --signal-cyan-40: #67e8f966;
+  --glass: rgba(255, 255, 255, 0.05);
+  --glass-edge: rgba(255, 255, 255, 0.12);
+  --ok: #34d399;
+  --ok-40: rgb(52 211 153 / 0.4);
+  --err: #fb7185;
+  --err-40: rgb(251 113 133 / 0.4);
+  --special: #3b82f6;
+  --white: #ffffff;
+  --white-80: rgb(255 255 255 / 0.8);
+  --white-60: rgb(255 255 255 / 0.6);
+  --white-40: rgb(255 255 255 / 0.4);
+  --white-30: rgb(255 255 255 / 0.3);
+  --white-25: rgb(255 255 255 / 0.25);
+  --white-20: rgb(255 255 255 / 0.2);
+  --white-10: rgb(255 255 255 / 0.1);
+  --white-05: rgb(255 255 255 / 0.05);
+  --white-03: rgb(255 255 255 / 0.03);
+  --black-40: rgb(0 0 0 / 0.4);
+  --blur-glass: blur(24px) saturate(140%);
+  --ease-default: cubic-bezier(0.4, 0, 0.2, 1);
+  --hex: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+
+/* The look shipped before Nebula: pure black and a blue accent, no hex glow. */
+[data-theme='aetherion'] {
+  --bg: #000000;
+  --bg-violet: #000000;
+  --acc: #3b82f6;
+  --acc-strong: #60a5fa;
+  --acc-40: #3b82f666;
+  --acc-glow: #3b82f659;
+  --acc-faint: #3b82f624;
+  --special: #8b5cf6;
+}
+
+@theme {
+  --font-sans: 'Nunito', 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --color-bg: var(--bg);
+  --color-acc: var(--acc);
+  --color-acc-strong: var(--acc-strong);
+  --color-acc-40: var(--acc-40);
+  --color-acc-faint: var(--acc-faint);
+  --color-signal-cyan: var(--signal-cyan);
+  --color-ok: var(--ok);
+  --color-err: var(--err);
+  --color-special: var(--special);
+  --color-acc-glow: var(--acc-glow);
+  --color-signal: var(--signal);
+  --color-signal-cyan-40: var(--signal-cyan-40);
+  --color-err-40: var(--err-40);
+  --color-glass: var(--glass);
+  --color-glass-edge: var(--glass-edge);
+
+  /* No line height of its own: 11px text sits on the line of whatever holds it. */
+  --text-2xs: 0.6875rem;
+  --text-wordmark: 1.375rem;
+  --text-wordmark--line-height: 2rem;
+
+  --tracking-heading: -0.015em;
+  --tracking-logo: -0.04em;
+  --tracking-eyebrow: 0.12em;
+
+  --radius-glass: 14px;
+  --radius-glass-sm: 9px;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: #fff;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  min-height: 100%;
+}
+
+/* The single wallpaper: the violet halo the glass sits over. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(70rem 50rem at 100% 0%, color-mix(in oklab, var(--bg-violet) 90%, transparent), transparent 65%),
+    radial-gradient(60rem 40rem at 85% -10%, var(--acc-faint), transparent 60%),
+    radial-gradient(40rem 30rem at -10% 110%, var(--acc-faint), transparent 60%),
+    var(--bg);
+}
+
+@utility glass {
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-glass);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+}
+
+@utility eyebrow {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #a5adc1;
+}
+
+@utility meta {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: rgb(255 255 255 / 0.6);
+}
+
+/*
+ * Component classes of the design system (buttons, fields, rows, tabs). A layer
+ * below the utilities, so a utility on the same element still wins over them.
+ */
+@layer components {
+  .ah-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: var(--radius-glass-sm);
+    border: 1px solid var(--white-10);
+    background: transparent;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    cursor: pointer;
+    transition:
+      color 0.15s,
+      background-color 0.15s,
+      border-color 0.15s;
+    white-space: nowrap;
+  }
+  .ah-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+  .ah-btn--secondary {
+    color: var(--white-80);
+    padding: 8px 16px;
+  }
+  .ah-btn--secondary:hover:not(:disabled) {
+    background: var(--white-05);
+  }
+  .ah-btn--control {
+    color: var(--white-80);
+    padding: 6px 10px;
+  }
+  .ah-btn--control:hover:not(:disabled) {
+    border-color: var(--white-25);
+    background: var(--white-05);
+  }
+  .ah-btn--accent {
+    border-color: var(--acc-40);
+    background: var(--acc-faint);
+    color: var(--white);
+    padding: 8px 16px;
+  }
+  .ah-btn--pressed {
+    border-color: var(--acc-40);
+    background: var(--acc-faint);
+    color: var(--white);
+  }
+  .ah-btn--pressed:disabled {
+    opacity: 1;
+  }
+  .ah-btn--glass {
+    background: var(--glass);
+    border-color: var(--glass-edge);
+    border-radius: var(--radius-glass);
+    backdrop-filter: var(--blur-glass);
+    -webkit-backdrop-filter: var(--blur-glass);
+    color: var(--white-80);
+    padding: 8px 12px;
+  }
+  .ah-btn--glass:hover:not(:disabled) {
+    border-color: var(--white-25);
+    color: var(--white);
+  }
+  .ah-btn--danger {
+    color: var(--err);
+    padding: 8px 12px;
+  }
+  .ah-btn--danger:hover:not(:disabled) {
+    border-color: var(--err-40);
+  }
+  .ah-btn--icon {
+    padding: 8px;
+    color: var(--white-60);
+  }
+  .ah-btn--icon:hover:not(:disabled) {
+    border-color: var(--white-25);
+    color: var(--white);
+  }
+  .ah-btn--ghost {
+    border-color: transparent;
+    padding: 6px;
+    color: inherit;
+  }
+  .ah-btn--ghost:hover:not(:disabled) {
+    background: var(--white-05);
+  }
+  .ah-btn--ghost:disabled {
+    opacity: 0.3;
+  }
+
+  .ah-link {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--acc);
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  .ah-link:hover {
+    text-decoration: underline;
+  }
+
+  .ah-back {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--white-60);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: fit-content;
+    cursor: pointer;
+  }
+  .ah-back:hover {
+    color: var(--white);
+  }
+
+  .ah-card {
+    transition: border-color 0.15s;
+    cursor: pointer;
+  }
+  .ah-card:hover {
+    border-color: var(--white-25);
+  }
+  .ah-card--working {
+    border-color: var(--acc-40);
+  }
+  .ah-card:focus-visible {
+    outline: 2px solid var(--acc);
+    outline-offset: 2px;
+  }
+
+  .ah-row {
+    border-radius: var(--radius-glass-sm);
+    padding: 8px 12px;
+    list-style: none;
+  }
+  .ah-row:hover {
+    background: var(--white-03);
+  }
+  .ah-row--highlight,
+  .ah-row--highlight:hover {
+    background: var(--acc-faint);
+  }
+
+  .ah-field {
+    border-radius: var(--radius-glass-sm);
+    border: 1px solid var(--white-10);
+    background: var(--black-40);
+    padding: 8px 12px;
+    color: var(--white);
+    outline: none;
+    font-size: 1rem;
+    line-height: 1.5rem;
+  }
+  .ah-field::placeholder {
+    color: var(--white-30);
+  }
+  .ah-field:focus {
+    border-color: var(--acc-40);
+  }
+
+  .ah-select {
+    border-radius: var(--radius-glass-sm);
+    border: 1px solid var(--white-10);
+    background: #000;
+    padding: 4px 8px;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: rgb(255 255 255 / 0.9);
+    outline: none;
+    /* The native option list follows it: dark, so its text stays readable. */
+    color-scheme: dark;
+  }
+  .ah-select:focus {
+    border-color: var(--acc-40);
+  }
+  .ah-select:disabled {
+    opacity: 0.5;
+  }
+
+
+  .ah-tab {
+    margin-bottom: -1px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    padding: 8px 16px;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: var(--white-60);
+    cursor: pointer;
+    transition:
+      color 0.15s,
+      border-color 0.15s;
+  }
+  .ah-tab:hover {
+    color: var(--white);
+  }
+  .ah-tab[aria-selected='true'] {
+    border-bottom-color: var(--acc);
+    color: var(--white);
+  }
+
+  .ah-day {
+    position: relative;
+    display: flex;
+    aspect-ratio: 1;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-glass-sm);
+    font-size: 0.875rem;
+    border: 1px solid transparent;
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+  .ah-day:hover:not(:disabled) {
+    background: var(--white-05);
+  }
+  .ah-day[aria-pressed='true'] {
+    border-color: var(--acc-40);
+    background: var(--acc-faint);
+    color: var(--white);
+  }
+  .ah-day:disabled {
+    opacity: 0.2;
+    cursor: default;
+  }
+}
+
+/* Pointy-top hex tile: a 1.5px edge (::before) around a dark fill (::after), with a glow. */
+@utility hex {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 0.866;
+  filter: drop-shadow(0 0 6px var(--acc-glow));
+  transition: transform 0.15s;
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    clip-path: var(--hex);
+  }
+  &::before {
+    background: var(--hex-edge, var(--acc-40));
+  }
+  &::after {
+    inset: 1.5px;
+    background: linear-gradient(160deg, rgb(20 18 40 / 0.95), rgb(10 10 22 / 0.95));
+  }
+  & > * {
+    position: relative;
+    z-index: 1;
+  }
+}
+
+.hex-signal {
+  --hex-edge: var(--signal-cyan-40);
+  filter: drop-shadow(0 0 6px var(--signal-glow));
+}
+.hex-working {
+  --hex-edge: var(--acc);
+  filter: drop-shadow(0 0 10px var(--acc-glow));
+}
+.hex-talking {
+  --hex-edge: var(--signal-cyan);
+  filter: drop-shadow(0 0 10px var(--signal-glow));
+}
+.hex-selected {
+  --hex-edge: var(--acc);
+  filter: drop-shadow(0 0 14px var(--acc-glow));
+}
+.hex-offline {
+  --hex-edge: rgb(255 255 255 / 0.2);
+  filter: none;
+  & > * {
+    opacity: 0.5;
+  }
+}
+[data-theme='aetherion'] .hex {
+  filter: none;
+}
+
+/* Expanding hex behind a working node. */
+.hex-pulse {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  aspect-ratio: 0.866;
+  clip-path: var(--hex);
+  background: var(--acc);
+  pointer-events: none;
+  animation: hex-pulse 2s ease-out infinite;
+}
+
+@keyframes hex-pulse {
+  0% {
+    transform: translateX(-50%) scale(1);
+    opacity: 0.5;
+  }
+  100% {
+    transform: translateX(-50%) scale(1.5);
+    opacity: 0;
+  }
+}
+
+/* Graph node: the hex grows on hover and lights its edge on keyboard focus. */
+.graph-node:hover .hex {
+  transform: scale(1.05);
+}
+.graph-node:focus-visible {
+  outline: none;
+}
+.graph-node:focus-visible .hex {
+  --hex-edge: var(--acc);
+}
+
+.graph-canvas {
+  cursor: grab;
+  touch-action: none;
+  /* Dragging the canvas must pan it, not select the names under the pointer. */
+  user-select: none;
+  -webkit-user-select: none;
+}
+.graph-canvas[data-dragging] {
+  cursor: grabbing;
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 var(--acc-glow);
+  }
+  100% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+
+.pulse-ring {
+  animation: pulse-ring 1.6s ease-out infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.blink {
+  animation: blink 1.2s ease-in-out infinite;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes toast-bar {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.toast {
+  animation: toast-in 0.2s var(--ease-default) both;
+}
+.toast-bar {
+  transform-origin: left;
+  animation: toast-bar linear forwards;
+}
+.toast:hover .toast-bar {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-ring,
+  .blink,
+  .toast {
+    animation: none;
+  }
+  .hex-pulse,
+  .toast-bar {
+    animation: none;
+    opacity: 0;
+  }
+}

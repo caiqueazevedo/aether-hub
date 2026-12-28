@@ -1,0 +1,190 @@
+/* Reading preferences adapted from tools.codes. No third-party scripts in private workspaces. */
+@font-face {
+  font-family: 'Atkinson Hyperlegible';
+  src: url('/fonts/atkinson-hyperlegible-latin-400-normal.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Atkinson Hyperlegible';
+  src: url('/fonts/atkinson-hyperlegible-latin-700-normal.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+.ah-skip {
+  position: fixed;
+  z-index: 200;
+  inset: 8px auto auto 8px;
+  padding: .625rem .875rem;
+  background: #fff;
+  color: #10121d;
+  border-radius: .375rem;
+  transform: translateY(-150%);
+}
+.ah-skip:focus { transform: none; }
+#main-content { scroll-margin-top: var(--ah-header-height, 54px); }
+html :is(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid #cdbbff;
+  outline-offset: 2px;
+}
+html :is(a, button, input, textarea, select, summary, [tabindex]) {
+  scroll-margin-block-start: calc(var(--ah-header-height, 54px) + 4px);
+}
+html :is(.ah-link, a.text-acc) { color: var(--acc-strong); }
+html :is(.text-white\/30, .text-white\/40, .text-white\/50),
+html :is(input, textarea)::placeholder { color: #a5adc1; }
+html button.bg-acc.text-white { background-color: #673bba; }
+
+.ah-a11y-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  min-width: 44px;
+  min-height: 44px;
+  color: #d7d9e9;
+  border-radius: .5rem;
+  cursor: pointer;
+}
+.ah-a11y-open:hover { background: #202439; color: #fff; }
+html:has(.ah-a11y[open]) { overflow: hidden; }
+.ah-a11y {
+  width: min(27rem, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: clamp(12px, 3vw, 22px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: .9375rem;
+  overflow-wrap: anywhere;
+  color-scheme: dark;
+  background: #10121d;
+  border: 1px solid #41465e;
+  border-radius: 14px;
+  color: #f3f4fa;
+}
+.ah-a11y::backdrop { background: rgb(3 4 9 / 74%); }
+.ah-a11y :is(header, footer), .ah-a11y-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.ah-a11y h2 { font-size: 1.125rem; font-weight: 700; }
+.ah-a11y-hint { color: #b2b9cd; font-size: .8125rem; }
+.ah-a11y fieldset { min-width: 0; margin-block: 1rem .625rem; }
+.ah-a11y legend { margin-bottom: .375rem; font-weight: 700; }
+.ah-a11y-sizes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5rem), 1fr));
+  gap: .375rem;
+}
+.ah-a11y-sizes label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem;
+  font-size: .8125rem;
+  border: 1px solid #747e97;
+  border-radius: .5rem;
+}
+.ah-a11y-sizes label:has(:checked) {
+  color: #fff;
+  background: #3c265d;
+  border-color: var(--acc-strong);
+}
+.ah-a11y label { min-height: 44px; padding-block: .4rem; cursor: pointer; }
+.ah-a11y input { accent-color: #c5abff; flex-shrink: 0; cursor: pointer; }
+.ah-a11y input[type='checkbox'] { width: 1.125rem; height: 1.125rem; }
+.ah-a11y-choice { border-top: 1px solid #2a2e42; }
+.ah-a11y footer { flex-wrap: wrap; margin-top: 1rem; }
+.ah-a11y footer button { min-height: 44px; white-space: normal; justify-content: center; }
+@media (prefers-reduced-motion: no-preference) {
+  .ah-a11y[open] { animation: ah-prefs-enter 140ms ease-out; }
+  @keyframes ah-prefs-enter { from { opacity: .25; transform: translateY(4px); } }
+}
+
+html[data-ah-text='115'] { font-size: 115%; }
+html[data-ah-text='130'] { font-size: 130%; }
+html[data-ah-text='150'] { font-size: 150%; }
+/* Scale small legacy utilities with the rest of the interface. */
+html[data-ah-text] [class~="text-[10px]"] { font-size: .625rem; }
+html[data-ah-text] [class~="text-[11px]"] { font-size: .6875rem; }
+html[data-ah-text] [class~="text-[22px]"] { font-size: 1.375rem; }
+html[data-ah-a11y~='readable'] {
+  --font-sans: 'Atkinson Hyperlegible', system-ui, sans-serif;
+  --font-mono: 'Atkinson Hyperlegible', system-ui, sans-serif;
+  letter-spacing: .025em;
+  word-spacing: .1em;
+}
+html[data-ah-a11y~='readable'] :is(p, label, li) { line-height: 1.65; }
+html[data-ah-a11y~='links'] a {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+html[data-ah-a11y~='contrast'] {
+  --bg: #000;
+  --bg-violet: #000;
+  --glass: #090909;
+  --glass-edge: #aaa;
+  --acc: #dac7ff;
+  --acc-strong: #eadfff;
+  --acc-40: #c4a4ff;
+  --acc-faint: #251741;
+  --ok: #91ffcc;
+  --err: #ffa4af;
+  --white-60: #fff;
+  --white-80: #fff;
+  --white-10: #aaa;
+  --blur-glass: none;
+}
+html[data-ah-a11y~='contrast'] :is(.ah-a11y, .ah-topbar, .ah-nav, .ah-mobile-menu, .glass, .toast) {
+  background: #000;
+  color: #fff;
+  border-color: #aaa;
+}
+html[data-ah-a11y~='contrast'] :is(.meta, .eyebrow, .ah-a11y-hint, [class*='text-white/']) { color: #fff; }
+html[data-ah-a11y~='contrast'] :is(input, textarea, select, button:not(:disabled)) { border-color: #cfcfcf; }
+html[data-ah-a11y~='contrast'] :focus-visible { outline: 3px solid #ffeb70; }
+
+@media (pointer: fine) {
+  html[data-ah-a11y~='cursor'] :not(input, textarea) {
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 24 24'%3E%3Cpath d='M4 2l15 9.5-6.6 1.5 3.8 7-2.9 1.6-3.8-7.1L4 19z' fill='black' stroke='white'/%3E%3C/svg%3E") 7 4, auto;
+  }
+  html[data-ah-a11y~='cursor'] :is(a, button, summary, label, select, input[type='checkbox'], input[type='radio']),
+  html[data-ah-a11y~='cursor'] :is(a, button, label, summary) * {
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 24 24'%3E%3Cpath d='M4 2l15 9.5-6.6 1.5 3.8 7-2.9 1.6-3.8-7.1L4 19z' fill='%23ffeb70' stroke='black'/%3E%3C/svg%3E") 7 4, pointer;
+  }
+  html[data-ah-a11y~='cursor'] :is(textarea, input:not([type='checkbox'], [type='radio'])) { cursor: text; }
+}
+.ah-reading-guide {
+  pointer-events: none;
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 99;
+  height: 2.5rem;
+  transform: translateY(calc(var(--reading-y, 33vh) - 50%));
+  border-block: 2px solid var(--acc-strong);
+  background: rgb(183 154 250 / 8%);
+}
+
+/* Covers both utility classes and lazy-loaded views, including CSS pseudo-elements. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+html[data-ah-a11y~='motion'],
+html[data-ah-a11y~='motion'] *,
+html[data-ah-a11y~='motion'] *::before,
+html[data-ah-a11y~='motion'] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+html[data-ah-a11y~='motion'] :is(.hex-pulse, .toast-bar, .pulse-ring) { opacity: 0; }
+
