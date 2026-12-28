@@ -473,6 +473,7 @@ function Conversation({ room, toolbar, onRename }: { room?: ChatRoom; toolbar: R
       const sent = await api.sendChat(body, outgoing.replyTo?.id, readyFiles.map((f) => f.attachment!.key), roomId);
       outgoing.files.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
       chat.append(sent);
+      if (outgoing.replyTo) decisions.reload();
     } catch (err) {
       setError((err as Error).message);
       // Never replace the next draft with a previous, failed send.

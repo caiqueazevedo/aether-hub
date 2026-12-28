@@ -148,3 +148,38 @@ export async function answerChatDecision(db: D1Database, person: string, input: 
   if (!added.results[0] && !sameAnswer(updated)) return { error: 'Esta pergunta já foi respondida', status: 409 } as const;
   return { decision: updated, ...(added.results[0] ? { message: toChat(added.results[0] as ChatMessageRow) } : {}) };
 }
+
+const plainAnswer = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+  .replace(/\s+/g, ' ').trim().replace(/[\s.!)]+$/, '');
+
+function matchOption(text: string, options: string[]): number | null {
+  const wanted = plainAnswer(text);
+  if (!wanted) return null;
+  const found = new Set(options.flatMap((option, i) => plainAnswer(option) === wanted ? [i] : []));
+  const number = /^(?:opcao )?(\d{1,2})$/.exec(wanted);
+  const position = number ? Number(number[1]) - 1 : -1;
+  if (position >= 0 && position < options.length) found.add(position);
+  return found.size === 1 ? [...found][0] : null;
+}
+
+/** The options a written reply names, by text or number; null when it says anything else or is ambiguous. */
+export function readTextAnswer(text: string, options: string[], multiple: boolean): number[] | null {
+  const whole = matchOption(text, options);
+  if (whole !== null) return [whole];
+  if (!multiple) return null;
+  const picked = text.split(/[,;\n]|\se\s/i).map((part) => matchOption(part, options));
+  return picked.some((i) => i === null) ? null : [...new Set(picked as number[])];
+}
+
+/** Settles the pending question a person replied to; null leaves the reply as an ordinary message. */
+export async function answerDecisionByReply(db: D1Database, person: string,
+  input: { text: string; replyTo: number; roomId?: string }, now: number) {
+  const row = await db.prepare(`${fields} WHERE q.id = ? AND d.room_id IS ? AND d.recipient = ? AND d.answered_at IS NULL`)
+    .bind(input.replyTo, input.roomId ?? null, recipientId(person)).first<DecisionRow>();
+  if (!row) return null;
+  const { id, options, multiple } = toDecision(row);
+  const selection = readTextAnswer(input.text, options, multiple);
+  if (!selection) return null;
+  const result = await answerChatDecision(db, person, { id, roomId: input.roomId, selection }, now);
+  return 'error' in result ? null : result.message ?? null;
+}

@@ -6,7 +6,7 @@ import { listTasks } from '../backlog';
 import { ChatQuery, listChat, NewChatMessage, sendChat } from '../chat';
 import { applyCardAction, CardAction, cardActor, getCard, getCardState } from '../chat-cards';
 import { RoomId, canUseRoom, createRoom, isPerson, listRooms, NewRoom, renameRoom, RoomTitle } from '../chat-rooms';
-import { AnswerChatDecision, answerChatDecision, askChatDecision, listAgentDecisions, NewChatDecision, readDecisionPanel } from '../chat-decisions';
+import { AnswerChatDecision, answerChatDecision, answerDecisionByReply, askChatDecision, listAgentDecisions, NewChatDecision, readDecisionPanel } from '../chat-decisions';
 import { ChangeChatPlanTask, changeChatPlanTask, createChatPlan, listChatPlans, NewChatPlan } from '../chat-plans';
 import { addIssueFile, createIssue, findIssue, IssueNumber, listIssueProjects, NewChatIssue, serveIssueFile } from '../chat-issues';
 import { serveMedia, storeUpload } from '../chat-media';
@@ -156,6 +156,16 @@ chatApiRoutes.post('/chat/messages', async (c) => {
   if (parsed.data.roomId && !await canUseRoom(c.env.DB, { kind: 'human', id: email }, parsed.data.roomId))
     return c.json({ error: 'Chat não encontrado' }, 404);
   const now = Date.now();
+  const { text, replyTo, roomId, attachments, card } = parsed.data;
+  if (replyTo && !attachments.length && !card && isPerson(email)) {
+    const message = await answerDecisionByReply(c.env.DB, email, { text, replyTo, roomId }, now);
+    if (message) {
+      await touchMember(c.env.DB, email, now);
+      pushChat(c.executionCtx, c.env, message);
+      pushChatDecisions(c.executionCtx, c.env, roomId);
+      return c.json({ message }, 201);
+    }
+  }
   const sent = await sendChat(c.env, { kind: 'human', id: email, name: email }, parsed.data, now);
   if ('error' in sent) return c.json({ error: sent.error }, 400);
   const { message } = sent;

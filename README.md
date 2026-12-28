@@ -764,6 +764,12 @@ agente. O status **Bloqueado** é derivado de decisões pendentes explícitas e
 some apenas após a última delas ser respondida. Perguntas antigas em texto
 ou enquetes comuns não são convertidas automaticamente.
 
+Também dá para responder escrevendo: use **Responder** na mensagem da pergunta
+e envie o texto ou o número de uma opção ("aprovo", "2"; em múltipla escolha,
+"1, 3"). O efeito é o mesmo do clique. Maiúsculas, acentos e pontuação final
+não importam. Qualquer outro texto, como "sim, mas só amanhã", ou resposta com
+anexo vira mensagem comum e a decisão continua pendente.
+
 Aplique `0017_chat_decisions.sql` juntamente com as migrações predecessoras
 pendentes antes do deploy; `0016_chat_issues.sql` é pré-requisito. Atualize e
 reinicie os ouvintes que vão solicitar decisões ou continuar tarefas após
