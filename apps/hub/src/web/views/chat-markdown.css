@@ -1,0 +1,38 @@
+.nw-md {
+  min-width: 0;
+  margin-block-start: .125rem;
+  overflow-wrap: anywhere;
+  line-height: 1.52;
+}
+.nw-md > * + * { margin-block-start: .55rem; }
+.nw-md :is(p, li, blockquote) { white-space: pre-wrap; }
+.nw-md .nw-md-title { font-size: 1.08em; }
+.nw-md ul, .nw-md ol { padding-inline-start: 1.45rem; }
+.nw-md ul { list-style: disc; }
+.nw-md ol { list-style: decimal; }
+.nw-md li::marker { color: var(--acc-strong); }
+.nw-md blockquote {
+  padding-inline-start: .8rem;
+  border-inline-start: 3px solid var(--acc-strong);
+  color: var(--nw-muted);
+}
+.nw-md a { color: var(--acc-strong); text-decoration: underline; text-underline-offset: .14em; }
+.nw-md code { font-size: .93em; }
+.nw-md :not(pre) > code {
+  color: var(--nw-label);
+  background: var(--nw-surface);
+  border: 1px solid var(--nw-line);
+  padding: .04em .25em;
+  border-radius: .28rem;
+  box-decoration-break: clone;
+}
+.nw-md pre, .nw-md-preview {
+  max-width: 100%;
+  overflow: auto;
+  background: var(--nw-well);
+  border: 1px solid var(--nw-line);
+  padding: .65rem .8rem;
+  border-radius: .5rem;
+}
+.nw-md pre { white-space: pre; tab-size: 2; }
+.nw-md-preview { flex: 1 0 100%; order: 1; max-height: min(12rem, 24dvh); }

@@ -1,0 +1,31 @@
+{
+  "name": "auditor",
+  "version": "0.2.0",
+  "description": "Local website audit platform: scored categories and prioritized improvements",
+  "type": "module",
+  "bin": {
+    "auditor": "src/cli.js"
+  },
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "audit": "node src/cli.js",
+    "demo": "node src/cli.js --config examples/demo-site/site-audit.config.json",
+    "ui": "node src/cli.js serve",
+    "test": "node --test"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "axe-core": "^4.14.1",
+    "chrome-launcher": "^1.2.3",
+    "commander": "^15.1.0",
+    "lighthouse": "^13.8.0",
+    "linkedom": "^0.18.15",
+    "playwright": "^1.66.0",
+    "zod": "^4.6.7"
+  }
+}

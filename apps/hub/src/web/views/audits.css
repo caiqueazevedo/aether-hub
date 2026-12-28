@@ -1,0 +1,46 @@
+.au-sites { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); }
+.au-site { display: flex; flex-direction: column; gap: .6rem; padding: .9rem; min-width: 0; }
+.au-site-head { display: flex; align-items: flex-start; gap: .75rem; }
+.au-site-name { font-weight: 700; overflow-wrap: anywhere; }
+.au-url { color: var(--nw-muted); font-size: .8125rem; overflow-wrap: anywhere; }
+.au-score { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 3.6rem; padding: .3rem .4rem; border-radius: .6rem; border: 1px solid var(--nw-line); background: rgb(0 0 0 / .25); font-variant-numeric: tabular-nums; }
+.au-score strong { font-size: 1.45rem; line-height: 1.1; }
+.au-score span { font-size: .7rem; color: var(--nw-muted); font-family: var(--font-mono); }
+.au-score--big strong { font-size: 2.6rem; }
+.au-score--big { min-width: 6rem; padding: .6rem; }
+.au-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: auto; }
+.au-log { margin: 0; max-height: 11rem; overflow: auto; padding: .5rem .6rem; border-radius: .5rem; background: rgb(0 0 0 / .45); border: 1px solid var(--nw-line); font: .75rem/1.45 var(--font-mono); color: rgb(255 255 255 / .8); white-space: pre-wrap; overflow-wrap: anywhere; }
+.au-runner { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; padding: .7rem .9rem; }
+.au-dot { width: .55rem; height: .55rem; border-radius: 999px; background: var(--nw-muted); flex-shrink: 0; }
+.au-dot--on { background: var(--ok); box-shadow: 0 0 0 3px rgb(52 211 153 / .18); }
+.au-runs { display: grid; gap: .4rem; }
+.au-run { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto minmax(0, 1fr); gap: .3rem .8rem; align-items: center; padding: .55rem .8rem; font-size: .875rem; }
+@media (max-width: 640px) { .au-run { grid-template-columns: 1fr auto; } }
+.au-grid { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11.5rem), 1fr)); }
+.au-cat { display: flex; flex-direction: column; gap: .35rem; padding: .7rem; text-align: left; border: 1px solid var(--nw-line); border-radius: .65rem; background: var(--nw-surface); color: inherit; cursor: pointer; }
+.au-cat[aria-pressed="true"] { border-color: var(--acc-strong); background: var(--acc-faint); }
+.au-cat:focus-visible { outline: 2px solid var(--acc-strong); outline-offset: 2px; }
+.au-bar { height: .35rem; border-radius: 999px; background: rgb(255 255 255 / .08); overflow: hidden; }
+.au-bar > span { display: block; height: 100%; border-radius: inherit; background: currentColor; }
+.au-section { display: grid; gap: .7rem; padding: 1rem; }
+.au-section h2 { font-size: 1.05rem; font-weight: 700; }
+.au-list { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.au-item { display: grid; gap: .25rem; padding: .6rem .7rem; border-radius: .55rem; border: 1px solid var(--nw-line); background: rgb(0 0 0 / .18); }
+.au-chips { display: flex; flex-wrap: wrap; gap: .35rem; }
+.au-chip { font: .72rem var(--font-mono); padding: .12rem .45rem; border-radius: .4rem; border: 1px solid var(--nw-line); color: rgb(255 255 255 / .75); }
+.au-chip--fail { color: var(--err); border-color: rgb(251 113 133 / .45); }
+.au-chip--warn { color: var(--signal); border-color: rgb(96 165 250 / .45); }
+.au-chip--pass { color: var(--ok); border-color: rgb(52 211 153 / .45); }
+.au-table-wrap { overflow-x: auto; }
+.au-table { width: 100%; border-collapse: collapse; font-size: .8125rem; }
+.au-table th, .au-table td { padding: .45rem .5rem; border-bottom: 1px solid var(--nw-line); text-align: left; vertical-align: top; }
+.au-table th { color: var(--nw-muted); font: .72rem var(--font-mono); text-transform: uppercase; letter-spacing: .04em; }
+.au-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.au-hero { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.4rem; padding: 1rem; }
+.au-form { display: grid; gap: .8rem; }
+.au-form label, .au-form fieldset { display: grid; gap: .35rem; }
+.au-form fieldset { border: 1px solid var(--nw-line); border-radius: .55rem; padding: .6rem .7rem; }
+.au-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .3rem .8rem; }
+.au-checks label { display: flex; align-items: center; gap: .45rem; font-size: .875rem; }
+.au-form .au-inline { display: flex; align-items: center; gap: .45rem; font-size: .875rem; }
+.au-cat--adsense { border-style: dashed; }
